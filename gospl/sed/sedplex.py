@@ -135,7 +135,7 @@ class SEDMesh(object):
                 self.tmpL.setArray(self.thCoarse + self.thFine)
             else:
                 self.tmpL.setArray(self.thCoarse)
-            self.dm.localToGlobal(self.tmpL, self.tmp)
+            self.localToGlobal(self.tmpL, self.tmp)
         else:
             # Eb is in the thickness-rate convention (positive deposition,
             # negative incision); the upstream-integration solve below
@@ -172,7 +172,7 @@ class SEDMesh(object):
                 fine = fine + self._hillDelivFine
                 self._hillDelivFine[:] = 0.0
             self.tmpL.setArray(fine)
-            self.dm.localToGlobal(self.tmpL, self.tmp)
+            self.localToGlobal(self.tmpL, self.tmp)
             self.tmp.pointwiseMult(self.tmp, self.areaGlobal)
             self._solve_KSP(False, self.fMati, self.tmp, self.vSedF, route=True)
             self.dm.globalToLocal(self.vSed, self.vSedLocal)
@@ -202,7 +202,7 @@ class SEDMesh(object):
                     self.tmpL.setArray(self.provEro[:, c] + hprov[:, c])
                 else:
                     self.tmpL.setArray(self.provEro[:, c])
-                self.dm.localToGlobal(self.tmpL, self.tmp)
+                self.localToGlobal(self.tmpL, self.tmp)
                 self.tmp.pointwiseMult(self.tmp, self.areaGlobal)
                 self._solve_KSP(False, self.fMati, self.tmp, self.vSedP[c], route=True)
                 self.dm.globalToLocal(self.vSedP[c], self.vSedPLocal)
@@ -383,7 +383,7 @@ class SEDMesh(object):
                 else:
                     self._buildFlowDirection(self.sedFilled)
             self.tmpL.setArray(nvSed)
-            self.dm.localToGlobal(self.tmpL, self.tmp)
+            self.localToGlobal(self.tmpL, self.tmp)
             if self.tmp.sum() > 0.5 * self.maxarea[0]:
                 excess = True
                 # seed=True: the sediment cascade solves the SAME substochastic
@@ -398,7 +398,7 @@ class SEDMesh(object):
                 if dual:
                     # Route the fine overspill through the SAME matrix (linear).
                     self.nQs.setArray(nvSedF)
-                    self.dm.localToGlobal(self.nQs, self.tmp)
+                    self.localToGlobal(self.nQs, self.tmp)
                     self._solve_KSP(True, self.fMat, self.tmp, self.tmp1, seed=True)
                     self.dm.globalToLocal(self.tmp1, self.nQs)
                     self._routedFine = self.nQs.getArray().copy()
@@ -406,7 +406,7 @@ class SEDMesh(object):
                     # Route each class's overspill through the SAME matrix.
                     for c in range(self.provNb):
                         self.nQs.setArray(nvSedP[:, c])
-                        self.dm.localToGlobal(self.nQs, self.tmp)
+                        self.localToGlobal(self.nQs, self.tmp)
                         self._solve_KSP(True, self.fMat, self.tmp, self.tmp1, seed=True)
                         self.dm.globalToLocal(self.tmp1, self.nQs)
                         self._routedProv[:, c] = self.nQs.getArray().copy()
@@ -426,7 +426,7 @@ class SEDMesh(object):
 
         # Define the volume to distribute
         self.vSedLocal.copy(result=self.QsL)
-        self.dm.localToGlobal(self.QsL, self.Qs)
+        self.localToGlobal(self.QsL, self.Qs)
 
         # Get the volumetric sediment rate (m3/yr) to distribute during the time step and convert it in volume (m3)
         vSed = self.QsL.getArray().copy() * self.dt
@@ -561,9 +561,9 @@ class SEDMesh(object):
         else:
             self._closedDelta = None
 
-        self.dm.localToGlobal(self.vSedLocal, self.vSed)
+        self.localToGlobal(self.vSedLocal, self.vSed)
         if self.stratLith:
-            self.dm.localToGlobal(self.vSedFLocal, self.vSedF)
+            self.localToGlobal(self.vSedFLocal, self.vSedF)
 
         if MPIrank == 0 and self.verbose:
             print(
@@ -739,7 +739,7 @@ class SEDMesh(object):
         np.add.at(cnt, dst[inlet_edges], 1.0)
         self.tmp.set(0.0)
         self.tmpL.setArray(cnt)
-        self.dm.localToGlobal(self.tmpL, self.tmp, addv=petsc4py.PETSc.InsertMode.ADD_VALUES)
+        self.localToGlobal(self.tmpL, self.tmp, addv=petsc4py.PETSc.InsertMode.ADD_VALUES)
         self.dm.globalToLocal(self.tmp, self.tmpL)
         return self.tmpL.getArray() > 0.5
 
@@ -1138,7 +1138,7 @@ class SEDMesh(object):
         # Apply deposit
         reportVolume(self, "pit/lake infill", delta)
         self.tmpL.setArray(delta)
-        self.dm.localToGlobal(self.tmpL, self.tmp)
+        self.localToGlobal(self.tmpL, self.tmp)
         self.cumED.axpy(1.0, self.tmp)
         self.hGlobal.axpy(1.0, self.tmp)
         self.dm.globalToLocal(self.cumED, self.cumEDLocal)

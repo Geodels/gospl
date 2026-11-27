@@ -324,7 +324,7 @@ class PITFill(object):
 
         # Transfer depression IDs along local borders
         self.tmpL.setArray(pitIDs)
-        self.dm.localToGlobal(self.tmpL, self.tmp)
+        self.localToGlobal(self.tmpL, self.tmp)
         self.dm.globalToLocal(self.tmp, self.tmpL)
         label = self.tmpL.getArray().copy().astype(int)
 
@@ -380,7 +380,7 @@ class PITFill(object):
 
         # Transfer depression IDs along local borders
         self.tmpL.setArray(label)
-        self.dm.localToGlobal(self.tmpL, self.tmp)
+        self.localToGlobal(self.tmpL, self.tmp)
         self.dm.globalToLocal(self.tmp, self.tmpL)
 
         # At this point all pits have a unique IDs across processors
@@ -619,13 +619,13 @@ class PITFill(object):
 
         # Transfer watershed values along local borders
         self.tmpL.setArray(label)
-        self.dm.localToGlobal(self.tmpL, self.tmp)
+        self.localToGlobal(self.tmpL, self.tmp)
         self.dm.globalToLocal(self.tmp, self.tmpL)
         label = self.tmpL.getArray().copy().astype(int)
 
         # Transfer filled values along the local borders
         self.tmpL.setArray(lFill)
-        self.dm.localToGlobal(self.tmpL, self.tmp)
+        self.localToGlobal(self.tmpL, self.tmp)
         self.dm.globalToLocal(self.tmp, self.tmpL)
         lFill = self.tmpL.getArray()
 
@@ -728,7 +728,7 @@ class PITFill(object):
             id = lFill < self.sealevel - level
             lFill[id] = hl[id]
         self.tmpL.setArray(lFill)
-        self.dm.localToGlobal(self.tmpL, self.tmp)
+        self.localToGlobal(self.tmpL, self.tmp)
         self.dm.globalToLocal(self.tmp, self.tmpL)
         self.lFill = self.tmpL.getArray().copy()
 
@@ -848,7 +848,7 @@ class PITFill(object):
 
         # Transfer depression IDs along local borders
         self.tmpL.setArray(self.pitIDs)
-        self.dm.localToGlobal(self.tmpL, self.tmp)
+        self.localToGlobal(self.tmpL, self.tmp)
         self.dm.globalToLocal(self.tmp, self.tmpL)
         self.pitIDs = self.tmpL.getArray().copy().astype(int)
         self.pitIDs[self.outletIDs] = -1   # draining borders aren't pits; walls can be

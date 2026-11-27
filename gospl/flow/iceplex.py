@@ -263,7 +263,7 @@ class IceMesh(object):
             np.maximum(mdot, 0.0) - self.ice_meltfac * np.maximum(-mdot, 0.0)
         ) * self.larea
         self.tmpL.setArray(iceA)
-        self.dm.localToGlobal(self.tmpL, self.tmp)
+        self.localToGlobal(self.tmpL, self.tmp)
         # seed=True warm-starts the discharge from the net-balance source (the
         # accumulation zone, where it is positive, dominates the warm start);
         # the parallel terminus-anchored fill makes (I - W^T) well-posed so the
@@ -274,7 +274,7 @@ class IceMesh(object):
         fa[fa < 0.0] = 0.0
         fa[zbed < terminus] = 0.0
         self.iceFAL.setArray(fa)
-        self.dm.localToGlobal(self.iceFAL, self.iceFAG)
+        self.localToGlobal(self.iceFAL, self.iceFAG)
 
         # Ablation pattern for the till melt-out / deposition weight (precip-
         # scaled, gated to ice presence — what the till machinery expects).
@@ -289,7 +289,7 @@ class IceMesh(object):
         smth = self._hillSlope(smooth=1)
         smth[smth < 0.0] = 0.0
         self.iceFAL.setArray(smth)
-        self.dm.localToGlobal(self.iceFAL, self.iceFAG)
+        self.localToGlobal(self.iceFAL, self.iceFAG)
         # Drop the unresolved smoothing tail (see ICE_DISCHARGE_REL_FLOOR): the
         # implicit smoothing leaves a decaying tail on every cell, Q^0.3 turns
         # it into a thin ice fringe, and below ~100x the solve's tolerance that
@@ -299,7 +299,7 @@ class IceMesh(object):
         if qmax > 0.0:
             smth[smth < ICE_DISCHARGE_REL_FLOOR * qmax] = 0.0
             self.iceFAL.setArray(smth)
-            self.dm.localToGlobal(self.iceFAL, self.iceFAG)
+            self.localToGlobal(self.iceFAL, self.iceFAG)
 
         # (3) Ice thickness: Bahr width–area scaling of the discharge.
         H = self.icewe * self.icewf * np.power(smth, 0.3)
@@ -539,7 +539,7 @@ class IceMesh(object):
             dz_dep = (Vtot * dep_w) / self.larea
             dz = dz_ero + dz_dep
             self.tmpL.setArray(dz)
-            self.dm.localToGlobal(self.tmpL, self.tmp)
+            self.localToGlobal(self.tmpL, self.tmp)
             self.cumED.axpy(1.0, self.tmp)
             self.hGlobal.axpy(1.0, self.tmp)
             self.dm.globalToLocal(self.cumED, self.cumEDLocal)
@@ -593,7 +593,7 @@ class IceMesh(object):
 
         # --- Erosion: remove the abraded bulk from the stratigraphic pile. ---
         self.tmpL.setArray(dz_ero)
-        self.dm.localToGlobal(self.tmpL, self.tmp)
+        self.localToGlobal(self.tmpL, self.tmp)
         self.erodeStrat()                                 # sets thCoarse/thFine
         # Apply the bed lowering to the elevation / cumulative-erosion fields.
         self.cumED.axpy(1.0, self.tmp)
@@ -634,11 +634,11 @@ class IceMesh(object):
         # elevation, the stratigraphic pile and the diagnostics consistent.
         h_before = self.stratH[:, self.stratStep].copy()
         self.tmpL.setArray(dz_dep)
-        self.dm.localToGlobal(self.tmpL, self.tmp)
+        self.localToGlobal(self.tmpL, self.tmp)
         self.deposeStrat()                                # adds to stratH/stratHf
         dep = self.stratH[:, self.stratStep] - h_before   # actual deposit (m)
         self.tmpL.setArray(dep)
-        self.dm.localToGlobal(self.tmpL, self.tmp)
+        self.localToGlobal(self.tmpL, self.tmp)
         self.cumED.axpy(1.0, self.tmp)
         self.hGlobal.axpy(1.0, self.tmp)
         self.dm.globalToLocal(self.cumED, self.cumEDLocal)
@@ -686,7 +686,7 @@ class IceMesh(object):
             return np.maximum(-mdot, 0.0) * self.larea * (H > 1.0e-2)
 
         # Halo-sync the thickness (ghosts needed for receivers / margin test).
-        self.dm.localToGlobal(self.iceHL, self.tmp)
+        self.localToGlobal(self.iceHL, self.tmp)
         self.dm.globalToLocal(self.tmp, self.tmpL)
         H = self.tmpL.getArray().copy()
         s = zbed + H                                       # ice surface
@@ -724,7 +724,7 @@ class IceMesh(object):
         mat.transpose()
 
         self.tmpL.setArray(A)
-        self.dm.localToGlobal(self.tmpL, self.tmp)
+        self.localToGlobal(self.tmpL, self.tmp)
         # Transport-with-loss is an (I - W^T) routing system: the source is a
         # valid lower bound (L = A + W^T(1-f) L >= A), so seed with it. tmp1 is
         # a scratch Vec and held a previous kernel's values, which made the
@@ -783,10 +783,10 @@ class IceMesh(object):
         """
         # Halo-synced ice thickness and meltwater (ghost values are needed for
         # the steepest-descent receivers and the melt-out fraction).
-        self.dm.localToGlobal(self.iceHL, self.tmp)
+        self.localToGlobal(self.iceHL, self.tmp)
         self.dm.globalToLocal(self.tmp, self.tmpL)
         H = self.tmpL.getArray().copy()
-        self.dm.localToGlobal(self.iceMeltL, self.tmp)
+        self.localToGlobal(self.iceMeltL, self.tmp)
         self.dm.globalToLocal(self.tmp, self.tmpL)
         melt = self.tmpL.getArray().copy()
 
@@ -829,7 +829,7 @@ class IceMesh(object):
         mat.transpose()
 
         self.tmpL.setArray(Vero)
-        self.dm.localToGlobal(self.tmpL, self.tmp)
+        self.localToGlobal(self.tmpL, self.tmp)
         # Same (I - W^T) transport-with-loss structure as _glacialMeltwater:
         # seed with the source instead of whatever the scratch tmp1 holds.
         self.tmp.copy(result=self.tmp1)

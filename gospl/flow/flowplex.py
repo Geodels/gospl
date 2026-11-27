@@ -4,9 +4,10 @@ import sys
 import petsc4py
 from gospl.tools.petscgc import safe_garbage_cleanup
 from gospl.tools import runsummary as _rs
-from gospl.tools.constants import FILL_LEVEL_TOL
+from gospl.tools.constants import FILL_LEVEL_TOL, STALL_WINDOW, STALL_FACTOR
 import numpy as np
 import numpy_indexed as npi
+import scipy.sparse
 
 from mpi4py import MPI
 from time import process_time
@@ -16,6 +17,8 @@ if "READTHEDOCS" not in os.environ:
 
 MPIrank = petsc4py.PETSc.COMM_WORLD.Get_rank()
 MPIcomm = petsc4py.PETSc.COMM_WORLD
+# KSP divergence reason returned by _kspStallTest (stalled routing solve).
+STALL_REASON = petsc4py.PETSc.KSP.ConvergedReason.DIVERGED_BREAKDOWN
 
 
 class FAMesh(object):
@@ -54,6 +57,11 @@ class FAMesh(object):
         _ex = os.environ.get("GOSPL_FLOW_IDA_EXACT", "")
         self._ida_exact = _ex == "1"
         self._ida_exact_allowed = _ex != "0"
+        # Stall test of the primary on ROUTING solves (see _kspStallTest):
+        # set per call by _solve_KSP, read by the KSP convergence callback.
+        self._stall_on = False
+        self._stall_hist = {}
+        self._stalled = False
         # Volume trapped by the last routing solve that had to pond a small
         # un-drainable region (local array, None otherwise); read once by the
         # sediment cascade (`_takeRoutingPond`). See `_pondRoutingRegion`.
@@ -271,6 +279,55 @@ class FAMesh(object):
             self.II,
             self.JJ,
             V,
+        )
+        matrix.assemblyEnd()
+
+        return matrix
+
+    def _receiverMatrix(self, diag, rcv, vals):
+        """
+        Single-pass CSR assembly of a receiver-stencil matrix: ``diag`` on the
+        diagonal and ``vals[:, k]`` in column ``rcv[:, k]`` of each local row
+        (every local row, as the per-direction matrices did).
+
+        Replaces the former identity + one temporary matrix per flow direction
+        summed with ``Mat.axpy`` (a new non-zero pattern at each ``axpy``, ~45
+        ms per call on 500k nodes). Entries that fall on the same column of a
+        row (the zero self-receiver entries on the diagonal) are summed first,
+        in the order diagonal then direction 0, 1, ..., the order of the
+        former ``axpy`` sums, so the matrix is identical entry by entry.
+        Explicit zeros are kept, so the non-zero pattern is the same too, and
+        negative columns are dropped, as ``setValues`` ignores them.
+
+        :arg diag: ``(lpoints,)`` diagonal values.
+        :arg rcv: ``(lpoints, K)`` local receiver (column) indices.
+        :arg vals: ``(lpoints, K)`` values in those columns.
+
+        :return: assembled PETSc matrix (the caller owns and destroys it).
+        """
+
+        n, K = rcv.shape
+        rows = np.repeat(np.arange(n), K + 1)
+        cols = np.empty((n, K + 1), dtype=np.int64)
+        cols[:, 0] = np.arange(n)
+        cols[:, 1:] = rcv
+        data = np.empty((n, K + 1), dtype=np.float64)
+        data[:, 0] = diag
+        data[:, 1:] = vals
+        cols = cols.ravel()
+        # A negative column (a ghost node without a local receiver) is
+        # ignored by PETSc's setValues: drop it the same way.
+        keep = cols >= 0
+        A = scipy.sparse.coo_matrix(
+            (data.ravel()[keep], (rows[keep], cols[keep])), shape=(n, n)
+        ).tocsr()
+        A.sort_indices()
+        matrix = self._matrix_build(nnz=(K + 1, K + 1))
+        matrix.assemblyBegin()
+        matrix.setValuesLocalCSR(
+            A.indptr.astype(petsc4py.PETSc.IntType),
+            A.indices.astype(petsc4py.PETSc.IntType),
+            A.data,
         )
         matrix.assemblyEnd()
 
@@ -618,6 +675,7 @@ class FAMesh(object):
             ksp.setOptionsPrefix("flowacc_")
             petsc4py.PETSc.Options()["flowacc_sub_pc_factor_shift_type"] = "nonzero"
             ksp.setFromOptions()
+            ksp.addConvergenceTest(self._kspStallTest)
             self._ksp_main = ksp
 
         ksp = self._ksp_main
@@ -668,9 +726,18 @@ class FAMesh(object):
             # rescue, so go straight to it (the primary would grind first).
             r = self._solveIDAExact(matrix, vector1, vector2, key)
         else:
-            ksp.solve(vector1, vector2)
+            self._stall_on = routing and self._ida_exact_allowed
+            self._stall_hist = {}
+            self._stalled = False
+            try:
+                ksp.solve(vector1, vector2)
+            finally:
+                self._stall_on = False
             r = ksp.getConvergedReason()
             _rs.count_ksp(self, key, ksp.getIterationNumber(), r)
+            if self._stalled:
+                _rs.record(self, "flow_ksp_stall", solve=key,
+                           its=int(ksp.getIterationNumber()))
             if r >= 0 and routing and not self._trueResidualOK(
                 matrix, vector1, vector2
             ):
@@ -942,6 +1009,38 @@ class FAMesh(object):
             _rs.record(self, "ksp_stale_guess_reset", seed=bool(seed),
                        ratio=float(rnorm / bnorm) if bnorm > 0 else -1.0)
 
+    def _kspStallTest(self, ksp, its, rnorm):
+        """
+        Extra convergence test of the primary KSP (added after PETSc's
+        default): stop a ROUTING solve that has stalled, so it goes to the
+        exact block-factor rescue (`_solveIDAExact`) at once instead of after
+        the whole ``_primary_max_it`` budget.
+
+        On a long single-file drainage chain (a nearly flat, pre-filled
+        surface) fgmres(30) + ILU in mesh order cannot carry information
+        along the chain: on a 500k-node square filled with a 0.1 mm gradient
+        the residual fell by 2 % in 150 iterations and then not at all, at ~2 s
+        an iteration, so the 5000-iteration budget took hours before the
+        rescue. The solve is declared stalled when, after
+        ``STALL_WINDOW`` iterations, the residual is above
+        ``STALL_FACTOR`` times its value ``STALL_WINDOW`` iterations earlier.
+        A converging solve gains far more than that over 120 iterations (the
+        bulk converges in O(100) iterations), so it is not stopped. ``rnorm``
+        is a global norm, so every rank stops together. Only active while
+        ``self._stall_on`` (routing solves with the rescue allowed).
+
+        :return: ``STALL_REASON`` (a divergence) to stop, else 0.
+        """
+        if not self._stall_on:
+            return 0
+        h = self._stall_hist
+        h[its] = float(rnorm)
+        old = h.get(its - STALL_WINDOW)
+        if old is not None and rnorm > STALL_FACTOR * old:
+            self._stalled = True
+            return STALL_REASON
+        return 0
+
     def _solveIDAExact(self, matrix, vector1, vector2, key, keep_iterate=False):
         """
         Solve an ``(I - W^T)`` routing system with EXACT per-rank block
@@ -1021,30 +1120,16 @@ class FAMesh(object):
         :arg dep: deposition flux coefficient in case where the sediment transport/deposition term is considered.
         """
 
-        self.fMat = self.iMat.copy()
-        indptr = np.arange(0, self.lpoints + 1, dtype=petsc4py.PETSc.IntType)
-        nodes = indptr[:-1]
         if dep is None:
             wght = self.wghtVal
         else:
             wght = np.multiply(self.wghtVal, dep.reshape((len(dep), 1)))
-        rcv = self.rcvID
-
-        for k in range(0, flowdir):
-            # Flow direction matrix for a specific direction
-            tmpMat = self._matrix_build()
-            data = -wght[:, k].copy()
-            data[rcv[:, k].astype(petsc4py.PETSc.IntType) == nodes] = 0.0
-            tmpMat.assemblyBegin()
-            tmpMat.setValuesLocalCSR(
-                indptr,
-                rcv[:, k].astype(petsc4py.PETSc.IntType),
-                data,
-            )
-            tmpMat.assemblyEnd()
-            # Add the weights from each direction
-            self.fMat.axpy(1.0, tmpMat)
-            tmpMat.destroy()
+        rcv = self.rcvID[:, :flowdir]
+        nodes = np.arange(self.lpoints)
+        data = -wght[:, :flowdir]
+        data = np.where(rcv.astype(np.int64) == nodes[:, None], 0.0, data)
+        self.fMat = self._receiverMatrix(np.ones(self.lpoints), rcv, data)
+        indptr = None
 
         if self.memclear:
             del data, indptr, nodes
@@ -1410,7 +1495,7 @@ class FAMesh(object):
                 self.fMat.destroy()
                 self._buildFlowDirection(self.waterFilled)
             self.tmpL.setArray(nFA / self.dt)
-            self.dm.localToGlobal(self.tmpL, self.tmp)
+            self.localToGlobal(self.tmpL, self.tmp)
             # Skip the KSP solve for negligible residual fluxes: comparing
             # total residual flux (m^3/yr) against the largest cell area is a
             # cheap "less than 1 m of water over the biggest cell" guard.
@@ -1554,7 +1639,7 @@ class FAMesh(object):
         srcL, srcG = self._runoffWork()
         for it in range(maxit):
             srcL.setArray(rainA - s)
-            self.dm.localToGlobal(srcL, srcG)
+            self.localToGlobal(srcL, srcG)
             # First pass MUST converge (fatal); the refinement passes degrade
             # gracefully on the bounded fallback if a near-singular cell stalls.
             self._solve_KSP(True, self.fMat, srcG, self.FAG,
@@ -1576,7 +1661,7 @@ class FAMesh(object):
         # Write back the converged, clamped discharge so every downstream
         # consumer sees a non-negative FA.
         self.FAL.setArray(q)
-        self.dm.localToGlobal(self.FAL, self.FAG)
+        self.localToGlobal(self.FAL, self.FAG)
         self.evapLoss += (prev if prev is not None else 0.0) * self.dt
         if MPIrank == 0 and self.verbose and not converged:
             print(
@@ -1684,7 +1769,7 @@ class FAMesh(object):
         else:
             srcL, srcG = self._runoffWork()
             srcL.setArray(rainA)
-            self.dm.localToGlobal(srcL, srcG)
+            self.localToGlobal(srcL, srcG)
             # seed=True: cold-start the discharge from the runoff vector b (valid
             # lower bound on the (I - W^T) system) so init does not blow past
             # max_it -> DIVERGED_MAX_IT. fatal=True: a failed discharge solve
@@ -1785,7 +1870,7 @@ class FAMesh(object):
             ids = (hl <= self.waterFilled + FILL_LEVEL_TOL) & (self.pitIDs > -1)
             FA[ids] = 0.0
             self.FAL.setArray(FA)
-            self.dm.localToGlobal(self.FAL, self.FAG)
+            self.localToGlobal(self.FAL, self.FAG)
             self.dm.globalToLocal(self.FAG, self.FAL)
             # `fillFA` on lake cells: the water flowing into the lake (m3/yr;
             # through-flow for a lake that spills, evaporated for a closed

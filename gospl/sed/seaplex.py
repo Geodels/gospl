@@ -325,11 +325,11 @@ class SEAMesh(object):
 
         # Create nested vectors
         self.tmpL.setArray(1. - fDepm)
-        self.dm.localToGlobal(self.tmpL, self.tmp)
+        self.localToGlobal(self.tmpL, self.tmp)
         self.tmp.pointwiseMult(self.tmp, self.hGlobal)
 
         self.tmpL.setArray(sedflux / self.dt)
-        self.dm.localToGlobal(self.tmpL, self.tmp1)
+        self.localToGlobal(self.tmpL, self.tmp1)
         self.h.pointwiseMult(self.hGlobal, self.areaGlobal)
         self.h.scale(1. / self.dt)
         self.tmp1.axpy(1., self.h)
@@ -926,7 +926,7 @@ class SEAMesh(object):
         # round-off thicknesses across many timesteps.
         dh[dh < DEPOSIT_FLOOR] = 0.
         self.tmpL.setArray(dh)
-        self.dm.localToGlobal(self.tmpL, self.tmp)
+        self.localToGlobal(self.tmpL, self.tmp)
         self.dm.globalToLocal(self.tmp, self.tmpL)
         dh = self.tmpL.getArray().copy()
 

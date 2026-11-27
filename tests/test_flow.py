@@ -815,6 +815,64 @@ def test_long_chain_routing_solve_rescued_exactly(minimal_model):
         A.destroy(); b.destroy(); x.destroy()
 
 
+def test_stalled_primary_hands_over_to_exact_rescue(minimal_model):
+    """
+    Protects: flowplex._kspStallTest. On a long drainage chain fgmres(30) +
+    ILU in mesh order stalls; the fatal discharge solve kept grinding its whole
+    5000-iteration budget before the exact rescue (hours on a pre-filled
+    500k-node surface, 2026-11-28). The stall test must stop the primary
+    within about STALL_WINDOW iterations, and the rescue must solve it.
+    """
+    from mpi4py import MPI
+    from gospl.tools.constants import STALL_WINDOW
+
+    if MPI.COMM_WORLD.Get_size() > 1:
+        pytest.skip("serial standalone matrix")
+    m = minimal_model
+    m._ida_exact = False
+    _fresh_flow_ksps(m)
+    A, b, x, exact = _chain_flow_system(20000)
+    try:
+        m._solve_KSP(True, A, b, x, fatal=True, seed=True)
+        its = m._ksp_main.getIterationNumber()
+        assert its <= STALL_WINDOW + 30, (
+            "the stalled primary ran %d iterations before the rescue" % its)
+        assert m._ida_exact is True, "the stall must hand over to the exact rescue"
+        assert np.allclose(x.getArray(), exact, rtol=1e-6)
+    finally:
+        A.destroy(); b.destroy(); x.destroy()
+
+
+def test_stall_test_only_stops_stagnating_routing_solves(minimal_model):
+    """
+    Protects: flowplex._kspStallTest. A converging residual is never stopped,
+    a stagnating one is stopped once STALL_WINDOW iterations show less than a
+    (1 - STALL_FACTOR) reduction, and nothing is stopped when the test is off
+    (non-routing solves).
+    """
+    from gospl.tools.constants import STALL_WINDOW
+    from gospl.flow.flowplex import STALL_REASON
+
+    m = minimal_model
+
+    def run(res, on=True):
+        m._stall_on, m._stall_hist, m._stalled = on, {}, False
+        for its, r in enumerate(res):
+            reason = m._kspStallTest(None, its, r)
+            if reason:
+                m._stall_on = False
+                return its, reason
+        m._stall_on = False
+        return None, 0
+
+    conv = [1.0e6 * 0.98 ** k for k in range(3 * STALL_WINDOW)]
+    assert run(conv) == (None, 0)
+    flat = [1.0e6 * (1.0 - 1.0e-4 * k) for k in range(3 * STALL_WINDOW)]
+    assert run(flat) == (STALL_WINDOW, STALL_REASON)
+    assert m._stalled is True
+    assert run(flat, on=False) == (None, 0)
+
+
 def test_sediment_routing_solve_rescued_not_zeroed(minimal_model):
     """
     Protects: the upstream-integration sediment solves (`sedplex._getSedFlux`,

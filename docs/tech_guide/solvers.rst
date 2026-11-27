@@ -64,7 +64,13 @@ The implicit flow accumulation ``(I - W^T) q = b`` (water, sediment, solutes).
        drainage chains.
    * - exact rescue (``flowaccx_``)
      - block-Jacobi with exact LU blocks, used when the main solve fails
-       (sticky)
+       (sticky). Since November 2026 a routing solve whose residual has
+       fallen by less than 10 % over 120 iterations is stopped and handed to
+       the rescue at once, instead of after the main solve's 5000-iteration
+       budget: on long single-file drainage chains (a nearly flat, pre-filled
+       surface) ``fgmres`` with ILU stalls, and on a 500,000-node square the
+       first discharge solve took 63 s to hours before the rescue, against
+       about 1.5 s now.
      - ``GOSPL_FLOW_IDA_EXACT=1`` uses it from the start.
    * - bounded fallback (``flowaccfb_``)
      - ``richardson``, no preconditioner

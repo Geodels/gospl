@@ -169,3 +169,11 @@ FILL_LEVEL_TOL = 1.0e-9
 # constant depth, 2026-11-25). Far below any recharge: well-posed rows are
 # unchanged.
 SOLUTE_DISCHARGE_FLOOR = 1.0e-6
+
+# Stall test of the primary (I - W^T) routing solve (flowplex._kspStallTest):
+# the solve is stopped (and rescued with exact block factors) when its
+# residual is still above STALL_FACTOR times its value STALL_WINDOW iterations
+# earlier. fgmres(30) + ILU stalls on long single-file drainage chains (a
+# nearly flat, pre-filled surface); a converging solve gains far more.
+STALL_WINDOW = 120
+STALL_FACTOR = 0.9

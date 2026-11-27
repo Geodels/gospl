@@ -453,7 +453,7 @@ class nlSPL(object):
             E[self.outletIDs] = 0.0
         E[self.lsink] = 0.0
         self.EbLocal.setArray(E)
-        self.dm.localToGlobal(self.EbLocal, self.Eb)
+        self.localToGlobal(self.EbLocal, self.Eb)
 
         if MPIrank == 0 and self.verbose:
             print(

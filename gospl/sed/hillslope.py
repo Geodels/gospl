@@ -351,7 +351,7 @@ class hillSLP(object):
         gain = np.maximum(d, 0.0)
         h[ids] += loss
         self.hLocal.setArray(h)
-        self.dm.localToGlobal(self.hLocal, self.hGlobal)
+        self.localToGlobal(self.hLocal, self.hGlobal)
         self.dm.globalToLocal(self.hGlobal, self.hLocal)
         self.hillDelivered += float((gain * self.larea[ids]).sum())
         self._chanIds = ids
@@ -362,7 +362,7 @@ class hillSLP(object):
             rate = np.zeros(self.lpoints)
             rate[ids] = self._chanRate
             self.tmpL.setArray(rate)
-            self.dm.localToGlobal(self.tmpL, self.tmp)
+            self.localToGlobal(self.tmpL, self.tmp)
             self._hillDelivG.axpy(1.0, self.tmp)
         return
 
@@ -397,7 +397,7 @@ class hillSLP(object):
 
         def sync(arr):
             self.tmpL.setArray(arr)
-            self.dm.localToGlobal(self.tmpL, self.tmp1)
+            self.localToGlobal(self.tmpL, self.tmp1)
             self.dm.globalToLocal(self.tmp1, self.tmpL)
             return self.tmpL.getArray().copy()
 
@@ -435,7 +435,7 @@ class hillSLP(object):
         full = np.zeros(self.lpoints)
         full[ids] = srate
         self.tmpL.setArray(full)
-        self.dm.localToGlobal(self.tmpL, self.tmp1)
+        self.localToGlobal(self.tmpL, self.tmp1)
         self._hillDelivG.axpy(1.0, self.tmp1)
         if dual:
             own_f = 1.0 - self._surfaceComposition()[ids]
@@ -581,7 +581,7 @@ class hillSLP(object):
                 self._limL = self.hLocal.duplicate()
                 self._limG = self.hGlobal.duplicate()
             self._limL.setArray(R)
-            self.dm.localToGlobal(self._limL, self._limG)
+            self.localToGlobal(self._limL, self._limG)
             self.dm.globalToLocal(self._limG, self._limL)
             R = self._limL.getArray().copy()
             v = v * np.where(donor_k, R[:, None], R[nn])
@@ -907,7 +907,7 @@ class hillSLP(object):
         else:
             ff = surf.copy()
         self._ffL.setArray(ff)
-        self.dm.localToGlobal(self._ffL, self._ffG)
+        self.localToGlobal(self._ffL, self._ffG)
         self.dm.globalToLocal(self._ffG, self._ffL)
         ff = self._ffL.getArray().copy()
 
@@ -977,7 +977,7 @@ class hillSLP(object):
         )
         for c in range(nC):
             self.tmpL.setArray(comp[:, c])
-            self.dm.localToGlobal(self.tmpL, self.tmp1)
+            self.localToGlobal(self.tmpL, self.tmp1)
             self.dm.globalToLocal(self.tmp1, self.tmpL)
             comp[:, c] = self.tmpL.getArray()
 
@@ -1241,7 +1241,7 @@ class hillSLP(object):
                 provThick = provThick * scale
 
         self.tmpL.setArray(ndepo)
-        self.dm.localToGlobal(self.tmpL, self.tmp)
+        self.localToGlobal(self.tmpL, self.tmp)
 
         if provThick is not None:
             self._diffuseProvTracers(ndepo, provThick)
@@ -1322,7 +1322,7 @@ class hillSLP(object):
         q = np.zeros((self.lpoints, nC), dtype=np.float64)
         for c in range(nC):
             self.tmpL.setArray(provThick[:, c])
-            self.dm.localToGlobal(self.tmpL, sol)        # h^start (sub-step RHS)
+            self.localToGlobal(self.tmpL, sol)        # h^start (sub-step RHS)
             for _ in range(nsub):
                 sol.copy(result=rhs)                     # BE: M sol = sol_prev
                 ksp.solve(rhs, sol)
@@ -1376,7 +1376,7 @@ class hillSLP(object):
 
         self.hl.setArray(dh)
         self.hl.axpy(1.0, self.hLocal)
-        self.dm.localToGlobal(self.hl, self.h)
+        self.localToGlobal(self.hl, self.h)
 
         # Cached TS (rosw IMEX) shared across all _diffuseImplicit callers.
         if self._ts_marine is None:
@@ -1432,7 +1432,7 @@ class hillSLP(object):
         # node margin, ~16 % more time. Guard:
         # benchmarks/test_marine_diffusion.py (depth invariance).
         self.tmpL.setArray(5.0e-3 + 1.0e-4 * np.abs(dh))
-        self.dm.localToGlobal(self.tmpL, self._ts_marine_atol)
+        self.localToGlobal(self.tmpL, self._ts_marine_atol)
         ts.setTolerances(rtol=0.0, atol=self._ts_marine_atol)
         ts.setTime(0.0)
         # Reset the step COUNTER too (setTime only resets the clock). The TS is
@@ -1549,7 +1549,7 @@ class hillSLP(object):
         # Deposited surface h = bed + dh (global self.h, local self.hl).
         self.hl.setArray(dh)
         self.hl.axpy(1.0, self.hLocal)
-        self.dm.localToGlobal(self.hl, self.h)
+        self.localToGlobal(self.hl, self.h)
 
         if self._ksp_picard is None:
             self._ksp_picard = self._makeDiffusionKSP("marpicard_")
