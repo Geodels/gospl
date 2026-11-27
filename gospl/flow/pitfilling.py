@@ -18,7 +18,6 @@ if "READTHEDOCS" not in os.environ:
     from gospl._fortran import fill_dir
     from gospl._fortran import nghb_dir
     from gospl._fortran import getpitvol
-    from gospl._fortran import pits_cons
     from gospl._fortran import fill_depressions
     from gospl._fortran import graph_nodes
     from gospl._fortran import combine_edges
@@ -404,7 +403,17 @@ class PITFill(object):
             )
         t0 = process_time()
 
-        self.pitIDs = pits_cons(self.pitIDs, pitNb)
+        # Consecutive ids: a pit id becomes its 1-based rank in the sorted
+        # `pitNb` (ids not in it are kept). Was the Fortran `pits_cons`, a
+        # linear search of `pitNb` for every node: 0.26 s a step on a 500k
+        # mesh with many small pits; a sorted lookup gives the same ids.
+        pid = np.asarray(self.pitIDs)
+        k = np.searchsorted(pitNb, pid)
+        found = (pid > -1) & (k < len(pitNb))
+        found[found] = pitNb[k[found]] == pid[found]
+        new = pid.astype(np.int32)
+        new[found] = (k[found] + 1).astype(np.int32)
+        self.pitIDs = new
 
         return pitNb
 
@@ -499,8 +508,11 @@ class PITFill(object):
         # the smallest `pdir`, ties broken by smallest `locIDs` — identical
         # across any decomposition. Replaces the fortran `fill_rcvs` tie-break;
         # non-tied cases are unchanged.
-        ngb = self.FVmesh_ngbID                       # (n, K) local ids, -1 pad
+        # Only the pit rows are used, so only they are built (same result,
+        # a fraction of the (n, 12) work on a mesh with few pit cells).
         n = self.lpoints
+        rows = np.where(self.pitIDs > -1)[0]          # pit nodes
+        ngb = self.FVmesh_ngbID[rows]                 # (m, K) local ids, -1 pad
         valid = ngb >= 0
         cidx = np.where(valid, ngb, 0)
         cpd = pdir[cidx]
@@ -509,22 +521,18 @@ class PITFill(object):
         cand = (
             valid
             & (cpd > -1)
-            & (cpd < pdir[:, None])
-            & (ch <= self.lFill[:, None])
-            & (self.pitIDs[:, None] > -1)
+            & (cpd < pdir[rows, None])
+            & (ch <= self.lFill[rows, None])
         )
         BIG = np.iinfo(np.int64).max
         nid = np.int64(self.locIDs.max()) + 1         # lexicographic (pdir, locID)
         comp = np.where(cand, cpd.astype(np.int64) * nid + clid, BIG)
         kbest = comp.argmin(axis=1)
-        rows = np.arange(n)
-        has = comp[rows, kbest] < BIG
+        sub = np.arange(len(rows))
+        has = comp[sub, kbest] < BIG
         self.flatDirs = np.full(n, -1, dtype=np.int32)
-        ispit = self.pitIDs > -1
         # pit node with a candidate -> chosen receiver; pit node w/o -> self (sink)
-        self.flatDirs[ispit] = np.where(
-            has[ispit], ngb[rows, kbest][ispit], rows[ispit]
-        ).astype(np.int32)
+        self.flatDirs[rows] = np.where(has, ngb[sub, kbest], rows).astype(np.int32)
         self.flatDirs[self.lspillIDs] = -1
 
         return
@@ -789,19 +797,22 @@ class PITFill(object):
         # as `spill_pts` (case A: a strictly-lower neighbour drains the rim node;
         # case B: an equal-level border / non-pit neighbour), only the tie-break
         # is now canonical.
-        ngb = self.FVmesh_ngbID
+        # Only owned pit nodes can qualify: build the neighbour tests on those
+        # rows only (`lower`/`eqlvl` are indexed by position in `cand`).
+        cand = np.where((self.pitIDs > -1) & (self.inIDs == 1))[0]
+        pos = np.full(self.lpoints, -1, dtype=np.int64)
+        pos[cand] = np.arange(len(cand))
+        ngb = self.FVmesh_ngbID[cand]
         valid = ngb >= 0
         cidx = np.where(valid, ngb, 0)
         hc = self.lFill[cidx]
-        hi = self.lFill[:, None]
+        hi = self.lFill[cand, None]
         lower = valid & (hc < hi)                              # drains out (case A)
         eqlvl = valid & (hc == hi) & (
             (self.borders[cidx, 1] > 0) | (self.pitIDs[cidx] == -1)
         )                                                     # flat spill edge (case B)
-        ispit = self.pitIDs > -1
-        owned = self.inIDs == 1
-        qual = (lower.any(axis=1) | eqlvl.any(axis=1)) & ispit & owned
-        qidx = np.where(qual)[0]
+        qual = lower.any(axis=1) | eqlvl.any(axis=1)
+        qidx = cand[qual]
 
         # Per-pit smallest-locID qualifying rim node, reduced across ranks.
         bestlid = np.full(pitnbs, np.iinfo(np.int64).max, dtype=np.int64)
@@ -820,13 +831,13 @@ class PITFill(object):
             star = qidx[
                 self.locIDs[qidx].astype(np.int64) == bestlid[self.pitIDs[qidx]]
             ]
-            isA = lower[star].any(axis=1)
+            isA = lower[pos[star]].any(axis=1)
             sA = star[isA]                                     # case A: spill = rim node
             spillIDs[self.pitIDs[sA]] = sA
             rank[self.pitIDs[sA]] = MPIrank
             lspill[sA] = 1
             for i in star[~isA]:                              # case B (rare flat edges)
-                knb = ngb[i][eqlvl[i]]
+                knb = ngb[pos[i]][eqlvl[pos[i]]]
                 s = int(knb[np.argmin(self.locIDs[knb])])
                 spillIDs[self.pitIDs[i]] = s
                 rank[self.pitIDs[i]] = MPIrank

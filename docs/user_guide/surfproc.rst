@@ -104,10 +104,13 @@ Hillslope and marine deposition parameters
             diffusion:
                 # ... above keys ...
                 marineSolver: picard   # 'picard' (default) | 'ts'
-                picardSub: 20
+                picardSub: 20          # maximum number of sub-steps
+                picardDiff: 0.1        # target diffusion number per sub-step (0: always picardSub)
                 picardIts: 2
 
         By default the marine and lake non-linear diffusion uses a **lagged-diffusivity** backward-Euler scheme (``marineSolver: picard``): it takes ``picardSub`` sub-steps over the goSPL step (default 20), freezing the diffusivity within each and solving the resulting *linear* system with ``picardIts`` Picard updates (default 2). Each solve is linear (no non-linear stalls or step rejections). The alternative ``marineSolver: ts`` integrates the non-linear diffusion with an adaptive PETSc time-stepper (``rosw``), the default until November 2026. On a 190,000-node regional margin, ``picard`` with 20 sub-steps took 68 % of the ``ts`` step and its deposits were within 1.4 % (rms) of ``ts``; with 10 sub-steps it was faster (51 %) but 9 % off, and the ``ts`` time grows faster with the mesh size. The diffusion number of a sub-step grows as ``1/dx²``, so when you refine the mesh scale ``picardSub`` by about ``(dx_old/dx_new)²`` to keep the same accuracy (about 4× per halving of the cell size); use ``ts`` when you need the error-controlled solution. All solver choices and their settings are on the :ref:`solvers page <solvers>`.
+
+        The number of sub-steps follows the diffusion number of the step (since November 2026): ``D = (nonlinKm + 1e-4) * dt * max_i sum_j w_ij``, with ``w_ij`` the finite-volume face weights of the marine cells (about ``4 / dx^2``), sets ``ceil(D / picardDiff)`` sub-steps, at least 1 and at most ``picardSub``. Coarse meshes or short time steps therefore take a few sub-steps, fine meshes or long steps up to ``picardSub``, as before. With the default ``picardDiff: 0.1`` the deposit of one step differs from a 40-sub-step solution by about 0.15 % rms (100,000-node margin, ``D = 0.4``, 4 sub-steps instead of 20, marine stage 1.1 -> 0.4 s a step); 0.05 halves that error, 0.2 doubles it. ``picardDiff: 0`` always takes ``picardSub`` sub-steps (the behaviour until November 2026).
 
         If the adaptive ``ts`` solver gives up during a run (too many rejected internal steps, typically with km-thick river-mouth deposits over steep slopes on a global mesh), goSPL prints a warning and switches to the ``picard`` solver for the rest of the run instead of stopping (it uses ``picardSub``/``picardIts``, or their defaults).
 

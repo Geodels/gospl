@@ -619,6 +619,12 @@ class ReadYaml(object):
             self.marineSolver = str(hillDict.get("marineSolver", "picard")).lower()
             self.picardSub = int(hillDict.get("picardSub", 20))
             self.picardIts = int(hillDict.get("picardIts", 2))
+            # Target diffusion number per Picard sub-step: the step's largest
+            # diffusion number over the diffusing cells sets the number of
+            # sub-steps (at most picardSub); 0 = always picardSub. Default 0.1
+            # (~0.15 % rms deposit error from one step on a 100k-node margin,
+            # 2026-11-28; picardSub 20 alone was 0.02 %, at 5x the cost).
+            self.picardDiff = hillDict.get("picardDiff", 0.1)
             # Optional channel threshold (m3/yr): land cells whose discharge
             # reaches it are rivers, held fixed in the hillslope diffusion; the
             # material hillslopes deliver to them joins the routed river load
@@ -639,6 +645,7 @@ class ReadYaml(object):
             self.marineSolver = "picard"
             self.picardSub = 20
             self.picardIts = 2
+            self.picardDiff = 0.1
 
         self.clinSlp = max(1.0e-6, self.clinSlp)
         self.nl_pit_inlet_bias = min(1.0, max(0.0, self.nl_pit_inlet_bias))
@@ -646,6 +653,13 @@ class ReadYaml(object):
             self.marineSolver = "picard"
         self.picardSub = max(1, self.picardSub)
         self.picardIts = max(1, self.picardIts)
+        if self.picardDiff is not None:
+            self.picardDiff = float(self.picardDiff)
+            if self.picardDiff < 0.0:
+                raise ValueError("diffusion: picardDiff must be >= 0 (a diffusion "
+                                 "number per sub-step, e.g. 0.1; 0 = always picardSub).")
+            if self.picardDiff == 0.0:
+                self.picardDiff = None
         if self.hillChannelQ is not None:
             self.hillChannelQ = float(self.hillChannelQ)
             if self.hillChannelQ <= 0.0:

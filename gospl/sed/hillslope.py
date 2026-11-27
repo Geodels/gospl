@@ -20,6 +20,17 @@ if "READTHEDOCS" not in os.environ:
 MPIrank = petsc4py.PETSc.COMM_WORLD.Get_rank()
 
 
+def _rowsum(a):
+    """Sum of each row of a 2-D array, the columns added in order. Unlike
+    ``a.sum(axis=1)`` the rounding does not depend on the number of rows
+    (NumPy picks its reduction order from the array shape), so a row gives
+    the same sum on any partition and in any subset of rows."""
+    s = a[:, 0].copy()
+    for k in range(1, a.shape[1]):
+        s += a[:, k]
+    return s
+
+
 class hillSLP(object):
     """
     This class encapsulates all the functions related to hillslope (soil creep) processes (both linear and non-linear cases are implemented).
@@ -558,13 +569,21 @@ class hillSLP(object):
         if self._fvFaceW is None:
             g = jacobiancoeff(h, np.ones(self.lpoints), np.zeros(self.lpoints))
             self._fvFaceW = -g[:, 1 : 1 + ngb.shape[1]]
-        W = self._fvFaceW
+        # Rows with Cd == 0 have every face closed (`gate`), so their
+        # coefficients and residual are exact zeros: build the (rows, K)
+        # arrays on the rows with Cd > 0 only (the marine/lake cells). Row
+        # sums add the K columns in order (`_rowsum`): NumPy's `sum(axis=1)`
+        # changes its order with the array size, so the old sums depended on
+        # the number of local nodes (1-ulp, partition-dependent).
+        act = np.where(Cd > 0.0)[0]
+        W = self._fvFaceW[act]
+        ngb = ngb[act]
         valid = (W > 0.0) & (ngb >= 0)
         nn = np.where(valid, ngb, 0)
 
-        hk = h[:, None]
+        hk = h[act, None]
         hn = h[nn]
-        ck = Cd[:, None]
+        ck = Cd[act, None]
         cn = Cd[nn]
         gate = valid & (ck > 0.0) & (cn > 0.0)
         donor_k = (hk > hn) | ((hk == hn) & (ck >= cn))
@@ -573,7 +592,8 @@ class hillSLP(object):
         dz = hk - hn
         if limit is not None:
             avail, dtl = limit
-            out = dtl * np.where(donor_k, v * np.maximum(dz, 0.0), 0.0).sum(axis=1)
+            out = np.zeros(self.lpoints)
+            out[act] = dtl * _rowsum(np.where(donor_k, v * np.maximum(dz, 0.0), 0.0))
             R = np.ones(self.lpoints)
             over = out > avail
             R[over] = np.maximum(avail[over], 0.0) / out[over]
@@ -584,19 +604,20 @@ class hillSLP(object):
             self.localToGlobal(self._limL, self._limG)
             self.dm.globalToLocal(self._limG, self._limL)
             R = self._limL.getArray().copy()
-            v = v * np.where(donor_k, R[:, None], R[nn])
+            v = v * np.where(donor_k, R[act, None], R[nn])
 
         coeffs = np.zeros((self.lpoints, 1 + ngb.shape[1]))
-        coeffs[:, 0] = v.sum(axis=1)
-        coeffs[:, 1:] = -v
+        coeffs[act, 0] = _rowsum(v)
+        coeffs[act, 1:] = -v
         if Cp is not None:
             # d/dh of the donor's Cd(h) term: W * Cp_donor * (h_k - h_n).
             dflux = np.where(gate, W * dz, 0.0)
-            pk = Cp[:, None]
+            pk = Cp[act, None]
             pn = Cp[nn]
-            coeffs[:, 0] += np.where(donor_k, pk * dflux, 0.0).sum(axis=1)
-            coeffs[:, 1:] += np.where(donor_k, 0.0, pn * dflux)
-        res = (v * dz).sum(axis=1)
+            coeffs[act, 0] += _rowsum(np.where(donor_k, pk * dflux, 0.0))
+            coeffs[act, 1:] += np.where(donor_k, 0.0, pn * dflux)
+        res = np.zeros(self.lpoints)
+        res[act] = _rowsum(v * dz)
 
         return coeffs, res
 
@@ -1293,7 +1314,7 @@ class hillSLP(object):
 
         mask = self.seaID
         nC = provThick.shape[1]
-        nsub = int(getattr(self, "picardSub", 20))
+        nsub = self._picardSubsteps(mask, self.nlK)
         dt_sub = self.dt / nsub
 
         # Converged marine diffusivity at the post-diffusion deposit state,
@@ -1505,6 +1526,42 @@ class hillSLP(object):
 
         return ndepo
 
+    def _picardSubsteps(self, mask, Cd_val):
+        """
+        Number of backward-Euler sub-steps of the Picard marine/lake diffusion
+        (and of the provenance tracers that follow it) for this step.
+
+        With ``diffusion: picardDiff`` (a target diffusion number per
+        sub-step), the step's largest diffusion number over the diffusing
+        cells, ``D = (Cd_val + minDiff) * dt * max_i sum_j W_ij`` (``W`` the
+        finite-volume face weights, ``Cd_val + minDiff`` the largest possible
+        diffusivity), sets ``ceil(D / picardDiff)`` sub-steps, never more than
+        ``picardSub`` and at least 1. The maximum is reduced over the ranks
+        (collective), so every rank takes the same number. Without
+        ``picardDiff`` the count is ``picardSub``.
+
+        :arg mask: cells where the diffusion acts (indices or booleans)
+        :arg Cd_val: diffusion coefficient (m2/yr)
+        :return: number of sub-steps
+        """
+        nmax = max(1, int(getattr(self, "picardSub", 20)))
+        target = getattr(self, "picardDiff", None)
+        if not target:
+            return nmax
+        if self._fvFaceW is None:
+            g = jacobiancoeff(self.hLocal.getArray(), np.ones(self.lpoints),
+                              np.zeros(self.lpoints))
+            self._fvFaceW = -g[:, 1 : 1 + self.FVmesh_ngbID.shape[1]]
+        W = self._fvFaceW
+        S = np.where((W > 0.0) & (self.FVmesh_ngbID >= 0), W, 0.0).sum(axis=1)
+        m = np.zeros(self.lpoints, dtype=bool)
+        m[mask] = True
+        m &= self.inIDs == 1
+        local = float(S[m].max()) if m.any() else 0.0
+        smax = MPI.COMM_WORLD.allreduce(local, op=MPI.MAX)
+        D = (float(Cd_val) + self.minDiff) * smax * self.dt
+        return int(min(nmax, max(1, int(np.ceil(D / float(target))))))
+
     def _diffuseImplicitPicard(self, dh, mask, Cd_val, label="diffusion"):
         r"""
         Lagged-diffusivity (Picard) alternative to ``_diffuseImplicit`` for the
@@ -1536,7 +1593,8 @@ class hillSLP(object):
         """
 
         t0 = process_time()
-        nsub = int(getattr(self, "picardSub", 20))
+        nsub = self._picardSubsteps(mask, Cd_val)
+        self._picardNsub = nsub
         npic = int(getattr(self, "picardIts", 2))
         dt_sub = self.dt / nsub
 

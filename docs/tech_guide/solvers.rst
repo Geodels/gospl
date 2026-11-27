@@ -161,9 +161,10 @@ Marine and lake deposition
      - Default
      - Alternatives and settings
    * - marine and lake diffusion (``marpicard_``)
-     - ``marineSolver: picard``: lagged-diffusivity backward Euler,
-       ``picardSub: 20`` sub-steps, ``picardIts: 2`` Picard iterations, each
-       a linear Richardson + ``bjacobi`` solve
+     - ``marineSolver: picard``: lagged-diffusivity backward Euler, at most
+       ``picardSub: 20`` sub-steps (``ceil(D / picardDiff)``, ``picardDiff``
+       0.1, ``D`` the step's largest diffusion number), ``picardIts: 2``
+       Picard iterations, each a linear Richardson + ``bjacobi`` solve
      - ``marineSolver: ts``: adaptive non-linear TS ``rosw`` (the default until
        November 2026). Tested on 189,497 nodes: ``picard`` with 20 sub-steps
        took 68 % of the ``ts`` step and its deposits were within 1.4 % rms of
@@ -172,12 +173,17 @@ Marine and lake deposition
        finer meshes scale ``picardSub`` by about ``(dx_old/dx_new)^2``. If
        ``ts`` gives up during a run, goSPL switches to ``picard``. ``picard``
        also limits each cell's export to its deposit, which ``ts`` does not.
+       Adaptive sub-steps (November 2026), 100k-node margin, one step against
+       40 sub-steps: ``picardDiff`` 0.05 (8 sub-steps) 0.08 % rms, 0.1 (4)
+       0.15 %, 0.2 (2) 0.25 %, 0.5 (1) 0.71 %; 20 fixed sub-steps 0.02 % at
+       about 2.7x the cost of the marine stage. ``picardDiff: 0`` restores the
+       fixed count.
    * - marine flow-direction smoothing (``marsmooth_``)
      - KSP Richardson + ``bjacobi``, cached
      - ``marsmooth_`` options.
    * - lithology and provenance columns in the marine diffusion
        (``provdiff_``)
-     - the operator of the bulk diffusion, ``picardSub`` backward-Euler
+     - the operator of the bulk diffusion, the same number of backward-Euler
        sub-steps, Richardson + ``bjacobi``
      - follows ``picardSub``.
    * - coupled marine deposition with ``Gmar > 0`` on a sphere

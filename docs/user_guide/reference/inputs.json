@@ -493,10 +493,19 @@
     "key": "picardSub",
     "unit": "- (sub-steps)",
     "default": "20",
-    "meaning": "Number of sub-steps of the picard marine solver per goSPL step.",
+    "meaning": "Maximum number of sub-steps of the picard marine solver per goSPL step (the number used follows picardDiff; all of them with picardDiff: 0).",
     "range": "10 to 100 (20 gave 1.4 % rms of ts on a 190k-node margin)",
-    "resolution": "Scale by about (dx_old/dx_new)^2 when refining (4x per halving) and with longer dt, since the sub-step diffusion number grows as dt/dx^2.",
+    "resolution": "The cap matters on fine meshes and long dt, where the diffusion number is large: raise it by about (dx_old/dx_new)^2 when refining (4x per halving).",
     "notes": "Minimum 1."
+   },
+   {
+    "key": "picardDiff",
+    "unit": "- (diffusion number)",
+    "default": "0.1",
+    "meaning": "Target diffusion number per picard sub-step: the step's largest diffusion number over the diffusing cells, (nonlinKm + 1e-4) dt max sum w, sets ceil(D / picardDiff) sub-steps (at most picardSub). 0 always uses picardSub.",
+    "range": "0.05 to 0.2 (one-step deposit error ~0.08 % / 0.15 % / 0.25 % rms of a 40-sub-step solve on a 100k-node margin)",
+    "resolution": "Resolution-independent: the number of sub-steps follows dt/dx^2 by itself, up to picardSub.",
+    "notes": "Added 2026-11-28; before, picardSub sub-steps were always taken."
    },
    {
     "key": "picardIts",

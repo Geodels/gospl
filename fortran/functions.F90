@@ -99,6 +99,12 @@ module meshparams
     procedure :: wpush
   end type
   type (wgraph) :: graph
+  ! Hash index of the watershed graph: slot -> position in graph%buf (0 =
+  ! empty), keyed on the pair (w1, w2); open addressing, linear probing,
+  ! power-of-two size. Rebuilt from graph%buf when invalid (after a wpop).
+  integer, dimension(:), allocatable :: whash
+  integer :: whsize = 0
+  logical :: whvalid = .false.
 
   ! Definition of priority queue functions
   ! The priority is based on the mesh elevation
@@ -188,29 +194,84 @@ module meshparams
       res = this%buf(1)
       this%buf(1) = this%buf(this%n)
       this%n = this%n - 1
+      whvalid = .false.
     end function wpop
+
+    ! Hash slot of a watershed pair (power-of-two table).
+    integer function whslot(w1, w2)
+      integer, intent(in) :: w1, w2
+      integer(kind=8) :: key
+      key = int(w1, 8) * 2654435761_8 + int(w2, 8) * 40503_8
+      whslot = int(iand(key, int(whsize - 1, 8))) + 1
+    end function whslot
+
+    ! Position of the pair (w1, w2) in graph%buf, 0 if absent.
+    integer function wfind(this, w1, w2)
+      class(wgraph), intent(in) :: this
+      integer, intent(in) :: w1, w2
+      integer :: h, k
+      wfind = 0
+      h = whslot(w1, w2)
+      do
+        k = whash(h)
+        if(k == 0) return
+        if(this%buf(k)%w1 == w1 .and. this%buf(k)%w2 == w2)then
+          wfind = k
+          return
+        endif
+        h = h + 1
+        if(h > whsize) h = 1
+      enddo
+    end function wfind
+
+    ! Rebuild the hash index of graph%buf(1:n) with at least `req` slots.
+    subroutine wrehash(this, req)
+      class(wgraph), intent(in) :: this
+      integer, intent(in) :: req
+      integer :: k, h
+      whsize = 1024
+      do while(whsize < req)
+        whsize = 2 * whsize
+      enddo
+      if(allocated(whash)) deallocate(whash)
+      allocate(whash(whsize))
+      whash = 0
+      do k = 1, this%n
+        h = whslot(this%buf(k)%w1, this%buf(k)%w2)
+        do while(whash(h) /= 0)
+          h = h + 1
+          if(h > whsize) h = 1
+        enddo
+        whash(h) = k
+      enddo
+      whvalid = .true.
+    end subroutine wrehash
     ! Pushes new values in the  watershed graph
     subroutine wpush(this, w1, w2, Z, id)
+      ! A pair already in the graph keeps its position and takes the new
+      ! (Z, id) only for a strictly lower Z; a new pair is appended. The
+      ! pair is found through the hash index (`whash`) instead of a scan of
+      ! the whole graph (quadratic in the number of watershed pairs: most of
+      ! fill_tile's time on a dissected 500k mesh). Same result and order.
       class(wgraph), intent(inout) :: this
       double precision :: Z
-      integer  :: w1, w2, id, k
+      integer  :: w1, w2, id, k, h
       type(wnode)  :: x
       type(wnode), allocatable  :: tmp(:)
       logical :: add
       if (.not.allocated(this%buf)) allocate(this%buf(1))
+      if (.not. whvalid) call wrehash(this, 4 * max(this%n, 1))
       add = .True.
-      lp: do k = 1, this%n
+      k = wfind(this, w1, w2)
+      if(k > 0)then
         x = this%buf(k)
-        if(w1 == x%w1 .and. w2 == x%w2)then
-          if(Z < x%Z)then
-            x%Z = Z
-            x%id = id
-            this%buf(k) = x
-          endif
-          add = .False.
-          exit lp
+        if(Z < x%Z)then
+          x%Z = Z
+          x%id = id
+          this%buf(k) = x
         endif
-      enddo lp
+        add = .False.
+      endif
       if(add .or. this%n == 0)then
         x%Z = Z
         x%id = id
@@ -223,6 +284,16 @@ module meshparams
           call move_alloc(tmp, this%buf)
         end if
         this%buf(this%n) = x
+        if(2 * this%n > whsize)then
+          call wrehash(this, 4 * this%n)
+        else
+          h = whslot(w1, w2)
+          do while(whash(h) /= 0)
+            h = h + 1
+            if(h > whsize) h = 1
+          enddo
+          whash(h) = this%n
+        endif
       endif
     end subroutine wpush
 
@@ -1654,10 +1725,11 @@ subroutine mfdreceivers(nRcv, exp, elev, sl, gid, rcv, dist, wgt, nb)
   double precision, intent(out) :: dist(nb,nRcv)
   double precision, intent(out) :: wgt(nb,nRcv)
 
-  integer :: k, n, p, kk
+  integer :: k, n, p, kk, pb, cnt
   double precision :: slp(12),dst(12),val,slope(12)
-  double precision :: e, fexp
+  double precision :: e, fexp, lv, b1, b2, dz
   integer :: id(12), pos(12)
+  logical :: done
 
   rcv = -1
   dist = 0.
@@ -1682,6 +1754,52 @@ subroutine mfdreceivers(nRcv, exp, elev, sl, gid, rcv, dist, wgt, nb)
         fexp = 1.0
       endif
       ! fexp = exp
+      ! Single flow direction: the receiver is the neighbour with the largest
+      ! dz**fexp / L and its weight is exactly 1. Rank on the logarithm
+      ! fexp*log(dz) - log(L) (one log instead of a pow per neighbour). When
+      ! the two best are within 1e-9 (relative) of each other, or dz**fexp
+      ! could underflow, the exact path below decides, with its gid
+      ! tie-break, so the receivers are the same bit for bit.
+      done = .false.
+      if(nRcv == 1)then
+        cnt = 0
+        pb = 0
+        b1 = -huge(1.d0)
+        b2 = -huge(1.d0)
+        done = .true.
+        do p = 1, FVnNb(k)
+          n = FVnID(k,p)+1
+          if(n>0 .and. FVeLgt(k,p)>0.)then
+            dz = elev(k) - elev(n)
+            if(dz>0.)then
+              lv = fexp * log(dz)
+              if(lv < -700.d0)then
+                done = .false.
+              endif
+              lv = lv - log(FVeLgt(k,p))
+              cnt = cnt + 1
+              if(lv > b1)then
+                b2 = b1
+                b1 = lv
+                pb = p
+              elseif(lv > b2)then
+                b2 = lv
+              endif
+            endif
+          endif
+        enddo
+        if(cnt >= 2 .and. b1 - b2 < 1.d-9) done = .false.
+        if(done)then
+          if(cnt == 0)then
+            rcv(k,1) = k-1
+          else
+            rcv(k,1) = FVnID(k,pb)
+            dist(k,1) = FVeLgt(k,pb)
+            wgt(k,1) = 1.d0
+          endif
+        endif
+      endif
+      if(done) cycle
       slp = 0.
       id = 0
       val = 0.

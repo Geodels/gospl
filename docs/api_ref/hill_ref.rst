@@ -45,6 +45,7 @@ Class hillSLP
       ~hillSLP._diffuseOcean
       ~hillSLP._diffuseImplicit
       ~hillSLP._diffuseImplicitPicard
+      ~hillSLP._picardSubsteps
       ~hillSLP._hillslopeProvFraction
       ~hillSLP._diffuseProvTracers
 
@@ -79,5 +80,6 @@ Private functions
 .. automethod:: sed.hillslope.hillSLP._diffuseOcean
 .. automethod:: sed.hillslope.hillSLP._diffuseImplicit
 .. automethod:: sed.hillslope.hillSLP._diffuseImplicitPicard
+.. automethod:: sed.hillslope.hillSLP._picardSubsteps
 .. automethod:: sed.hillslope.hillSLP._hillslopeProvFraction
 .. automethod:: sed.hillslope.hillSLP._diffuseProvTracers
