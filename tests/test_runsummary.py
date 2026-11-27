@@ -71,7 +71,8 @@ def test_summary_records_every_step(tmp_path):
         assert r["volume"]["net"] == pytest.approx(
             r["volume"]["eroded"] + r["volume"]["deposited"])
         # the main discharge solve runs every step and is counted
-        assert r["ksp"]["fatal"]["solves"] >= 1
+        # (counted as "fatal", "fatal_dag" or "fatal_exact" by the solver used)
+        assert sum(v["solves"] for k, v in r["ksp"].items() if k.startswith("fatal")) >= 1
         assert {e["kind"] for e in r["events"]} <= {
             "flow_cascade", "flow_ksp_fallback_failed", "flow_ksp_exact_rescue",
             "ksp_stale_guess_reset",

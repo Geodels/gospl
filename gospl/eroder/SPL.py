@@ -309,7 +309,7 @@ class SPL(object):
             eMat.mult(self.hOld, self.tmp1)
             self.tmp1.aypx(-1.0, self.hOld)
             self.tmp.set(0.0)
-            self._solve_KSP(False, eMat, self.tmp1, self.tmp)
+            self._solve_KSP(False, eMat, self.tmp1, self.tmp, dag=True)
             self.hOld.copy(result=self.stepED)
             self.stepED.axpy(1.0, self.tmp)
             eMat.destroy()

@@ -326,6 +326,28 @@ python module _fortran
             integer, optional,check(len(elev)>=nb),depend(elev) :: nb=len(elev)
         end subroutine filllabel
 
+        subroutine dagorder(ia,ja,aa,order,nord,n,nnz)
+            integer dimension(n + 1),intent(in) :: ia
+            integer dimension(nnz),intent(in) :: ja
+            double precision dimension(nnz),intent(in),depend(nnz) :: aa
+            integer dimension(n),intent(out),depend(n) :: order
+            integer intent(out) :: nord
+            integer, optional,check((len(ia)-1)>=n),depend(ia) :: n=(len(ia)-1)
+            integer, optional,check(len(ja)>=nnz),depend(ja) :: nnz=len(ja)
+        end subroutine dagorder
+
+        subroutine dagsweep(ia,ja,aa,order,nord,b,x,n,nnz)
+            integer dimension(n + 1),intent(in) :: ia
+            integer dimension(nnz),intent(in) :: ja
+            double precision dimension(nnz),intent(in),depend(nnz) :: aa
+            integer dimension(n),intent(in),depend(n) :: order
+            integer intent(in) :: nord
+            double precision dimension(n),intent(in),depend(n) :: b
+            double precision dimension(n),intent(out),depend(n) :: x
+            integer, optional,check((len(ia)-1)>=n),depend(ia) :: n=(len(ia)-1)
+            integer, optional,check(len(ja)>=nnz),depend(ja) :: nnz=len(ja)
+        end subroutine dagsweep
+
     end interface
 
 end python module _fortran

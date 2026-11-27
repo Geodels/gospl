@@ -3083,3 +3083,145 @@ subroutine filllabel(sl, elev, ngbid, fillz, labels, nb)
   return
 
 end subroutine filllabel
+
+subroutine dagorder(ia, ja, aa, order, nord, n, nnz)
+!*****************************************************************************
+! Drainage order of a sparse matrix whose off-diagonal graph is acyclic
+! (docs/DESIGN_DAG_SOLVER.md): row r can be solved once every row j of its
+! non-zero off-diagonal entries a(r,j) is (Kahn's algorithm). The matrix is in
+! CSR form with 0-based row pointers `ia` and column indices `ja` (as SciPy and
+! PETSc give them). Zero-valued entries are not dependencies.
+!
+! order: 0-based row ids in solving order (first `nord` entries, -1 after).
+! nord:  number of rows ordered; nord < n means a cycle (rows left out).
+
+  implicit none
+
+  integer :: n
+  integer :: nnz
+  integer,intent(in) :: ia(n+1)
+  integer,intent(in) :: ja(nnz)
+  double precision,intent(in) :: aa(nnz)
+  integer,intent(out) :: order(n)
+  integer,intent(out) :: nord
+
+  integer :: r, j, k, p, head, tail
+  integer, dimension(:), allocatable :: deg, tptr, tfill, tlist
+
+  allocate(deg(n), tptr(n+1), tfill(n), tlist(max(nnz,1)))
+  deg = 0
+  tfill = 0
+  ! Dependencies of each row, and how many rows wait for each column.
+  do r = 1, n
+    do k = ia(r)+1, ia(r+1)
+      j = ja(k) + 1
+      if(j /= r .and. j >= 1 .and. j <= n .and. aa(k) /= 0.d0)then
+        deg(r) = deg(r) + 1
+        tfill(j) = tfill(j) + 1
+      endif
+    enddo
+  enddo
+  ! Counting sort: tlist(tptr(j):tptr(j+1)-1) = rows waiting for row j.
+  tptr(1) = 1
+  do j = 1, n
+    tptr(j+1) = tptr(j) + tfill(j)
+  enddo
+  tfill = 0
+  do r = 1, n
+    do k = ia(r)+1, ia(r+1)
+      j = ja(k) + 1
+      if(j /= r .and. j >= 1 .and. j <= n .and. aa(k) /= 0.d0)then
+        tlist(tptr(j)+tfill(j)) = r
+        tfill(j) = tfill(j) + 1
+      endif
+    enddo
+  enddo
+  ! FIFO queue held in `order`.
+  order = -1
+  tail = 0
+  do r = 1, n
+    if(deg(r) == 0)then
+      tail = tail + 1
+      order(tail) = r
+    endif
+  enddo
+  head = 1
+  do while(head <= tail)
+    j = order(head)
+    head = head + 1
+    do p = tptr(j), tptr(j+1)-1
+      r = tlist(p)
+      deg(r) = deg(r) - 1
+      if(deg(r) == 0)then
+        tail = tail + 1
+        order(tail) = r
+      endif
+    enddo
+  enddo
+  nord = tail
+  do p = 1, nord
+    order(p) = order(p) - 1
+  enddo
+  deallocate(deg, tptr, tfill, tlist)
+
+  return
+
+end subroutine dagorder
+
+subroutine dagsweep(ia, ja, aa, order, nord, b, x, n, nnz)
+!*****************************************************************************
+! Solve A x = b in one pass along `order` (from dagorder): row r gives
+! x(r) = (b(r) - sum_{j /= r} a(r,j) x(j)) / sum a(r,r). Exact when the
+! off-diagonal graph is acyclic (nord = n). Rows left out by a cycle get
+! b(r) / a(r,r) (the caller does not use this path on a cyclic block).
+
+  implicit none
+
+  integer :: n
+  integer :: nnz
+  integer :: nord
+  integer,intent(in) :: ia(n+1)
+  integer,intent(in) :: ja(nnz)
+  double precision,intent(in) :: aa(nnz)
+  integer,intent(in) :: order(n)
+  double precision,intent(in) :: b(n)
+  double precision,intent(out) :: x(n)
+
+  integer :: r, j, k, p
+  double precision :: s, d
+  logical, dimension(:), allocatable :: done
+
+  allocate(done(n))
+  done = .false.
+  x = 0.d0
+  do p = 1, min(nord, n)
+    r = order(p) + 1
+    s = b(r)
+    d = 0.d0
+    do k = ia(r)+1, ia(r+1)
+      j = ja(k) + 1
+      if(j == r)then
+        d = d + aa(k)
+      elseif(j >= 1 .and. j <= n)then
+        s = s - aa(k) * x(j)
+      endif
+    enddo
+    if(d /= 0.d0)then
+      x(r) = s / d
+    endif
+    done(r) = .true.
+  enddo
+  do r = 1, n
+    if(.not. done(r))then
+      d = 0.d0
+      do k = ia(r)+1, ia(r+1)
+        if(ja(k)+1 == r) d = d + aa(k)
+      enddo
+      if(d /= 0.d0) x(r) = b(r) / d
+    endif
+  enddo
+  deallocate(done)
+
+  return
+
+end subroutine dagsweep

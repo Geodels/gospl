@@ -1475,10 +1475,10 @@ class GWMesh(object):
             if kappa > 0.0:                           # in-transit first-order loss
                 M = self.fMati.copy()
                 M.shift(kappa)                        # (I − Wᵀ) + κ I
-                self._solve_KSP(False, M, self.tmp, self.riverSoluteG)
+                self._solve_KSP(False, M, self.tmp, self.riverSoluteG, dag=True)
                 M.destroy()
             else:                                     # conservative accumulation
-                self._solve_KSP(False, self.fMati, self.tmp, self.riverSoluteG)
+                self._solve_KSP(False, self.fMati, self.tmp, self.riverSoluteG, dag=True)
             self.dm.globalToLocal(self.riverSoluteG, self.riverSoluteL)
             Lk = np.maximum(self.riverSoluteL.getArray().copy(), 0.0)
             self.riverSoluteSp[:, k] = Lk

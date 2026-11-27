@@ -164,7 +164,7 @@ class soilSPL(object):
             self.tmp.waxpy(-1.0, h, self.hOld)
             self.tmp1.pointwiseMult(self.tmp, self.areaGlobal)
             self.tmp1.scale(1. / self.dt)
-            self._solve_KSP(True, self.fMati, self.tmp1, self.tmp)
+            self._solve_KSP(True, self.fMati, self.tmp1, self.tmp, dag=True)
             self.dm.globalToLocal(self.tmp, self.tmpL)
             Qt = self.tmpL.getArray()
             Qt[Qt < 0.] = 0.

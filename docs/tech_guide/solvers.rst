@@ -56,8 +56,16 @@ The implicit flow accumulation ``(I - W^T) q = b`` (water, sediment, solutes).
    * - Solver
      - Default
      - Alternatives and settings
+   * - drainage-order solve (``flowdag_``)
+     - ``fgmres`` + a shell preconditioner that inverts each rank's block
+       exactly by one pass in drainage order (no factorisation); used first
+       for every routing solve and the SPL matrix when no block has a cycle
+     - ``GOSPL_FLOW_DAG=0`` switches it off. 500k-node square, one rank,
+       s/step: dissected 0.954 (LU rescue) -> 0.823, noisy flat 4.08 -> 1.35;
+       routing solves equal to the iterative ones within ``rtol``; 1
+       iteration serially, ~1 per partition crossing in parallel.
    * - main routing (``flowacc_``)
-     - ``fgmres`` + ``bjacobi`` (ILU)
+     - ``fgmres`` + ``bjacobi`` (ILU), for blocks with a cycle
      - ``GOSPL_FLOW_KSP=richardson`` and ``GOSPL_FLOW_PC`` (environment
        variables) select the Krylov method and preconditioner; ``fgmres`` is
        the default because Richardson diverged partition-dependently on long
