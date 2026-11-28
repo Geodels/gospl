@@ -29,6 +29,7 @@ if "READTHEDOCS" not in os.environ:
     from gospl._fortran import dagorder
     from gospl._fortran import oceansweep
     from gospl._fortran import oceansweepc
+from gospl.flow.flowplex import csr_for_fortran
 
 MPIrank = petsc4py.PETSc.COMM_WORLD.Get_rank()
 MPIcomm = petsc4py.PETSc.COMM_WORLD
@@ -735,10 +736,7 @@ class SEAMesh(object):
         """
         if self._oceanCSR is None:
             D = self.dMat1.getDiagonalBlock()
-            ia, ja, aa = D.getValuesCSR()
-            ia = ia.astype(np.int32)
-            ja = ja.astype(np.int32)
-            aa = np.asarray(aa, dtype=np.float64)
+            ia, ja, aa = csr_for_fortran(*D.getValuesCSR())
             order, nord = dagorder(ia, ja, aa)
             # kept while the operator is reused (marineRouteEvery > 1)
             self._oceanCSR = (ia, ja, aa, order, nord)

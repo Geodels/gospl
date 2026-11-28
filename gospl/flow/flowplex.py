@@ -21,6 +21,24 @@ MPIcomm = petsc4py.PETSc.COMM_WORLD
 STALL_REASON = petsc4py.PETSc.KSP.ConvergedReason.DIVERGED_BREAKDOWN
 
 
+def csr_for_fortran(ia, ja, aa):
+    """
+    CSR arrays for the Fortran sweep kernels (dagorder, dagsweep, sedsweep,
+    oceansweep, fracsweep): int32 indices, float64 values, and a one-element
+    zero entry when the block has no non-zero (f2py rejects zero-length
+    arrays; the kernels skip a zero entry and empty rows). A rank whose
+    partition has no flow edges (an all-sea or all-sink block) gives such a
+    block.
+    """
+    ia = np.asarray(ia, dtype=np.int32)
+    ja = np.asarray(ja, dtype=np.int32)
+    aa = np.asarray(aa, dtype=np.float64)
+    if ja.size == 0:
+        ja = np.zeros(1, dtype=np.int32)
+        aa = np.zeros(1, dtype=np.float64)
+    return ia, ja, aa
+
+
 class _DAGBlockPC(object):
     """
     PETSc ``PCSHELL`` context: block Jacobi with the rank's diagonal block
@@ -42,9 +60,8 @@ class _DAGBlockPC(object):
         :return: True when the block is acyclic (every row ordered).
         """
         D = matrix.getDiagonalBlock()
-        ia, ja, aa = D.getValuesCSR()
-        self.csr = (ia.astype(np.int32), ja.astype(np.int32), np.asarray(aa, dtype=np.float64))
-        self.n = len(ia) - 1
+        self.csr = csr_for_fortran(*D.getValuesCSR())
+        self.n = len(self.csr[0]) - 1
         self.order, self.nord = dagorder(*self.csr)
         return self.nord == self.n
 
