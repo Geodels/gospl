@@ -17,6 +17,7 @@ if "READTHEDOCS" not in os.environ:
     from gospl._fortran import stencilmvm
     from gospl._fortran import ilu0fact
     from gospl._fortran import ilu0solvem
+    from gospl._fortran import richilu0
     from gospl._fortran import hillslp_nl
     from gospl._fortran import cellslope
     from gospl._fortran import jacobiancoeff
@@ -1339,9 +1340,10 @@ class hillSLP(object):
         block-Jacobi ILU(0) in natural ordering, warm start from the previous
         sub-step, stopped when the preconditioned residual is below ``rtol``
         times the preconditioned right-hand side, PETSc's default test) but
-        on all columns together: the matrix and the factors are read once per
-        iteration for every column (Fortran ``stencilmvm``, ``ilu0fact``,
-        ``ilu0solvem``). Equal to the per-column solves to their tolerance.
+        on all columns together, one fused iteration per call (Fortran
+        ``richilu0``: residual, ILU(0) solve and update; ``ilu0fact`` factorises
+        once per call), each sub-step started from the linear extrapolation of
+        the last two. Equal to the per-column solves to their tolerance.
         Collective (one halo update per column and one reduction per
         iteration).
 
@@ -1358,8 +1360,13 @@ class hillSLP(object):
         nb = self.maxnb
         pos = -np.ones(self.lpoints, dtype=np.int64)
         pos[own] = np.arange(nown)
-        c = np.ascontiguousarray(coeffs[:, : 1 + nb].T, dtype=np.float64)
-        ngb = np.ascontiguousarray(self.FVmesh_ngbID[:, :nb].T, dtype=np.int32)
+        # Fortran (k, n) arrays as transposed views of C-ordered (n, k) ones:
+        # no copy at each call (f2py copies arrays that are not in Fortran
+        # order)
+        cC = np.ascontiguousarray(coeffs[:, : 1 + nb], dtype=np.float64)
+        c = cC.T
+        ngbC = np.ascontiguousarray(self.FVmesh_ngbID[:, :nb], dtype=np.int32)
+        ngb = ngbC.T
         # owned diagonal block in owned (global) order, sorted columns
         nbo = self.FVmesh_ngbID[own, :nb].astype(np.int64)
         pc = np.where(nbo >= 0, pos[np.maximum(nbo, 0)], -1)
@@ -1378,33 +1385,45 @@ class hillSLP(object):
             return None
         rows_own = own.astype(np.int32)
         nC = cols.shape[1]
-        X = np.ascontiguousarray(np.asarray(cols, dtype=np.float64).T)
+        X = np.array(cols, dtype=np.float64, order="C")      # (lpoints, nC)
         par = MPI.COMM_WORLD.Get_size() > 1
 
         def sync(X):
             if par:
                 for k in range(nC):
-                    self.tmp.setArray(X[k, own])
+                    self.tmp.setArray(X[own, k])
                     self.dm.globalToLocal(self.tmp, self.tmpL)
-                    X[k] = self.tmpL.getArray()
+                    X[:, k] = self.tmpL.getArray()
             return X
 
         X = sync(X)
         rtol = self.rtol
+        XT = X.T                                              # (nC, lpoints), Fortran order
+        prev = None
         for _ in range(nsub):
-            Bv = X[:, own].copy()
-            pb = ilu0solvem(ia, ja, lu, dptr, Bv)
+            BT = np.asfortranarray(XT[:, own])               # right-hand side x_old
+            xk = X.copy()
+            if prev is not None:
+                # start from the linear extrapolation of the last two
+                # sub-steps (closer than x_old; the converged result is the same)
+                X += X - prev
+                XT = X.T
+            prev = xk
+            pb = ilu0solvem(ia, ja, lu, dptr, BT)
             tt = MPI.COMM_WORLD.allreduce((pb * pb).sum(axis=1), op=MPI.SUM)
             ttol = np.maximum(rtol * np.sqrt(tt), 1.0e-50)
             for _it in range(10000):
-                R = Bv - stencilmvm(c, ngb, X, rows_own)
-                Z = ilu0solvem(ia, ja, lu, dptr, R)
-                zn = np.sqrt(MPI.COMM_WORLD.allreduce((Z * Z).sum(axis=1), op=MPI.SUM))
+                # one iteration, x updated in place (the stopping test is on
+                # the correction just applied: at most one more iteration than
+                # the per-column KSP, which tests before updating)
+                zn, _ = richilu0(c, ngb, rows_own, XT, BT, ia, ja, lu, dptr)
+                if par:
+                    X = sync(X)
+                    XT = X.T
+                zn = np.sqrt(MPI.COMM_WORLD.allreduce(zn, op=MPI.SUM))
                 if np.all(zn <= ttol):
                     break
-                X[:, own] += Z
-                X = sync(X)
-        return np.ascontiguousarray(X.T)
+        return X
 
     def _diffuseProvTracers(self, ndepo, provThick):
         r"""
