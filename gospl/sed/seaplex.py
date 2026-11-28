@@ -81,6 +81,10 @@ class SEAMesh(object):
         self.dMat1 = None
         self._oceanAge = None
         self._oceanCSR = None
+        # Gravity routing in one drainage-order pass (`_gravRouteSweep`);
+        # GOSPL_GRAV_SWEEP=0 keeps the iterated routing solves.
+        self._gravSweepOn = os.environ.get("GOSPL_GRAV_SWEEP", "1") != "0"
+        self._gWorder = None
 
         return
 
@@ -710,7 +714,7 @@ class SEAMesh(object):
         if nodep is not None:
             lam[nodep] = 0.0
         owned = self.inIDs == 1
-        res = self._gravRouteSweep(sup, lam, room)
+        res = self._gravRouteSweep(sup, lam, room) if getattr(self, "_gravSweepOn", True) else None
         if res is not None:
             dep, exported = res
             if single:

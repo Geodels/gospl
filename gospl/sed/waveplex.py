@@ -306,7 +306,10 @@ class WaveMesh(object):
                 pc.setType("python")
                 pc.setPythonContext(self._wave_dag_pc)
                 kd.setOptionsPrefix("wavedag_")
-                kd.setTolerances(rtol=1.0e-10, atol=1.0e-14, max_it=2000)
+                # exact in serial; across ranks about one iteration per
+                # partition crossing, so a tight tolerance is cheap and keeps
+                # the result independent of the partition
+                kd.setTolerances(rtol=1.0e-14, atol=1.0e-30, max_it=2000)
                 kd.setFromOptions()
                 self._ksp_wave_dag = kd
             ksp = self._ksp_wave_dag

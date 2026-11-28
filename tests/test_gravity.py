@@ -813,3 +813,43 @@ def test_gravity_does_not_switch_river_routing(tmp_path):
             m.destroy()
     finally:
         os.chdir(cwd)
+
+
+def test_gravity_sweep_matches_iterative_route(tmp_path):
+    """Protects: ``seaplex._gravRouteSweep`` (Fortran ``fracsweep``). The
+    one-pass gravity routing must give the deposits and exports of the
+    iterated routing solves (with the room-capping iteration), for every
+    column, free and capped."""
+    from gospl.model import Model
+
+    yml = _write_case(tmp_path, "gsw", GRAV_BLOCK.format(frac=0.5))
+    cwd = os.getcwd()
+    os.chdir(tmp_path)
+    try:
+        m = Model(yml, verbose=False, showlog=False)
+        try:
+            m.runProcesses()
+            m.sinkIDs = m.lFill <= m.sealevel
+            m._matOcean()
+            m._gravNetwork(m.hLocal.getArray().copy())
+            sup = np.zeros((m.lpoints, 2))
+            sea = np.where(m.sinkIDs & (m.inIDs == 1))[0]
+            sup[sea[:: max(1, len(sea) // 20)], 0] = 1.0e9
+            sup[:, 1] = 0.3 * sup[:, 0]
+            res = {}
+            for on in (False, True):
+                m._gravSweepOn = on
+                free, fexp = m._gravRoute(sup, m.gravRunout)
+                cap, cexp = m._gravRoute(sup, m.gravRunout, room=0.1 * free[:, 0])
+                res[on] = (free, fexp, cap, cexp)
+            used = bool(m._gWorder) and all(v[5] for v in m._gWorder.values())
+            m._gravRelease()
+            m.dMat1.destroy()
+        finally:
+            m.destroy()
+    finally:
+        os.chdir(cwd)
+    assert used, "the sweep was not used"
+    for a, b in zip(res[True], res[False]):
+        scale = max(float(np.abs(b).max()), 1.0)
+        assert np.abs(a - b).max() / scale < 1.0e-6, np.abs(a - b).max() / scale
