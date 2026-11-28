@@ -209,3 +209,42 @@ default (`_oceanSweepColumns` opts in to the one-pass sweep), so the deposited
 composition is set as before (closer material first). The other differences are
 deliberate (`picardDiff` 0.25) or within the sensitivity of the examples.
 
+
+## Final runs in goSPL-examples (2026-11-29)
+
+After the decision above, only the 29 inputs whose marine cascade carries provenance or
+lithology columns can change: every input with provenance, or with dual lithology plus
+extra lithologies, carbonate or pelagic sediment. They were rerun in place (4 ranks,
+one at a time) with the final code; the other 34 inputs follow the same code path as
+the 2026-11-28 run, whose outputs were copied into goSPL-examples (the replaced folders
+are kept in `bench_feature/replaced_outputs/` of the worktree). The results notebooks
+were then re-executed, and the run times are in each example's README and in the
+goSPL-examples README (all 63 inputs: about 105 min on 4 ranks).
+
+The column inputs against the feature branch before the merge (last output, erodep
+rms difference / elevation rms / deposit ratio):
+
+| Input | Final code vs feature branch | 2026-11-28 merged run vs feature branch |
+|---|---|---|
+| mixed_carbonate_clastic/input-mixed | 0.8 % / 0.92 m / 1.000 | 10.8 % / 12.83 m / 1.003 |
+| mixed_carbonate_clastic/input-nocontrol | 0.0 % / 0.00 m / 1.000 | 4.6 % / 6.03 m / 1.006 |
+| mixed_carbonate_clastic/input-sedrate | 0.7 % / 0.94 m / 1.000 | 34.3 % / 43.30 m / 0.972 |
+| carbonate_atoll/input-ring | 5.8 % / 4.90 m / 0.998 | 5.7 % / 4.83 m / 1.000 |
+| continental_geochem/input | 10.7 % / 63.15 m / 1.010 | 12.2 % / 71.75 m / 1.007 |
+
+The iterative cascade brings the mixed carbonate-clastic examples back to the feature
+branch; atoll ring and continental_geochem keep the differences they had before (the
+sensitivity of the examples). Against the 2026-11-28 merged run, the other column
+inputs differ by 0 to 15 % (erodep rms), deposit ratios 0.99 to 1.03, run times within
+-1 to +20 % (the iterative cascade).
+
+**Run-to-run reproducibility.** Two runs of a column-free input with the same code
+(`dual_lithology/input-dual`, 4 ranks) are NOT bitwise identical: they differ by ~1e-10 m
+after a few steps and by mm later, through knife-edge events. The source is the flat
+flexure (`method: fem`), a parallel direct solve (MUMPS; SuperLU_dist too) whose
+dynamic scheduling changes the rounding: without the `flexure` block four runs of 10
+steps were identical, with it three of four differed; np=1 is reproducible, with or
+without a fixed `PYTHONHASHSEED`. The feature branch before the merge behaves the same.
+Recorded in `AGENTS.md` (Known bugs); probe: `scripts/det_probe.py`. So the comparisons of
+this record at np=4 have a noise floor for the examples with flat flexure, and the
+copied column-free outputs are as valid as a fresh run.
