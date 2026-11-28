@@ -3587,3 +3587,168 @@ subroutine sedsweep(ia, ja, aa, order, nord, ext, extf, fst, fstf, cap, arr, arr
   return
 
 end subroutine sedsweep
+
+subroutine oceansweepc(ia, ja, aa, order, nord, init, cap, ext, issink, isout, &
+                       initc, extc, dep, out, depc, arrc, outc, n, nnz, nc)
+!*****************************************************************************
+! oceansweep with nc passive columns (provenance classes, lithologies) carried
+! along (seaplex._distOceanSweep): a column arriving at a cell is kept in the
+! proportion the cell keeps of its total arrival, the rest passes on with the
+! cell's own columns (initc); terminal sinks keep everything, outlets nothing.
+! arrc returns each column's arrival (for through-flux diagnostics), outc its
+! outflow (for the passes across ranks).
+
+  implicit none
+
+  integer :: n, nnz, nord, nc
+  integer, intent(in) :: ia(n+1), ja(nnz), order(n), issink(n), isout(n)
+  double precision, intent(in) :: aa(nnz), init(n), cap(n), ext(n)
+  double precision, intent(in) :: initc(nc, n), extc(nc, n)
+  double precision, intent(out) :: dep(n), out(n), depc(nc, n), arrc(nc, n)
+  double precision, intent(out) :: outc(nc, n)
+
+  integer :: p, r, k, j
+  double precision :: arr, f
+  dep = 0.d0
+  out = 0.d0
+  depc = 0.d0
+  arrc = 0.d0
+  outc = 0.d0
+  do p = 1, min(nord, n)
+    r = order(p) + 1
+    arr = ext(r)
+    arrc(:, r) = extc(:, r)
+    do k = ia(r)+1, ia(r+1)
+      j = ja(k) + 1
+      if(j /= r .and. j >= 1 .and. j <= n)then
+        arr = arr + aa(k) * out(j)
+        arrc(:, r) = arrc(:, r) + aa(k) * outc(:, j)
+      endif
+    enddo
+    if(isout(r) == 1)then
+      dep(r) = 0.d0
+      out(r) = 0.d0
+    elseif(issink(r) == 1)then
+      dep(r) = init(r) + arr
+      out(r) = 0.d0
+      depc(:, r) = initc(:, r) + arrc(:, r)
+    else
+      dep(r) = min(arr, cap(r))
+      out(r) = init(r) + arr - dep(r)
+      f = 0.d0
+      if(arr > 1.d-12) f = dep(r) / arr
+      depc(:, r) = f * arrc(:, r)
+      outc(:, r) = initc(:, r) + (1.d0 - f) * arrc(:, r)
+    endif
+  enddo
+  return
+
+end subroutine oceansweepc
+
+subroutine sedsweepc(ia, ja, aa, order, nord, arr, arrf, dep, depf, fst, fstf, &
+                     extc, fstc, grp, arrc, depc, outc, n, nnz, nc)
+!*****************************************************************************
+! Passive columns (provenance classes, lithologies) through the continental
+! sweep (sedplex._distributeSedimentSweep), after sedsweep has set the
+! arrivals and kept volumes of the total (arr, dep) and fine part (arrf,
+! depf). A column of group grp = 0 (follows the total), 1 (the fine part) or
+! 2 (the coarse part) is kept at a depression node as its group is, in two
+! stages like sedsweep: what the group keeps of the depression's own
+! catchment load (fst, fstf; the columns' part fstc), then what it keeps of
+! the rest. extc includes fstc. outc = arrc - depc.
+
+  implicit none
+
+  integer :: n, nnz, nord, nc
+  integer, intent(in) :: ia(n+1), ja(nnz), order(n), grp(nc)
+  double precision, intent(in) :: aa(nnz), arr(n), arrf(n), dep(n), depf(n)
+  double precision, intent(in) :: fst(n), fstf(n)
+  double precision, intent(in) :: extc(nc, n), fstc(nc, n)
+  double precision, intent(out) :: arrc(nc, n), depc(nc, n), outc(nc, n)
+
+  integer :: p, r, k, j, c, g
+  double precision :: b(0:2), ar(0:2), d1(0:2), d2(0:2), f1, f2, bf, cf
+
+  arrc = 0.d0
+  depc = 0.d0
+  outc = 0.d0
+  do p = 1, min(nord, n)
+    r = order(p) + 1
+    arrc(:, r) = extc(:, r)
+    do k = ia(r)+1, ia(r+1)
+      j = ja(k) + 1
+      if(j /= r .and. j >= 1 .and. j <= n) arrc(:, r) = arrc(:, r) + aa(k) * outc(:, j)
+    enddo
+    if(dep(r) > 0.d0)then
+      ! stage volumes per group: 0 total, 1 fine, 2 coarse
+      b(0) = min(max(fst(r), 0.d0), arr(r))
+      b(1) = min(max(fstf(r), 0.d0), b(0), arrf(r))
+      b(2) = b(0) - b(1)
+      ar(0) = arr(r)
+      ar(1) = arrf(r)
+      ar(2) = arr(r) - arrf(r)
+      d1(0) = min(b(0), dep(r))
+      d1(1) = d1(0) - min(b(0) - b(1), d1(0))
+      d1(2) = d1(0) - d1(1)
+      d2(0) = dep(r) - d1(0)
+      d2(1) = depf(r) - d1(1)
+      d2(2) = d2(0) - d2(1)
+      do c = 1, nc
+        g = grp(c)
+        f1 = 0.d0
+        f2 = 0.d0
+        if(b(g) > 0.d0) f1 = max(d1(g), 0.d0) / b(g)
+        if(ar(g) - b(g) > 0.d0) f2 = max(d2(g), 0.d0) / (ar(g) - b(g))
+        bf = min(fstc(c, r), arrc(c, r))
+        cf = arrc(c, r) - bf
+        depc(c, r) = min(f1, 1.d0) * bf + min(f2, 1.d0) * cf
+      enddo
+    endif
+    outc(:, r) = arrc(:, r) - depc(:, r)
+  enddo
+
+  return
+
+end subroutine sedsweepc
+
+subroutine fracsweep(ia, ja, aa, order, nord, ext, lam, cap, usecap, dep, out, &
+                     n, nnz, nc)
+!*****************************************************************************
+! Routing with a kept fraction in one pass along the drainage order (gravity
+! currents, seaplex._gravRoute): row r receives ext(:, r) plus a(r,j) out(:, j)
+! from its donors, keeps d0 = lam(r) * arrival of column 1 (capped at cap(r)
+! when usecap = 1) and the same fraction of every other column, and passes the
+! rest (out = arrival - dep). Equal to the converged room-capping iteration
+! of (I - W^T (1 - lam)) q = s solves on an acyclic network.
+
+  implicit none
+
+  integer :: n, nnz, nord, nc, usecap
+  integer, intent(in) :: ia(n+1), ja(nnz), order(n)
+  double precision, intent(in) :: aa(nnz), ext(nc, n), lam(n), cap(n)
+  double precision, intent(out) :: dep(nc, n), out(nc, n)
+
+  integer :: p, r, k, j
+  double precision :: a(nc), d0, f
+
+  dep = 0.d0
+  out = 0.d0
+  do p = 1, min(nord, n)
+    r = order(p) + 1
+    a = ext(:, r)
+    do k = ia(r)+1, ia(r+1)
+      j = ja(k) + 1
+      if(j /= r .and. j >= 1 .and. j <= n) a = a + aa(k) * out(:, j)
+    enddo
+    d0 = lam(r) * a(1)
+    if(usecap == 1) d0 = min(d0, max(cap(r), 0.d0))
+    f = 0.d0
+    if(a(1) > 0.d0) f = d0 / a(1)
+    if(a(1) <= 0.d0) f = lam(r)
+    dep(:, r) = f * a
+    out(:, r) = a - dep(:, r)
+  enddo
+
+  return
+
+end subroutine fracsweep

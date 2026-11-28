@@ -413,3 +413,103 @@ def test_provenance_compaction_rescale():
 
     # Composition preserved (class-0 share unchanged by pore-water loss).
     assert np.allclose(frac[:, :, 0], frac0, rtol=1e-9, atol=1e-9)
+
+
+def test_marine_sweep_carries_provenance(minimal_prov_multi_model):
+    """
+    Protects: `seaplex._distOceanSweep` with provenance (Fortran
+    `oceansweepc`). The classes go through the one-pass marine cascade: the
+    total deposit must equal the iterative cascade's (to its residual
+    threshold), the deposited classes must sum to the deposit, and each
+    class's deposit must match the iterative lockstep split closely (it can
+    differ only where arrivals of different composition reach a cell in
+    different passes), at every call of a run.
+    """
+    from mpi4py import MPI
+    import gospl.sed.seaplex as sp
+
+    model = minimal_prov_multi_model
+    orig = sp.SEAMesh._distOcean
+    rec = []
+
+    def both(self, sedflux, provFlux=None):
+        if provFlux is None:
+            return orig(self, sedflux)
+        self._oceanSweepOn = False
+        ref = orig(self, sedflux.copy(), provFlux=provFlux.copy())
+        refP = self._marDepProv.copy()
+        self._oceanSweepOn = True
+        got = orig(self, sedflux.copy(), provFlux=provFlux.copy())
+        gotP = self._marDepProv.copy()
+        own = self.glIDs
+        tot = MPI.COMM_WORLD.allreduce(float(np.abs(ref[own]).sum()))
+        d = MPI.COMM_WORLD.allreduce(float(np.abs(got - ref)[own].sum()))
+        s = MPI.COMM_WORLD.allreduce(float(np.abs(gotP.sum(axis=1) - got)[own].sum()))
+        dp = MPI.COMM_WORLD.allreduce(float(np.abs(gotP - refP)[own].sum()))
+        rec.append((d / max(tot, 1e-30), s / max(tot, 1e-30), dp / max(tot, 1e-30),
+                    getattr(self, "_oceanPasses", 0)))
+        return got
+
+    sp.SEAMesh._distOcean = both
+    try:
+        model.runProcesses()
+    finally:
+        sp.SEAMesh._distOcean = orig
+        model.destroy()
+    assert rec, "the fixture never routed marine sediment with provenance"
+    assert all(r[3] > 0 for r in rec), "the sweep fell back to the iterative cascade"
+    assert max(r[0] for r in rec) < 2.0e-6, rec
+    assert max(r[1] for r in rec) < 1.0e-10, rec
+    assert max(r[2] for r in rec) < 1.0e-4, rec
+
+
+def test_continental_sweep_carries_provenance(minimal_prov_multi_model):
+    """
+    Protects: `sedplex._distributeSedimentSweep` with provenance (Fortran
+    `sedsweepc`). Each depression must keep the same volume of every class
+    as the iterative rounds (`_pitRetProv`), at every call of a run, with a
+    load heavy enough for depressions to overflow.
+    """
+    from mpi4py import MPI
+    import gospl.sed.sedplex as sp
+
+    model = minimal_prov_multi_model
+    orig = sp.SEDMesh._distributeSediment
+    rec = []
+
+    def both(self, hl):
+        snap = (self.lsink.copy(), self.pitVol.copy(), self.sedFilled.copy(),
+                self.vSedLocal.getArray().copy() * 1.0e3,
+                [v.getArray().copy() * 1.0e3 for v in self.vSedP])
+        res = {}
+        for on in (False, True):
+            self.lsink = snap[0].copy()
+            self.pitVol = snap[1].copy()
+            self.sedFilled = snap[2].copy()
+            self.vSedLocal.setArray(snap[3])
+            for v, a in zip(self.vSedP, snap[4]):
+                v.setArray(a)
+            self._sedSweepOn = on
+            self._sedSweepPasses = 0
+            orig(self, hl)
+            res[on] = (self.pitVol.copy(), self._pitRetProv.copy(), self._sedSweepPasses)
+        kept = self.pitParams[:, 0] - res[False][0]
+        dk = float(np.abs(res[True][0] - res[False][0]).sum())
+        dp = float(np.abs(res[True][1] - res[False][1]).sum())
+        s = float(np.abs(res[True][1].sum(axis=1) - (self.pitParams[:, 0] - res[True][0])).sum())
+        k = max(float(kept.sum()), 1e-30)
+        rec.append((dk / k, dp / k, s / k, res[True][2]))
+        return None
+
+    model._sedSweepOn = True
+    sp.SEDMesh._distributeSediment = both
+    try:
+        model.runProcesses()
+    finally:
+        sp.SEDMesh._distributeSediment = orig
+        model.destroy()
+    assert rec
+    assert any(r[3] > 0 for r in rec), "no depression overflowed: the sweep never ran"
+    assert max(r[0] for r in rec) < 1.0e-6, rec
+    assert max(r[1] for r in rec) < 1.0e-6, rec
+    assert max(r[2] for r in rec) < 1.0e-6, rec

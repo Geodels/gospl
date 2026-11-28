@@ -56,6 +56,23 @@ outcome worth surfacing.
   (`benchmarks/AGENTS.md`).
 - `pytest tests/ -n 4` and `pytest benchmarks/ -m benchmark` green.
 
+## 6b. Performance (speed and memory)
+Follow AGENTS.md > Performance of a new process. In short:
+- Measure with the feature on vs off and vs `dev`: two mesh sizes (100k, 500k),
+  1/4/8 ranks, time per step and per sub-stage (`--profile`,
+  `scripts/stage_profile.py` with the new methods added, `cProfile` on one
+  rank), memory per rank (`scripts/mem_profile.py` at two rank counts), from a
+  frozen snapshot on an idle machine; against FastScape where it has the process.
+- Optimise the largest sub-stage first: drainage-order sweeps instead of
+  iterated passes, one-pass CSR assembly, cached operators with a collective
+  rebuild decision, matrix-free iterations with an error bound, active rows
+  only, Fortran kernels with contiguous inner loops, no whole-mesh arrays per
+  rank, no needless collectives or serial rank-0 stages.
+- Verify each optimisation: bit-identical at np=1 and np=3 where it should be,
+  otherwise a one-step difference calibrated against a small physical
+  perturbation. A faster but less accurate path is an opt-in with its measured
+  error. Record the numbers in the docs and the changelog.
+
 ## 7. Docs
 - **Inputs** (user guide, `docs/user_guide/surfproc.rst`, `marine.rst`,
   `carbonates.rst` or the relevant page): every key with its meaning, unit and default, what it does to

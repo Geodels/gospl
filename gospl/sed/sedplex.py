@@ -15,6 +15,7 @@ if "READTHEDOCS" not in os.environ:
     from gospl._fortran import setmaxnb
     from gospl._fortran import dagorder
     from gospl._fortran import sedsweep
+    from gospl._fortran import sedsweepc
 
 MPIrank = petsc4py.PETSc.COMM_WORLD.Get_rank()
 
@@ -560,7 +561,7 @@ class SEDMesh(object):
 
         return excess, sedFilled_changed
 
-    def _distributeSedimentSweep(self, hl, vSed, vSedF):
+    def _distributeSedimentSweep(self, hl, vSed, vSedF, vSedP=None):
         """
         Continental sediment cascade through depressions in one pass along
         the drainage order, instead of one flow-direction build and routing
@@ -594,7 +595,8 @@ class SEDMesh(object):
         filled depression at its fill level shows the load on its way to the
         bottom rather than along the flat surface to the spill node; with
         dual lithology a depression that receives spill-over in several rounds
-        settles them together. Not used with provenance tracers or several
+        settles them together. Provenance classes follow the total (Fortran
+        ``sedsweepc``) into ``_pitRetProv``. Not yet used with several
         lithologies (``_litMulti``).
 
         Scratch Vecs: ``self.tmp``, ``self.tmp1``, ``self.tmpL``,
@@ -612,7 +614,8 @@ class SEDMesh(object):
         dual = self.stratLith
         # No depression overflows with the initial load: nothing is routed
         # (the iterative cascade stops after its first round).
-        _, _, _, _, inV0, inVf0, _, _ = self._pitInflow(vSed, vSedF, keep=False)
+        _, _, _, _, inV0, inVf0, inVp0, _ = self._pitInflow(vSed, vSedF, vSedP,
+                                                            keep=False)
         if not (inV0 - self.pitParams[:, 0] > 1.0e-3).any():  # TODO-REFACTOR: value 1e-3 (the former DEPOSIT_FLOOR) but distinct role (sediment-routing convergence threshold, as in _moveDownstream); do not replace  # mpi-lint: ok inV0 Allreduced, pitParams global
             return False
         lsink0 = self.lsink.copy()
@@ -807,6 +810,50 @@ class SEDMesh(object):
         self.lsink = lsinkS
         self._sedSweepPasses = npass
         self._sedSweepGens = gen + 1
+
+        # Provenance classes: one more pass (and passes across ranks) carries
+        # them through the converged network, each kept at a depression in the
+        # two stages of the total (Fortran `sedsweepc`, group 0).
+        keptP = None
+        if vSedP is not None:
+            G, (gsrc, gdst, gw) = G, gh
+            ia, ja, aa, order, nord = G
+            nc = inVp0.shape[1]
+            grp = np.zeros(nc, dtype=np.int32)
+            fstc = np.zeros((nc, N))
+            fstc[:, pnode[locpit]] = inVp0[locpit].T
+            extc = fstc.copy()
+            npc = 0
+            while True:
+                arrc, depc, outc = sedsweepc(ia, ja, aa, order, nord, arr, arrf, dep,
+                                             depf, base, basef, extc, fstc, grp)
+                npc += 1
+                if MPI.COMM_WORLD.Get_size() == 1 or npc > 500:
+                    break
+                ext2 = fstc.copy()
+                for c in range(nc):
+                    send = np.zeros(self.lpoints)
+                    np.add.at(send, gdst, gw * outc[c, gsrc])
+                    self.tmpL.setArray(send)
+                    self.tmp.set(0.0)
+                    self.localToGlobal(self.tmpL, self.tmp,
+                                       addv=petsc4py.PETSc.InsertMode.ADD_VALUES)
+                    ext2[c, :nown] += self.tmp.getArray()
+                prc = np.zeros((npit, nc))
+                if rsrc.size:
+                    np.add.at(prc, rpit, (rw * outc[:, rsrc]).T)
+                MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, prc, op=MPI.SUM)
+                ext2[:, pnode[locpit]] += prc[locpit].T
+                ch = MPI.COMM_WORLD.allreduce(
+                    float(np.abs(ext2 - extc).max(initial=0.0)), op=MPI.MAX)
+                sc = MPI.COMM_WORLD.allreduce(
+                    float(np.abs(ext2).max(initial=0.0)), op=MPI.MAX)
+                extc = ext2
+                if ch <= 1.0e-12 * max(sc, 1.0):
+                    break
+            keptP = np.zeros((npit, nc))
+            keptP[locpit] = depc[:, pnode[locpit]].T
+            MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, keptP, op=MPI.SUM)
         csink0 = lsink0 & (self.pitIDs < 0)
         if not self._domainHasOutlet:
             self._closedDepo[csink0] += np.multiply(vSed, self.inIDs)[csink0]
@@ -841,6 +888,12 @@ class SEDMesh(object):
         self.pitVol[self.pitVol < 0] = 0.0
         if dual:
             self._pitRetFine = keptf
+        if keptP is not None:
+            if orphan.any():
+                # no spill node: each class kept as the total is
+                fr = np.divide(kept, tot, out=np.zeros_like(kept), where=tot > 0.0)
+                keptP[orphan] = (inVp0[orphan] + 0.0) * fr[orphan, None]
+            self._pitRetProv = keptP
         if full.any():
             self.sedFilled[np.isin(pid, np.where(full)[0])] = self.lFill[
                 np.isin(pid, np.where(full)[0])]
@@ -942,8 +995,8 @@ class SEDMesh(object):
 
         step = 0
         excess = True
-        if self._sedSweepOn and not self.provOn and not self._litMulti:
-            excess = not self._distributeSedimentSweep(hl, vSed, vSedF)
+        if self._sedSweepOn and not self._litMulti:
+            excess = not self._distributeSedimentSweep(hl, vSed, vSedF, vSedP)
         max_iters = 5000
         while excess:
             if step >= max_iters:
