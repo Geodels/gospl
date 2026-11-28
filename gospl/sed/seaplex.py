@@ -32,6 +32,7 @@ if "READTHEDOCS" not in os.environ:
     from gospl._fortran import cellslope
     from gospl._fortran import dagorder
     from gospl._fortran import oceansweep
+    from gospl._fortran import fracsweep
 
 MPIrank = petsc4py.PETSc.COMM_WORLD.Get_rank()
 MPIcomm = petsc4py.PETSc.COMM_WORLD
@@ -253,6 +254,7 @@ class SEAMesh(object):
         if getattr(self, "_gWF", None) is not None:
             self._gWF.destroy()
         self._gW, self._gWown, self._gWF = None, False, None
+        self._gWorder = None
         return
 
     def _gravSmooth(self, arr, n):
@@ -584,6 +586,89 @@ class SEAMesh(object):
         e[~ero] = 0.0
         return e, ero
 
+    def _gravRouteSweep(self, sup, lam, room):
+        """
+        ``_gravRoute`` in one pass along the drainage order (Fortran
+        ``fracsweep``): each cell keeps ``lam`` of its arrival, at most its
+        room (not at terminal sinks), and the same fraction of every other
+        column, and passes the rest. On the acyclic gravity network this is
+        the converged result of the room-capping iteration of routing solves,
+        with all columns in the same pass. In parallel the passes repeat with
+        the arrivals from other ranks (network product minus the rank's own
+        block) until they stop changing. The drainage order of each network is
+        cached (``_gWorder``, cleared when the network is released). Collective.
+
+        Scratch Vecs: ``self.tmp``, ``self.tmp1``, ``self.tmpL`` (left zero).
+
+        :arg sup: supply columns (lpoints, nc), column 0 the total
+        :arg lam: kept fraction per cell (local, ghosts synced)
+        :arg room: room per cell (volume) or None
+
+        :return: (deposit, exported) (lpoints, nc), or None when a rank's
+            network has a cycle (the caller iterates routing solves)
+        """
+        cache = getattr(self, "_gWorder", None)
+        if cache is None:
+            cache = self._gWorder = {}
+        key = id(self._gW)
+        if key not in cache:
+            D = self._gW.getDiagonalBlock()
+            ia, ja, aa = D.getValuesCSR()
+            ia = ia.astype(np.int32)
+            ja = ja.astype(np.int32)
+            aa = np.asarray(aa, dtype=np.float64)
+            order, nord = dagorder(ia, ja, aa)
+            ok = MPI.COMM_WORLD.allreduce(bool(nord == len(ia) - 1), op=MPI.LAND)
+            cache[key] = (ia, ja, aa, order, nord, ok)
+        ia, ja, aa, order, nord, ok = cache[key]
+        if not ok:
+            return None
+        own = self.glIDs
+        nown = len(own)
+        nc = sup.shape[1]
+        ext0 = np.ascontiguousarray(np.asarray(sup, dtype=np.float64)[own].T)
+        lamo = np.ascontiguousarray(lam[own], dtype=np.float64)
+        usecap = 0
+        cap = np.zeros(nown)
+        if room is not None:
+            usecap = 1
+            cap = np.maximum(room, 0.0)[own].copy()
+            cap[self._gSink[own]] = np.inf
+        dep, out = fracsweep(ia, ja, aa, order, nord, ext0, lamo, cap, usecap)
+        if MPI.COMM_WORLD.Get_size() > 1:
+            Dd = scipy.sparse.csr_matrix((aa, ja, ia), shape=(nown, nown))
+            ext = ext0
+            for _ in range(500):
+                ext2 = ext0.copy()
+                for c in range(nc):
+                    self.tmp.setArray(out[c])
+                    self._gW.mult(self.tmp, self.tmp1)
+                    full = self.tmp1.getArray()
+                    e = full - Dd @ out[c]
+                    e[np.abs(e) <= 1.0e-12 * np.abs(full)] = 0.0
+                    ext2[c] += np.maximum(e, 0.0)
+                ch = MPI.COMM_WORLD.allreduce(
+                    float(np.abs(ext2 - ext).max(initial=0.0)), op=MPI.MAX)
+                sc = MPI.COMM_WORLD.allreduce(
+                    float(np.abs(ext2).max(initial=0.0)), op=MPI.MAX)
+                ext = ext2
+                dep, out = fracsweep(ia, ja, aa, order, nord, ext, lamo, cap, usecap)
+                if ch <= 1.0e-12 * max(sc, 1.0):
+                    break
+        depL = np.zeros((self.lpoints, nc))
+        expL = np.zeros((self.lpoints, nc))
+        for c in range(nc):
+            self.tmp.setArray(dep[c])
+            self.dm.globalToLocal(self.tmp, self.tmpL)
+            depL[:, c] = self.tmpL.getArray()
+            self.tmp.setArray(out[c])
+            self.dm.globalToLocal(self.tmp, self.tmpL)
+            expL[self.outletIDs, c] = self.tmpL.getArray()[self.outletIDs]
+        self.tmp.set(0.0)
+        self.tmp1.set(0.0)
+        self.tmpL.set(0.0)
+        return depL, expL
+
     def _gravRoute(self, supply, runout, room=None, nodep=None):
         r"""
         Route gravity-current supplies down the gravity network with a
@@ -624,6 +709,12 @@ class SEAMesh(object):
         if nodep is not None:
             lam[nodep] = 0.0
         owned = self.inIDs == 1
+        res = self._gravRouteSweep(sup, lam, room)
+        if res is not None:
+            dep, exported = res
+            if single:
+                return dep[:, 0], exported[:, 0]
+            return dep, exported
 
         q, pond = self._gravSolve(1.0 - lam, sup[:, 0])
         if room is not None:

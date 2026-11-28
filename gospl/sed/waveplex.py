@@ -64,6 +64,8 @@ class WaveMesh(object):
         self._waveCoef = None
         self._waveMat = None
         self._ksp_wave = None
+        self._ksp_wave_dag = None
+        self._wave_dag_pc = None
         if not getattr(self, "waveOn", False):
             return
         if not self.flatModel and self.waveFetch is None:
@@ -287,6 +289,35 @@ class WaveMesh(object):
         if self._waveMat is not None:
             self._waveMat.destroy()
         self._waveMat = self._assembleDiffMatCSR(coeffs)
+        # The upwind operator of a direction is triangular in the drainage
+        # order of the wave rays when they have no cycle (no refraction, or
+        # mild refraction): each rank's block is then inverted exactly in one
+        # pass (_DAGBlockPC); otherwise GMRES + block Jacobi below.
+        if self._wave_dag_pc is None:
+            from gospl.flow.flowplex import _DAGBlockPC
+            self._wave_dag_pc = _DAGBlockPC()
+        acyc = MPI.COMM_WORLD.allreduce(bool(self._wave_dag_pc.prepare(self._waveMat)),
+                                        op=MPI.LAND)
+        if acyc:
+            if self._ksp_wave_dag is None:
+                kd = petsc4py.PETSc.KSP().create(petsc4py.PETSc.COMM_WORLD)
+                kd.setType("fgmres")
+                pc = kd.getPC()
+                pc.setType("python")
+                pc.setPythonContext(self._wave_dag_pc)
+                kd.setOptionsPrefix("wavedag_")
+                kd.setTolerances(rtol=1.0e-10, atol=1.0e-14, max_it=2000)
+                kd.setFromOptions()
+                self._ksp_wave_dag = kd
+            ksp = self._ksp_wave_dag
+            ksp.setOperators(self._waveMat, self._waveMat)
+            self.tmpL.setArray(rhs)
+            self.localToGlobal(self.tmpL, self.tmp)
+            self.tmp1.set(0.0)
+            ksp.solve(self.tmp, self.tmp1)
+            if ksp.getConvergedReason() > 0:
+                self.dm.globalToLocal(self.tmp1, self.tmpL)
+                return self.tmpL.getArray().copy()
         if self._ksp_wave is None:
             ksp = petsc4py.PETSc.KSP().create(petsc4py.PETSc.COMM_WORLD)
             ksp.setType("gmres")

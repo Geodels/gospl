@@ -130,7 +130,7 @@ class CarbMesh(object):
         this step (``riverSoluteSp`` at the coastal exits, per unit area)
         spread offshore by ``(I - L^2 lap) c = q``, land as identity rows
         (holding their own input). Units: solute per m2 per yr. The operator is
-        rebuilt each call (the coast moves); cached solver ``_ksp_plume``.
+        cached until the coast moves (``_screenedOp``); cached solver ``_ksp_plume``.
         Collective. Scratch: ``tmp``, ``tmpL``, ``tmp1``.
         """
         k = list(self.gwGeoName).index(species)
@@ -170,6 +170,28 @@ class CarbMesh(object):
             q = np.zeros(self.lpoints) if r is None else np.where(sea, r, 0.0)
         return self._carbPlumeSolve(q, L)
 
+    def _screenedOp(self, name, L, land):
+        """
+        Cached screened-diffusion operator ``I - L^2 nabla^2`` with the land
+        cells fixed (``_buildDiffMat``) for the plume (``name='plume'``) or
+        clay decay (``'clay'``) solves: rebuilt only when the length ``L`` or
+        the land mask changes. The decision is reduced across ranks (the
+        assembly is collective); a rebuilt operator equals the cached one when
+        nothing changed. Returns (matrix, rebuilt). Collective.
+        """
+        mat = getattr(self, "_%sMat" % name)
+        key = getattr(self, "_%sKey" % name, None)
+        changed = mat is None or key is None or key[0] != L or not np.array_equal(key[1], land)
+        changed = MPI.COMM_WORLD.allreduce(bool(changed), op=MPI.LOR)
+        if changed:
+            if mat is not None:
+                mat.destroy()
+            kd = np.full(self.lpoints, L * L, dtype=np.float64)
+            mat = self._buildDiffMat(kd, fixed=land)
+            setattr(self, "_%sMat" % name, mat)
+            setattr(self, "_%sKey" % name, (L, land.copy()))
+        return mat, changed
+
     def _carbPlumeSolve(self, q, L):
         """Solve ``(I - L^2 lap) c = q`` with land as identity rows (the
         operator rebuilt each call, the coast moves; cached solver
@@ -177,20 +199,26 @@ class CarbMesh(object):
         ``solute`` and ``turbidity`` plumes. Collective. Scratch: ``tmp``,
         ``tmpL``, ``tmp1``."""
         land = self.hLocal.getArray() >= self.sealevel
-        kd = np.full(self.lpoints, L * L, dtype=np.float64)
-        if self._plumeMat is not None:
-            self._plumeMat.destroy()
-        self._plumeMat = self._buildDiffMat(kd, fixed=land)
+        mat, rebuilt = self._screenedOp("plume", L, land)
         if self._ksp_plume is None:
+            # The same stiff screened operator as the clay decay: algebraic
+            # multigrid where PETSc has hypre (block Jacobi needed hundreds of
+            # iterations for decay lengths of tens of cells).
             ksp = petsc4py.PETSc.KSP().create(petsc4py.PETSc.COMM_WORLD)
             ksp.setType("fgmres")
-            ksp.getPC().setType("bjacobi")
+            if petsc4py.PETSc.Sys.hasExternalPackage("hypre"):
+                ksp.getPC().setType("hypre")
+                ksp.getPC().setHYPREType("boomeramg")
+            else:
+                ksp.getPC().setType("bjacobi")
+                petsc4py.PETSc.Options()["plume_sub_pc_factor_shift_type"] = "nonzero"
             ksp.setTolerances(rtol=1.0e-10, atol=1.0e-30, max_it=2000)
             ksp.setOptionsPrefix("plume_")
-            petsc4py.PETSc.Options()["plume_sub_pc_factor_shift_type"] = "nonzero"
             ksp.setFromOptions()
             self._ksp_plume = ksp
-        self._ksp_plume.setOperators(self._plumeMat, self._plumeMat)
+            rebuilt = True
+        if rebuilt:
+            self._ksp_plume.setOperators(mat, mat)
         self.tmpL.setArray(q)
         self.localToGlobal(self.tmpL, self.tmp)
         self.tmp1.set(0.0)
@@ -338,10 +366,7 @@ class CarbMesh(object):
         :return: local ``c`` in [0, 1]
         """
         land = self.hLocal.getArray() >= self.sealevel
-        kd = np.full(self.lpoints, L * L, dtype=np.float64)
-        if self._clayMat is not None:
-            self._clayMat.destroy()
-        self._clayMat = self._buildDiffMat(kd, fixed=land)
+        mat, rebuilt = self._screenedOp("clay", L, land)
         if self._ksp_clay is None:
             # A decay length of tens of cells makes the operator stiff:
             # block-Jacobi needed hundreds of iterations (0.4 s a step, 15 % of
@@ -360,7 +385,9 @@ class CarbMesh(object):
             ksp.setOptionsPrefix("claydecay_")
             ksp.setFromOptions()
             self._ksp_clay = ksp
-        self._ksp_clay.setOperators(self._clayMat, self._clayMat)
+            rebuilt = True
+        if rebuilt:
+            self._ksp_clay.setOperators(mat, mat)
         self.tmpL.setArray(np.where(land, 1.0, 0.0))
         self.localToGlobal(self.tmpL, self.tmp)
         self.tmp1.set(0.0)
