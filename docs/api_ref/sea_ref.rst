@@ -42,6 +42,7 @@ Class SEAMesh
       ~SEAMesh._gravSpread
       ~SEAMesh._gravFailure
       ~SEAMesh._gravErosion
+      ~SEAMesh._gravRouteSweep
       ~SEAMesh._gravRoute
       ~SEAMesh._gravFineFraction
       ~SEAMesh._gravProvFraction
@@ -83,6 +84,7 @@ Private functions
 .. automethod:: sed.seaplex.SEAMesh._gravSpread
 .. automethod:: sed.seaplex.SEAMesh._gravFailure
 .. automethod:: sed.seaplex.SEAMesh._gravErosion
+.. automethod:: sed.seaplex.SEAMesh._gravRouteSweep
 .. automethod:: sed.seaplex.SEAMesh._gravRoute
 .. automethod:: sed.seaplex.SEAMesh._gravFineFraction
 .. automethod:: sed.seaplex.SEAMesh._gravProvFraction
