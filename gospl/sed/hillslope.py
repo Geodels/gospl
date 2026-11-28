@@ -509,26 +509,17 @@ class hillSLP(object):
         :return: the assembled PETSc matrix (caller owns / destroys it).
         """
 
-        diffMat = self._matrix_build_diag(coeffs[:, 0])
-        indptr = np.arange(0, self.lpoints + 1, dtype=petsc4py.PETSc.IntType)
-
-        for k in range(0, self.maxnb):
-            tmpMat = self._matrix_build()
-            indices = self.FVmesh_ngbID[:, k].copy()
-            data = coeffs[:, k + 1]
-            ids = np.nonzero(data == 0.0)
-            indices[ids] = ids
-            tmpMat.assemblyBegin()
-            tmpMat.setValuesLocalCSR(
-                indptr,
-                indices.astype(petsc4py.PETSc.IntType),
-                data,
-            )
-            tmpMat.assemblyEnd()
-            diffMat.axpy(1.0, tmpMat)
-            tmpMat.destroy()
-
-        return diffMat
+        # One CSR pass (FAMesh._receiverMatrix) instead of one matrix per
+        # neighbour summed with Mat.axpy: entries are summed in the same order
+        # (diagonal, then neighbour 1, 2, ...), zero entries redirected to the
+        # diagonal as before, so the matrix is identical (the 12 axpy's were
+        # 0.12 s a step on a 100k margin, rebuilt whenever the coast moves).
+        cols = self.FVmesh_ngbID[:, : self.maxnb].astype(np.int64).copy()
+        data = coeffs[:, 1 : 1 + self.maxnb]
+        zero = data == 0.0
+        cols[zero] = np.broadcast_to(
+            np.arange(self.lpoints)[:, None], cols.shape)[zero]
+        return self._receiverMatrix(coeffs[:, 0], cols, data)
 
     def _donorDiffCoeffs(self, h, Cd, Cp=None, limit=None, need_res=True):
         r"""
@@ -684,9 +675,10 @@ class hillSLP(object):
         loop, used in the Picard hot loop (`_diffuseImplicitPicard`), which
         rebuilds the operator every iteration.
 
-        ``_buildDiffMat`` deliberately keeps the 12-axpy ``_assembleDiffMat`` so
-        the bit-faithful cached smoother / linear-hillslope operators (#457 /
-        #459) are not perturbed by a different floating-point summation order.
+        ``_assembleDiffMat`` (the cached smoother / linear-hillslope operators,
+        #457 / #459) is not this function: it sums each entry in the order of
+        the former per-neighbour axpy's (``FAMesh._receiverMatrix``), so those
+        operators stay bit-identical; this one uses ADD_VALUES.
 
         :arg coeffs: ``(lpoints, 1+maxnb)`` diagonal + neighbour coefficients.
 
