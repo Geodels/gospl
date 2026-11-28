@@ -7,9 +7,7 @@ Cost of the options: time and memory
 Every process you switch on makes a step longer and holds more memory. This
 page gives rough numbers to plan a run: start from a basic model, add the
 processes you need, and add up their costs. They are measured, not
-modelled, on one regional margin; read them as orders of magnitude. How
-goSPL's time per step compares with FastScape's on the same problems:
-:ref:`fastscape_compare`.
+modelled, on one regional margin; read them as orders of magnitude.
 
 .. contents:: On this page
    :local:

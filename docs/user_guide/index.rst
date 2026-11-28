@@ -334,4 +334,3 @@ Performance on HPC
     reference/outputs_ref
     hpc_scaling
     cost
-    fastscape
