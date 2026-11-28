@@ -3873,3 +3873,69 @@ subroutine ilu0solvem(ia, ja, lu, dptr, r, z, n, nnz, nc)
   return
 
 end subroutine ilu0solvem
+
+subroutine richilu0(c, ngb, rows, x, b, ia, ja, lu, dptr, zn, z, k1, kn, m, nr, nnz, nc)
+!*****************************************************************************
+! One Richardson iteration with an ILU(0) preconditioner on nc columns at once
+! (hillslope._diffuseColumns): z = (LU)^-1 (b - M x) on the owned rows, then
+! x(owned) += z; zn(c) = sum of z(c, :)^2. M is the stencil (c, ngb) of the
+! owned rows (0-based local ids in rows; x on the local nodes, ghosts synced
+! by the caller); LU from ilu0fact on the owned block.
+
+  implicit none
+
+  integer :: k1, kn, m, nr, nnz, nc
+  double precision, intent(in) :: c(k1, m), b(nc, nr), lu(nnz)
+  integer, intent(in) :: ngb(kn, m), rows(nr), ia(nr+1), ja(nnz), dptr(nr)
+  double precision, intent(inout) :: x(nc, m)
+  double precision, intent(out) :: zn(nc), z(nc, nr)
+
+  integer :: i, r, k, j, q
+  double precision :: d
+
+  do i = 1, nr
+    r = rows(i) + 1
+    d = c(1, r)
+    do q = 1, nc
+      z(q, i) = b(q, i) - d * x(q, r)
+    enddo
+    do k = 1, min(kn, k1 - 1)
+      j = ngb(k, r) + 1
+      d = c(k+1, r)
+      if(j >= 1 .and. j <= m .and. d /= 0.d0)then
+        do q = 1, nc
+          z(q, i) = z(q, i) - d * x(q, j)
+        enddo
+      endif
+    enddo
+  enddo
+  do i = 1, nr
+    do k = ia(i)+1, dptr(i)-1
+      j = ja(k) + 1
+      d = lu(k)
+      do q = 1, nc
+        z(q, i) = z(q, i) - d * z(q, j)
+      enddo
+    enddo
+  enddo
+  zn = 0.d0
+  do i = nr, 1, -1
+    do k = dptr(i)+1, ia(i+1)
+      j = ja(k) + 1
+      d = lu(k)
+      do q = 1, nc
+        z(q, i) = z(q, i) - d * z(q, j)
+      enddo
+    enddo
+    d = 1.d0 / lu(dptr(i))
+    r = rows(i) + 1
+    do q = 1, nc
+      z(q, i) = z(q, i) * d
+      zn(q) = zn(q) + z(q, i) * z(q, i)
+      x(q, r) = x(q, r) + z(q, i)
+    enddo
+  enddo
+
+  return
+
+end subroutine richilu0

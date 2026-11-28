@@ -541,8 +541,14 @@ def test_marine_tracer_columns_batched(minimal_prov_multi_model):
         orig(self, ndepo, provThick.copy())
         ref = self._marDiffProv.copy()
         self._colBatchOn = True
+        keep = (self.tmp.getArray().copy(), self.tmp1.getArray().copy())
         orig(self, ndepo, provThick.copy())
         got = self._marDiffProv.copy()
+        # the caller (_diffuseOcean) holds results in the shared scratch Vecs
+        # across this call: the batched path must not touch them (it did, at
+        # np>1, through its halo updates: partition-dependent deposits)
+        assert np.array_equal(self.tmp.getArray(), keep[0])
+        assert np.array_equal(self.tmp1.getArray(), keep[1])
         own = self.inIDs == 1
         tot = MPI.COMM_WORLD.allreduce(float(np.abs(ref[own]).sum()))
         d = MPI.COMM_WORLD.allreduce(float(np.abs(got - ref)[own].sum()))

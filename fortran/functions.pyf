@@ -512,6 +512,26 @@ python module _fortran
             integer, optional,check(shape(r,0)==nc),depend(r) :: nc=shape(r,0)
         end subroutine ilu0solvem
 
+        subroutine richilu0(c,ngb,rows,x,b,ia,ja,lu,dptr,zn,z,k1,kn,m,nr,nnz,nc)
+            double precision dimension(k1,m),intent(in) :: c
+            integer dimension(kn,m),intent(in),depend(m) :: ngb
+            integer dimension(nr),intent(in) :: rows
+            double precision dimension(nc,m),intent(inout),depend(m) :: x
+            double precision dimension(nc,nr),intent(in),depend(nc,nr) :: b
+            integer dimension(nr + 1),intent(in),depend(nr) :: ia
+            integer dimension(nnz),intent(in) :: ja
+            double precision dimension(nnz),intent(in),depend(nnz) :: lu
+            integer dimension(nr),intent(in),depend(nr) :: dptr
+            double precision dimension(nc),intent(out),depend(nc) :: zn
+            double precision dimension(nc,nr),intent(out),depend(nc,nr) :: z
+            integer, optional,check(shape(c,0)==k1),depend(c) :: k1=shape(c,0)
+            integer, optional,check(shape(ngb,0)==kn),depend(ngb) :: kn=shape(ngb,0)
+            integer, optional,check(shape(c,1)==m),depend(c) :: m=shape(c,1)
+            integer, optional,check(len(rows)>=nr),depend(rows) :: nr=len(rows)
+            integer, optional,check(len(ja)>=nnz),depend(ja) :: nnz=len(ja)
+            integer, optional,check(shape(x,0)==nc),depend(x) :: nc=shape(x,0)
+        end subroutine richilu0
+
     end interface
 
 end python module _fortran

@@ -16,6 +16,7 @@ if "READTHEDOCS" not in os.environ:
     from gospl._fortran import dagorder
     from gospl._fortran import sedsweep
     from gospl._fortran import sedsweepc
+from gospl.flow.flowplex import csr_for_fortran
 
 MPIrank = petsc4py.PETSc.COMM_WORLD.Get_rank()
 
@@ -712,9 +713,7 @@ class SEDMesh(object):
                 (w[loc], (tgt[loc], src[loc])), shape=(N, N)
             ).tocsr()
             A.sort_indices()
-            ia = A.indptr.astype(np.int32)
-            ja = A.indices.astype(np.int32)
-            aa = np.asarray(A.data, dtype=np.float64)
+            ia, ja, aa = csr_for_fortran(A.indptr, A.indices, A.data)
             order, nord = dagorder(ia, ja, aa)
             acyc = MPI.COMM_WORLD.allreduce(bool(nord == N), op=MPI.LAND)
             return acyc, (ia, ja, aa, order, nord), (cs[gh], cd[gh], cw[gh])
