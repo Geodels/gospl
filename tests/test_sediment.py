@@ -606,6 +606,82 @@ def test_marine_picard_supply_limited(minimal_model):
     )
 
 
+def test_marine_fortran_coefficients_match_numpy(minimal_model):
+    """
+    Protects: `hillslope._donorDiffCoeffsF` (Fortran `donordiff`). The Picard
+    solver takes its coefficients from it (`need_res=False`); they must equal
+    the NumPy `_donorDiffCoeffs` ones exactly, with and without the supply
+    limiter, including equal-elevation ties and closed (Cd = 0) faces.
+    """
+    model = minimal_model
+    rng = np.random.default_rng(5)
+    try:
+        h = model.hLocal.getArray().copy()
+        for trial in range(3):
+            Cd = np.where(rng.random(model.lpoints) < 0.4, 0.0,
+                          1.0e-4 + rng.random(model.lpoints))
+            hh = h.copy()
+            if trial == 2:
+                hh[rng.random(model.lpoints) < 0.3] = 1.0      # ties
+            for lim in (None, (rng.random(model.lpoints) * 0.01, 50.0)):
+                c1, _ = model._donorDiffCoeffs(hh, Cd, limit=lim)
+                c2, r2 = model._donorDiffCoeffs(hh, Cd, limit=lim, need_res=False)
+                assert r2 is None
+                assert np.array_equal(c1, c2), (
+                    "Fortran coefficients differ from NumPy by %.3e"
+                    % np.abs(c1 - c2).max())
+    finally:
+        model.destroy()
+
+
+def test_marine_jacobi_matches_assembled_solve(minimal_model):
+    """
+    Protects: `hillslope._diffuseJacobi` (matrix-free Picard solve). On a
+    diagonally dominant system it must give the assembled KSP solution to its
+    error bound, and refuse (return False, nothing done) when the contraction
+    q is too large, so the caller assembles the matrix.
+    """
+    import petsc4py
+    from mpi4py import MPI
+    from gospl.tools.constants import JACOBI_QMAX
+
+    model = minimal_model
+    try:
+        h = model.hLocal.getArray().copy()
+        Cd = np.zeros(model.lpoints)
+        Cd[model.seaID] = 1.0
+        if MPI.COMM_WORLD.allreduce(len(model.seaID)) == 0:
+            pytest.skip("fixture has no sea")
+        nlC, _ = model._donorDiffCoeffs(h, Cd)
+        Wmax = MPI.COMM_WORLD.allreduce(float(np.abs(nlC[:, 0]).max()), op=MPI.MAX)
+        for dt, expect in ((0.2 / max(Wmax, 1e-30), True), (50.0 / max(Wmax, 1e-30), False)):
+            coeffs = dt * nlC
+            coeffs[:, 0] += 1.0
+            b = model.hGlobal.duplicate()
+            model.hl.setArray(h + 1.0)
+            model.localToGlobal(model.hl, b)
+            x = b.duplicate()
+            b.copy(result=x)
+            solved = model._diffuseJacobi(coeffs, b, x, model.hl)
+            assert solved is expect, "q < %g decides the path" % JACOBI_QMAX
+            if solved:
+                M = model._assembleDiffMatCSR(coeffs)
+                ksp = petsc4py.PETSc.KSP().create(petsc4py.PETSc.COMM_WORLD)
+                ksp.setType("preonly" if MPI.COMM_WORLD.Get_size() == 1 else "gmres")
+                ksp.getPC().setType("lu" if MPI.COMM_WORLD.Get_size() == 1 else "bjacobi")
+                ksp.setTolerances(rtol=1e-14)
+                ksp.setOperators(M, M)
+                y = b.duplicate()
+                ksp.solve(b, y)
+                err = MPI.COMM_WORLD.allreduce(
+                    float(np.abs(x.getArray() - y.getArray()).max()), op=MPI.MAX)
+                assert err < 1.0e-6, "Jacobi vs exact solve: %.3e m" % err
+                ksp.destroy(); M.destroy(); y.destroy()
+            b.destroy(); x.destroy()
+    finally:
+        model.destroy()
+
+
 def test_marine_ts_failure_falls_back_to_picard(minimal_model):
     """
     Protects: `_diffuseImplicit` falls back to the Picard solver when the

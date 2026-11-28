@@ -3343,3 +3343,130 @@ subroutine dagsweep(ia, ja, aa, order, nord, b, x, n, nnz)
   return
 
 end subroutine dagsweep
+
+subroutine jacobidiff(c, ngb, b, x, rows, xn, dmax, n, k, m)
+!*****************************************************************************
+! One Jacobi sweep of M x = b for a finite-volume stencil matrix given row by
+! row (hillslope._diffuseJacobi): c(1,i) the diagonal, c(1+j,i) the entry of
+! neighbour ngb(j,i) (0-based, -1 padding). Arrays are (faces, nodes), the
+! NumPy (nodes, faces) row-major layout. Only the listed rows (0-based owned
+! rows with off-diagonal entries) are updated,
+!   xn(i) = (b(i) - sum_j c(1+j,i) x(ngb(j,i))) / c(1,i),
+! the faces added in order; the others keep x. dmax = max |xn - x| over them.
+
+  implicit none
+
+  integer :: n, k, m
+  double precision, intent(in) :: c(k+1,n), b(n), x(n)
+  integer, intent(in) :: ngb(k,n), rows(m)
+  double precision, intent(out) :: xn(n), dmax
+
+  integer :: p, i, j, nb
+  double precision :: s
+
+  xn = x
+  dmax = 0.d0
+  do p = 1, m
+    i = rows(p) + 1
+    s = b(i)
+    do j = 1, k
+      nb = ngb(j,i)
+      if(nb >= 0 .and. c(1+j,i) /= 0.d0)then
+        s = s - c(1+j,i) * x(nb+1)
+      endif
+    enddo
+    xn(i) = s / c(1,i)
+    dmax = max(dmax, abs(xn(i) - x(i)))
+  enddo
+
+  return
+
+end subroutine jacobidiff
+
+subroutine donordiff(h, cd, w, ngb, rlim, dtl, uselim, coeffs, outf, n, k)
+!*****************************************************************************
+! Coefficients of the deposit diffusion with an upslope (donor) face
+! diffusivity (hillslope._donorDiffCoeffs without the Jacobian term and the
+! residual): the same operations, in the same order, as the NumPy code, so
+! the coefficients are identical. Rows with cd <= 0 (or NaN) are zero.
+! Arrays are (faces, nodes), the NumPy (nodes, faces) row-major layout.
+!
+! For row i and face j: valid = w(j,i) > 0 and ngb(j,i) >= 0; the neighbour
+! is ngb(j,i) when valid, else node 0 (NumPy `np.where(valid, ngb, 0)`);
+! gate = valid, cd(i) > 0, cd(nb) > 0; donor = h(i) > h(nb) or (h(i) == h(nb)
+! and cd(i) >= cd(nb)); v = gate ? (donor ? cd(i) : cd(nb)) * w : 0.
+! outf(i) = dtl * sum_j (donor ? v * max(dz, 0) : 0), the supply limiter's
+! outflow. With uselim, v is scaled by rlim(i) (donor) or rlim(nb).
+! coeffs(1,i) = sum_j v, coeffs(1+j,i) = -v; sums add the faces in order.
+
+  implicit none
+
+  integer :: n, k
+  double precision, intent(in) :: h(n), cd(n), w(k,n), rlim(n)
+  integer, intent(in) :: ngb(k,n)
+  double precision, intent(in) :: dtl
+  integer, intent(in) :: uselim
+  double precision, intent(out) :: coeffs(k+1,n), outf(n)
+
+  integer :: i, j, nb(k)
+  logical :: valid, gate, donor(k)
+  double precision :: v(k), dz, s, so, t
+
+  coeffs = 0.d0
+  outf = 0.d0
+  do i = 1, n
+    if(.not. (cd(i) > 0.d0)) cycle
+    so = 0.d0
+    do j = 1, k
+      valid = (w(j,i) > 0.d0) .and. (ngb(j,i) >= 0)
+      if(valid)then
+        nb(j) = ngb(j,i) + 1
+      else
+        nb(j) = 1
+      endif
+      gate = valid .and. (cd(i) > 0.d0) .and. (cd(nb(j)) > 0.d0)
+      donor(j) = (h(i) > h(nb(j))) .or. ((h(i) == h(nb(j))) .and. (cd(i) >= cd(nb(j))))
+      if(gate)then
+        if(donor(j))then
+          v(j) = cd(i) * w(j,i)
+        else
+          v(j) = cd(nb(j)) * w(j,i)
+        endif
+      else
+        v(j) = 0.d0
+      endif
+      dz = h(i) - h(nb(j))
+      if(donor(j))then
+        t = v(j) * max(dz, 0.d0)
+      else
+        t = 0.d0
+      endif
+      if(j == 1)then
+        so = t
+      else
+        so = so + t
+      endif
+    enddo
+    outf(i) = dtl * so
+    if(uselim == 1)then
+      do j = 1, k
+        if(donor(j))then
+          v(j) = v(j) * rlim(i)
+        else
+          v(j) = v(j) * rlim(nb(j))
+        endif
+      enddo
+    endif
+    s = v(1)
+    do j = 2, k
+      s = s + v(j)
+    enddo
+    coeffs(1,i) = s
+    do j = 1, k
+      coeffs(1+j,i) = -v(j)
+    enddo
+  enddo
+
+  return
+
+end subroutine donordiff

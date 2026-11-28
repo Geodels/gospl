@@ -348,6 +348,33 @@ python module _fortran
             integer, optional,check(len(ja)>=nnz),depend(ja) :: nnz=len(ja)
         end subroutine dagsweep
 
+        subroutine jacobidiff(c,ngb,b,x,rows,xn,dmax,n,k,m)
+            double precision dimension(k + 1,n),intent(in) :: c
+            integer dimension(k,n),intent(in),depend(k,n) :: ngb
+            double precision dimension(n),intent(in),depend(n) :: b
+            double precision dimension(n),intent(in),depend(n) :: x
+            integer dimension(m),intent(in) :: rows
+            double precision dimension(n),intent(out),depend(n) :: xn
+            double precision intent(out) :: dmax
+            integer, optional,check(shape(c,1)==n),depend(c) :: n=shape(c,1)
+            integer, optional,check((shape(c,0)-1)==k),depend(c) :: k=(shape(c,0)-1)
+            integer, optional,check(len(rows)>=m),depend(rows) :: m=len(rows)
+        end subroutine jacobidiff
+
+        subroutine donordiff(h,cd,w,ngb,rlim,dtl,uselim,coeffs,outf,n,k)
+            double precision dimension(n),intent(in) :: h
+            double precision dimension(n),intent(in),depend(n) :: cd
+            double precision dimension(k,n),intent(in),depend(n) :: w
+            integer dimension(k,n),intent(in),depend(k,n) :: ngb
+            double precision dimension(n),intent(in),depend(n) :: rlim
+            double precision intent(in) :: dtl
+            integer intent(in) :: uselim
+            double precision dimension(k + 1,n),intent(out),depend(k,n) :: coeffs
+            double precision dimension(n),intent(out),depend(n) :: outf
+            integer, optional,check(len(h)>=n),depend(h) :: n=len(h)
+            integer, optional,check(shape(w,0)==k),depend(w) :: k=shape(w,0)
+        end subroutine donordiff
+
     end interface
 
 end python module _fortran

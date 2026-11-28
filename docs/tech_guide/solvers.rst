@@ -164,7 +164,10 @@ Marine and lake deposition
      - ``marineSolver: picard``: lagged-diffusivity backward Euler, at most
        ``picardSub: 20`` sub-steps (``ceil(D / picardDiff)``, ``picardDiff``
        0.1, ``D`` the step's largest diffusion number), ``picardIts: 2``
-       Picard iterations, each a linear Richardson + ``bjacobi`` solve
+       Picard iterations, each linear system solved matrix-free by Jacobi
+       sweeps when diagonally dominant enough (contraction ``q < 0.5``; stop
+       when the error bound ``q/(1-q) max|dx|`` is below 1e-7 m), else
+       Richardson + ``bjacobi`` on the assembled matrix
      - ``marineSolver: ts``: adaptive non-linear TS ``rosw`` (the default until
        November 2026). Tested on 189,497 nodes: ``picard`` with 20 sub-steps
        took 68 % of the ``ts`` step and its deposits were within 1.4 % rms of
@@ -177,7 +180,9 @@ Marine and lake deposition
        40 sub-steps: ``picardDiff`` 0.05 (8 sub-steps) 0.08 % rms, 0.1 (4)
        0.15 %, 0.2 (2) 0.25 %, 0.5 (1) 0.71 %; 20 fixed sub-steps 0.02 % at
        about 2.7x the cost of the marine stage. ``picardDiff: 0`` restores the
-       fixed count.
+       fixed count. Jacobi vs the assembled KSP (November 2026, same
+       margin): Picard solver 0.34 -> 0.18 s a step, deposits within 4e-5 m
+       (the KSP's own tolerance), same partition differences.
    * - marine flow-direction smoothing (``marsmooth_``)
      - KSP Richardson + ``bjacobi``, cached
      - ``marsmooth_`` options.
