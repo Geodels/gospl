@@ -513,3 +513,49 @@ def test_continental_sweep_carries_provenance(minimal_prov_multi_model):
     assert max(r[0] for r in rec) < 1.0e-6, rec
     assert max(r[1] for r in rec) < 1.0e-6, rec
     assert max(r[2] for r in rec) < 1.0e-6, rec
+
+
+def test_marine_tracer_columns_batched(minimal_prov_multi_model):
+    """
+    Protects: `hillslope._diffuseColumns` (Fortran `stencilmvm`, `ilu0fact`,
+    `ilu0solvem`): the tracer columns of the marine diffusion solved together
+    must equal the per-column KSP solves (`GOSPL_COLUMN_BATCH=0` path) to the
+    solver tolerance, at every call of a run, and the batched path must be
+    taken.
+    """
+    from mpi4py import MPI
+    import gospl.sed.hillslope as hs
+
+    model = minimal_prov_multi_model
+    orig = hs.hillSLP._diffuseProvTracers
+    origC = hs.hillSLP._diffuseColumns
+    rec, used = [], []
+
+    def cols(self, *a):
+        r = origC(self, *a)
+        used.append(r is not None)
+        return r
+
+    def both(self, ndepo, provThick):
+        self._colBatchOn = False
+        orig(self, ndepo, provThick.copy())
+        ref = self._marDiffProv.copy()
+        self._colBatchOn = True
+        orig(self, ndepo, provThick.copy())
+        got = self._marDiffProv.copy()
+        own = self.inIDs == 1
+        tot = MPI.COMM_WORLD.allreduce(float(np.abs(ref[own]).sum()))
+        d = MPI.COMM_WORLD.allreduce(float(np.abs(got - ref)[own].sum()))
+        rec.append(d / max(tot, 1e-30))
+
+    hs.hillSLP._diffuseProvTracers = both
+    hs.hillSLP._diffuseColumns = cols
+    try:
+        model.runProcesses()
+    finally:
+        hs.hillSLP._diffuseProvTracers = orig
+        hs.hillSLP._diffuseColumns = origC
+        model.destroy()
+    assert rec, "the fixture never diffused marine tracers"
+    assert used and all(used), "the batched solve fell back"
+    assert max(rec) < 1.0e-6, rec

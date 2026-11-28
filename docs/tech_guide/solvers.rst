@@ -194,8 +194,13 @@ Marine and lake deposition
    * - lithology and provenance columns in the marine diffusion
        (``provdiff_``)
      - the operator of the bulk diffusion, the same number of backward-Euler
-       sub-steps, Richardson + ``bjacobi``
-     - follows ``picardSub``.
+       sub-steps, Richardson + ``bjacobi`` (ILU(0)); since November 2026 all
+       columns are iterated together (the same iteration and stopping test,
+       the matrix and its factors read once for every column), equal to the
+       per-column solves to their tolerance
+     - follows ``picardSub``; ``GOSPL_COLUMN_BATCH=0`` solves one column at a
+       time with the ``provdiff_`` KSP. A direct solve (MUMPS) was tested and
+       was slower (0.5 to 1.4 s a step on a 47,672-node margin).
    * - coupled marine deposition with ``Gmar > 0`` on a sphere
        (``marine_dep_``)
      - fieldsplit (rebuilt each call)
