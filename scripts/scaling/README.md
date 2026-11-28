@@ -79,7 +79,10 @@ code:
    ```
 
 2. **Use the inputs of the published sweeps** (same meshes, time step and
-   processes), in a folder on `/scratch/do20`. Each job writes its outputs to
+   processes): `input_10km.yml`, `input_8km.yml`, `input_5km.yml` with the mesh
+   folders `vars_10/`, `vars_8/`, `vars_5/` (`mesh.npz`, 0.4 to 1.6 GB), in a
+   folder on `/scratch/do20`; `campaign.sh` picks them up from the current
+   folder. Each job writes its outputs to
    `scaling_<res>_<variant>/out_p<N>` (a copy of the input with the output
    folder changed), so jobs that run at the same time never share an output
    folder, and nothing is written next to the input.
@@ -89,12 +92,10 @@ code:
    ```bash
    cd /scratch/do20/$USER/scaling
    export GOSPL_VENV=$HOME/gospl-nov26/bin/activate
-   DRYRUN=1 INPUT_10KM=input0Ma_10km.yml INPUT_8KM=input0Ma_8km.yml \
-       INPUT_5KM=input0Ma_5km.yml ~/gospl-nov26-src/scripts/scaling/campaign.sh
-   INPUT_10KM=input0Ma_10km.yml INPUT_8KM=input0Ma_8km.yml \
-       INPUT_5KM=input0Ma_5km.yml ~/gospl-nov26-src/scripts/scaling/campaign.sh
+   DRYRUN=1 ~/gospl-nov26-src/scripts/scaling/campaign.sh    # print the qsub commands
+   ~/gospl-nov26-src/scripts/scaling/campaign.sh             # the three meshes
    # a variant on one mesh only, e.g. the fastest settings:
-   VARIANTS=fast INPUT_10KM=input0Ma_10km.yml ~/gospl-nov26-src/scripts/scaling/campaign.sh
+   RESOLUTIONS=10km VARIANTS=fast ~/gospl-nov26-src/scripts/scaling/campaign.sh
    ```
 
    Each run does 6 steps (`STEPS`): the first sets up the solvers and is left
@@ -129,7 +130,7 @@ code:
 ```bash
 PROJECT=do20 GOSPL_VENV=$HOME/gospl-nov26/bin/activate RES=10km STEPS=6 \
 WALLTIME_MAP="16=01:30:00,24=01:00:00" WALLTIME=00:30:00 \
-    ./submit_sweep.sh /scratch/do20/$USER/scaling/input0Ma_10km.yml 16 24 48 96 144
+    ./submit_sweep.sh /scratch/do20/$USER/scaling/input_10km.yml 16 24 48 96 144
 ```
 
 Counts above 48 must be whole nodes (96, 144, ...). `DEPEND=1` chains the jobs

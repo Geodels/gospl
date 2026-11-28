@@ -4,11 +4,13 @@
 # guide (docs/user_guide/hpc_scaling.rst), same rank counts as the sweeps
 # published before November 2026, so the new code can be compared with them.
 #
-# Run it on a Gadi login node from the folder that holds the inputs (or give
-# absolute paths). A resolution whose INPUT_<res> is unset is skipped.
+# Run it on a Gadi login node from the folder that holds the inputs of the
+# published sweeps (input_10km.yml, input_8km.yml, input_5km.yml and their
+# vars_10/, vars_8/, vars_5/ mesh folders): they are picked up by default.
+# INPUT_10KM, INPUT_8KM, INPUT_5KM select other files; a resolution without an
+# input is skipped.
 #
-#   INPUT_10KM=input0Ma_10km.yml INPUT_8KM=input0Ma_8km.yml \
-#   INPUT_5KM=input0Ma_5km.yml  ./campaign.sh
+#   ./campaign.sh
 #
 #   DRYRUN=1 ./campaign.sh       # print the qsub commands only
 #
@@ -16,6 +18,7 @@
 # MEM_MODE, ...):
 #   STEPS      steps per run (default 6: the first sets up the solvers and is
 #              left out of the median step time, the analysis default)
+#   RESOLUTIONS meshes to run (default "10km 8km 5km")
 #   VARIANTS   space-separated variants to run on every mesh (default
 #              "default"); known: default, reuseflow, fast (reuseflow +
 #              marineSolver linear), nodag (GOSPL_FLOW_DAG=0, the routing
@@ -57,12 +60,15 @@ variant_settings() {
 }
 
 submitted=0
-for res in 10km 8km 5km; do
+for res in ${RESOLUTIONS:-10km 8km 5km}; do
     key="$(echo "$res" | tr '[:lower:]' '[:upper:]')"
     inp_var="INPUT_${key}"
     inp="${!inp_var:-}"
+    if [ -z "$inp" ] && [ -f "input_${res}.yml" ]; then
+        inp="input_${res}.yml"
+    fi
     if [ -z "$inp" ]; then
-        echo "[campaign] $res: INPUT_${key} not set, skipped"
+        echo "[campaign] $res: no input_${res}.yml here and INPUT_${key} not set, skipped"
         continue
     fi
     if [ ! -f "$inp" ]; then
@@ -84,6 +90,6 @@ for res in 10km 8km 5km; do
 done
 
 if [ "$submitted" -eq 0 ]; then
-    echo "[campaign] nothing submitted: set INPUT_10KM, INPUT_8KM and/or INPUT_5KM" >&2
+    echo "[campaign] nothing submitted: no input_<res>.yml here; set INPUT_10KM, INPUT_8KM and/or INPUT_5KM" >&2
     exit 1
 fi
