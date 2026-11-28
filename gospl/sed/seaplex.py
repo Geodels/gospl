@@ -85,6 +85,9 @@ class SEAMesh(object):
         # Gravity routing in one drainage-order pass (`_gravRouteSweep`);
         # GOSPL_GRAV_SWEEP=0 keeps the iterated routing solves.
         self._gravSweepOn = os.environ.get("GOSPL_GRAV_SWEEP", "1") != "0"
+        # Marine cascade in one pass (`_distOceanSweep`); GOSPL_OCEAN_SWEEP=0
+        # keeps the iterative cascade.
+        self._oceanSweepOn = os.environ.get("GOSPL_OCEAN_SWEEP", "1") != "0"
         self._gWorder = None
 
         return
