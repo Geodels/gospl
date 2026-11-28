@@ -135,6 +135,27 @@ unless a run has actually failed or slowed in the way described.
        (an exact pass from the outlets in each processor's block, see
        :ref:`flow`). ``0`` goes back to the iterative solver and the LU
        factorisation retry.
+   * - ``GOSPL_SED_SWEEP``
+     - ``1``
+     - Continental sediment cascade done in one pass along the drainage order
+       (each depression keeps what fits and passes the rest on, see
+       :ref:`dep`). ``0`` goes back to the spill-over rounds (one flow
+       direction build and one routing solve per round).
+   * - ``GOSPL_OCEAN_SWEEP``
+     - ``1``
+     - Marine clinoform cascade done in one pass along the drainage order of
+       the sea floor when no provenance or lithology columns are routed (with
+       columns the hop-by-hop cascade is always used). ``0`` uses the
+       hop-by-hop cascade in every case.
+   * - ``GOSPL_GRAV_SWEEP``
+     - ``1``
+     - Gravity-current routing done in one pass along the drainage order of
+       the gravity network, all columns together. ``0`` goes back to one
+       routing solve per column and per room-capping pass.
+   * - ``GOSPL_COLUMN_BATCH``
+     - ``1``
+     - Marine diffusion of the provenance and lithology columns solved for
+       all columns together. ``0`` solves one column at a time.
    * - ``GOSPL_CASCADE_REL_FLOOR``
      - ``1.e-3``
      - Fraction of the first pass's residual flux at which the downstream

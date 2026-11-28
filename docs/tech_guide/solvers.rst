@@ -276,27 +276,38 @@ Gravity currents, carbonates, waves and karst
      - Default
      - Alternatives and settings
    * - gravity-current routing
-     - the routing solver of the flow accumulation (``flowacc_``, with its
-       exact rescue), one solve per column and per run-out update
-     - as the flow accumulation.
+     - one pass along the drainage order of the gravity network with all
+       columns together (since November 2026): each cell keeps its fraction
+       of what arrives, capped at its room, and passes the rest; equal to the
+       converged iteration of routing solves
+     - ``GOSPL_GRAV_SWEEP=0`` returns to the routing solver of the flow
+       accumulation (``flowacc_``, with its exact rescue), one solve per
+       column and per room-capping pass (up to 20); used anyway when the
+       network has a cycle and for the slope erosion. Routing went from
+       0.54 s to a few milliseconds a step on a 47,672-node margin.
    * - carbonate open-water index (``carbsmooth_``)
      - ``fgmres`` + ``bjacobi``, screened Poisson ``(I - L^2 lap)``, cached
      - ``carbsmooth_`` options.
    * - hemipelagic clay decay (``claydecay_``)
-     - ``fgmres`` + hypre BoomerAMG, rtol 1e-8 (``bjacobi`` without hypre)
+     - ``fgmres`` + hypre BoomerAMG, rtol 1e-8 (``bjacobi`` without hypre);
+       operator kept until the decay length or the coastline changes
      - ``bjacobi`` at rtol 1e-10 was the default until November 2026: hundreds
        of iterations for a decay length of tens of cells (0.40 s a step on
        47,672 nodes against 0.17 s with AMG). The benchmark checks the exact
        discrete solution to 1e-8.
    * - solute plume of the carbonate factories (``plume_``)
-     - ``fgmres`` + ``bjacobi``
-     - ``plume_`` options (the screened-Poisson operator of the clay decay;
-       ``-plume_pc_type hypre`` is expected to help for long plumes, not yet
-       measured).
-   * - wave energy (``wave_``)
-     - ``gmres`` + ``bjacobi``, one upwind solve per wave direction, rebuilt
-       each step
-     - ``wave_`` options.
+     - ``fgmres`` + hypre BoomerAMG (``bjacobi`` without hypre, the default
+       until November 2026), rtol 1e-10; operator kept until the plume length
+       or the coastline changes
+     - ``plume_`` options (the same screened-Poisson operator as the clay
+       decay).
+   * - wave energy (``wavedag_``, ``wave_``)
+     - one upwind solve per wave direction, rebuilt each step: ``fgmres``
+       with the drainage-order block preconditioner (exact in one pass on one
+       processor, about one iteration per partition crossing otherwise;
+       rtol 1e-14, since November 2026)
+     - ``gmres`` + ``bjacobi`` (``wave_``, the former default) when a
+       direction's operator has a cycle (strong refraction).
    * - wave refraction depth smoothing (``wavesm_``)
      - ``fgmres`` + ``bjacobi``
      - ``wavesm_`` options.
