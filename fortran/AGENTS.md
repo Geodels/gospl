@@ -39,6 +39,10 @@ The input `.npz` supplies `v` (coords), `c` (triangles), `z` (elevation). Two in
 
 `mfdreceivers` with `nRcv == 1` (single flow direction) ranks the downslope neighbours on `fexp*log(dz) - log(L)` instead of `dz**fexp / L` (one `log` instead of a `pow` per neighbour: 60 -> 38 ms per call on 500k nodes) and writes the steepest one with weight 1, as the sorted path did. It falls back to the original code (pow, the `gid` tie-break, quicksort) for the node when the two best are within 1e-9 in log space, or when `fexp*log(dz) < -700` (a `pow` that would underflow to 0 and drop the neighbour). Bit-identical on the benchmark set and the test suite. **Keep the fallback**: near-ties are exactly where the `gid` perturbation decides (see the root `AGENTS.md`, Intentional surprises); multiple flow directions (`nRcv > 1`) always take the original path.
 
+## FVgnID layout (2026-11-28)
+
+`FVgnID` is stored `(neighbour, vertex)` (`FVgnID(k, i)`), so `epsfill`'s inner loop over a vertex's neighbours is contiguous; `globalngbhs` writes it that way. Identical results; the serial marine eps-fill on rank 0 went 0.09 -> 0.08 s a step on 500k nodes (the heap dominates). Any new reader of `FVgnID` must index it `(k, i)`.
+
 ## Marine diffusion kernels (2026-11-28)
 
 `donordiff` computes the coefficients of `hillslope._donorDiffCoeffs` (no Jacobian term, no residual) with the same operations in the same order as the NumPy code, so the coefficients are identical (guard `test_marine_fortran_coefficients_match_numpy`). It does not return the residual on purpose: gfortran fuses `v*dz` into the running sum (fused multiply-add), which rounds differently from NumPy's separate multiply and add, so a Fortran residual differed by an ulp. `oceansweep` is the marine cascade in one pass along a `dagorder` order (`seaplex._distOceanSweep`). `jacobidiff` is one Jacobi sweep over a row list for `hillslope._diffuseJacobi`. Both take `(faces, nodes)` arrays, the transposed view of NumPy's row-major `(nodes, faces)`: with `(nodes, faces)` in Fortran the inner face loop strides by `n` and the kernel was no faster than NumPy.

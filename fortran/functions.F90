@@ -14,7 +14,7 @@ module meshparams
   integer, dimension(:), allocatable :: FVnNb           ! Number of vertex neighbors
   integer, dimension(:), allocatable :: FVgnNb           ! Number of global vertex neighbors
   integer, dimension(:,:), allocatable :: FVnID          ! Index of vertex neighbors
-  integer, dimension(:,:), allocatable :: FVgnID          ! Index of global vertex neighbors
+  integer, dimension(:,:), allocatable :: FVgnID          ! Index of global vertex neighbors (neighbour, vertex)
   integer, dimension(:,:), allocatable :: FVnIDfNb         ! Index of vertex neighbors connected face nb  
   double precision, dimension(:), allocatable :: FVarea    ! Voronoi area
   double precision, dimension(:,:), allocatable :: FVeLgt   ! Length btw vertex
@@ -2744,6 +2744,8 @@ end subroutine sort_ids
 subroutine globalngbhs(nt, cells, nover, n)
 !*****************************************************************************
 ! Build the global vertex-neighbour table (FVgnNb/FVgnID) walked by epsfill.
+! FVgnID is stored (neighbour, vertex) so a vertex's neighbours are contiguous
+! (epsfill walks them in its inner loop; 2026-11-28).
 !
 ! The table is fixed at maxngbhs slots per vertex, so a vertex of higher degree
 ! cannot be stored. The excess connections are DROPPED (never written past the
@@ -2771,7 +2773,7 @@ subroutine globalngbhs(nt, cells, nover, n)
   ! Define mesh parameters
   if(allocated(FVgnID)) deallocate(FVgnID)
   if(allocated(FVgnNb)) deallocate(FVgnNb)
-  allocate(FVgnID(nt,maxngbhs))
+  allocate(FVgnID(maxngbhs,nt))
   allocate(FVgnNb(nt))
 
   FVgnID = -1
@@ -2793,7 +2795,7 @@ subroutine globalngbhs(nt, cells, nover, n)
 
         newngb = .True.
         do k = 1, min(FVgnNb(nid), maxngbhs)
-          if(FVgnID(nid,k) == ngb) newngb = .False.
+          if(FVgnID(k,nid) == ngb) newngb = .False.
         enddo
 
         if(newngb)then
@@ -2801,7 +2803,7 @@ subroutine globalngbhs(nt, cells, nover, n)
           FVgnNb(nid) = nb
           ! Out of slots: drop the connection rather than writing past the end
           ! of FVgnID. The count still grows so the overflow can be reported.
-          if(nb <= maxngbhs) FVgnID(nid, nb) = ngb
+          if(nb <= maxngbhs) FVgnID(nb, nid) = ngb
         endif
 
       enddo
@@ -2844,7 +2846,7 @@ subroutine epsfill(sl, elev, fillz, nb)
     if(fillz(i)<sl)then
       flag(i) = .True.
       lp: do k = 1, FVgnNb(i)
-        c = FVgnID(i,k)
+        c = FVgnID(k,i)
         if(c>0)then
           if(fillz(c)>=sl)then
             call priorityqueue%PQpush(fillz(i), i)
@@ -2860,7 +2862,7 @@ subroutine epsfill(sl, elev, fillz, nb)
     ptID = priorityqueue%PQpop()
     i = ptID%id
     do k = 1, FVgnNb(i)
-      c = FVgnID(i,k)
+      c = FVgnID(k,i)
       if(c>0)then
         if(.not.flag(c))then
           flag(c) = .True.
