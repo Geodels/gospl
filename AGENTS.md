@@ -26,7 +26,7 @@ moved verbatim into the files below.
 | `conda/` | `conda/AGENTS.md` |
 | `docker/` | `docker/AGENTS.md` |
 | a version bump / release | `docs/dev/RELEASE.md` and the `release` skill |
-| a new process, output or forcing | `docs/HOW_TO_ADD_FORCING.md`, `docs/HOW_TO_ADD_OUTPUT.md`, the `add-feature` skill |
+| a new process, output or forcing | `docs/HOW_TO_ADD_FORCING.md`, `docs/HOW_TO_ADD_OUTPUT.md`, the `add-feature` skill, `## Performance of a new process` below |
 
 Recurring procedures are written up as skills in `.claude/skills/` (`release`,
 `debug-spike`, `parallel-check`, `add-feature`); they are plain Markdown, usable by any
@@ -298,6 +298,29 @@ Each of these is marked with a permanent `# TODO-REFACTOR: value matches X but d
 - **`flow/flowplex.py`** — owns `_solve_KSP`, `_solve_KSP2`, `_matrix_build`, `_matrix_build_diag`, `_buildFlowDirection`. Consumed by every downstream module.
 - **`tools/inputparser.py`** — owns all parameter parsing; forcing DataFrame column order is API; the `_extra*` chain is mandatory.
 
+## Performance of a new process (speed and memory)
+Every new process, option or solver is measured for speed AND memory before it is merged, and optimised where it costs more than it should. Do it without being asked; a process that is correct but slow or memory-hungry at scale is not finished.
+
+**Measure** (against the same run with the process off, and against `dev`):
+- Two mesh sizes (e.g. 100k and 500k nodes; the `bench_fastscape/` kit builds them) and 1, 4 and 8 ranks: the cost per step must fall with the rank count and grow no faster than the mesh.
+- Wall time per step and per sub-stage: `--profile` (phases), `scripts/stage_profile.py` (add the new methods to its target list), `cProfile` on one rank for the Python hot spots.
+- Memory per rank: `scripts/mem_profile.py` at two rank counts. The non-root ranks must shrink with more ranks (no whole-mesh array per rank, see the memory rule above); attribute memory by per-stage growth.
+- Time the code from a frozen snapshot (`git archive` + the compiled extension, `GOSPL_SNAPSHOT`), not the editable checkout you keep editing, and do not time while other jobs load the machine.
+- Where the process has an equivalent in FastScape (or another reference code), compare the cost per step on the same set-up.
+
+**Optimise**, starting from the largest sub-stage, with the patterns that worked on this code (2026-11, `bench_fastscape/RESULTS.md`):
+- An iterated pass (cascade rounds, hop-by-hop matrix products, KSP iterations on a triangular system) on an acyclic drainage network becomes one sweep in drainage order (Fortran `dagorder` + a sweep kernel; parallel passes exchanging only boundary arrivals): `_DAGBlockPC`, `oceansweep`, `sedsweep`.
+- Assemble a matrix in one CSR pass (`FAMesh._receiverMatrix`), not a sum of per-direction matrices with `Mat.axpy`; keep the summation order when the result must stay bit-identical.
+- Cache operators, orderings and factorisations that do not change every step, with a COLLECTIVE rebuild decision (`allreduce(..., LOR)`).
+- Prefer a matrix-free iteration with a proven error bound (`_diffuseJacobi`) over assembling and solving when the system is well conditioned; compute only on the active rows.
+- Move per-node Python loops to Fortran, with `(neighbour, node)` arrays so the inner loop is contiguous; keep NumPy reduction order where bit-identity matters (`_rowsum`).
+- Avoid collectives you do not need (`UnstMesh.localToGlobal` is a local copy) and serial rank-0 stages that grow with the mesh.
+- Adapt the work to the accuracy needed (adaptive sub-steps from a diffusion number, `picardDiff`) rather than a fixed count.
+
+**Verify** every optimisation: bit-identical to the unoptimised path where it should be (a reference check at np=1 and np=3, `bench_fastscape/refcheck.py`), or, when it changes results, the difference measured one step at a time from the same state and calibrated against a small physical perturbation (e.g. K x 1.01) and np=1 vs np=N, never only by final states after many steps. A faster path that is less accurate is an opt-in, documented with its measured error, not a new default. Keep the slower path behind a switch while the new one is young (`GOSPL_SED_SWEEP=0`, `GOSPL_FLOW_DAG=0`).
+
+**Record** the numbers (time per step, memory per rank, ranks, mesh, date) in the technical guide or `docs/tech_guide/solvers.rst`, the cost page where it exists, and the changelog.
+
 ## Debugging (summary)
 - **An elevation spike:** follow the `debug-spike` skill. `gospl/tools/zprobe.py` (`-v`) names the stage that raised the maximum; check the `fDep` 0.99 cap first (keep `spl: G ≲ rain/2`). Detail: `gospl/tools/AGENTS.md`.
 - **A result that changes with rank count, or a hang at np>1:** follow the `parallel-check` skill (`scripts/lint_mpi_collectives.py`, `scripts/ab_partition.py`).
@@ -432,3 +455,4 @@ The API reference (`docs/api_ref/*.rst`) is Sphinx **autodoc** — it imports ea
 13. Did you add a row to `docs/dev/CHANGELOG_DEV.md` for a feature or fix (and an entry in `docs/dev/FIXED_BUGS.md` for a bug fix, naming its guard test)?
 14. If you added or changed a process (a new YAML block, an option, an output), is its documentation complete, for users who build on it? (a) every output field in `docs/user_guide/outputs.rst` (name, meaning, units, when it is written; restart-only datasets too); (b) the governing equations in `docs/tech_guide/` (the law, its parameters and their units, how it is discretised and solved, its benchmark); (c) the input keys in the user guide (`surfproc.rst`, `marine.rst`, ...): what each key means, its unit and default, what it does to the result, and a commented example block; (d) its solver on `docs/tech_guide/solvers.rst`: the default (method, preconditioner, tolerances, fallback), the alternatives that were TESTED and how they compared, and how to select them (input keys or the `PETSC_OPTIONS` prefix); a changed default solver updates that page with the measurements that justify it; (e) where the cost page `docs/user_guide/cost.rst` exists (feature branch `feat/gravity-carbonates-karst` for now): add the option to `VARIANTS` in `scripts/option_cost.py`, rerun it (1 and 4 ranks) and `scripts/option_scaling.py` for the scaling figures, and refresh the tables, figures and text. (f) the reference data of the user guide, `docs/user_guide/reference/`: each new input key in `inputs.json` (unit, default, meaning, typical range, dependence on the mesh spacing and the time step), each new output field in `outputs.json` (the same, plus sign and file), and in `modules.json` the module with what it requires, excludes and is often used with, each edge backed by the check in the code; the pages are generated from these files at build time (`docs/user_guide/build_reference.py`), never edit the generated `.rst`. A new module also needs, in `build_reference.py`, its minimal keys for the chooser's skeleton input file (`MOD_YAML`; the skeleton of the module with its requirements must run in goSPL), its technical guide page (`MOD_TECH`), its parameter list (`MOD_INPUTS`) and, if it is measured on the cost page, its row in `COST_ROWS`.
 15. If your change alters behaviour or results (a bug fix included, not only a new process), is every page that describes it updated in the SAME commit? Do it without being asked: (a) the technical guide (`docs/tech_guide/`): the equations and the algorithm as they now are, with a dated note on what changed and what it means for earlier runs; (b) the user guide: the key descriptions and what users see (e.g. `optfile1.rst` for climate/evaporation); (c) the outputs page and `docs/user_guide/reference/{inputs,outputs,modules}.json` (meaning, ranges); (d) the API reference: every new or renamed method in BOTH the `autosummary` and `automethod` lists (`tests/test_contracts.py::test_every_method_is_in_the_api_reference` fails otherwise; `python scripts/check_api_docs.py` lists what is missing); (e) goSPL-examples READMEs or notebooks that describe the old behaviour. Find the pages with a `grep` of the docs for the function, key, output and the old wording, not from memory.
+16. Did you measure the speed and memory of the new process or option (time per step and per sub-stage, memory per rank, two mesh sizes, 1/4/8 ranks, from a frozen snapshot) and optimise its largest costs, verifying each optimisation (bit-identical, or a measured one-step difference)? See `## Performance of a new process`.

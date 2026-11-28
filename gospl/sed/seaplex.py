@@ -28,6 +28,7 @@ if "READTHEDOCS" not in os.environ:
     from gospl._fortran import epsfill
     from gospl._fortran import dagorder
     from gospl._fortran import oceansweep
+    from gospl._fortran import oceansweepc
 
 MPIrank = petsc4py.PETSc.COMM_WORLD.Get_rank()
 MPIcomm = petsc4py.PETSc.COMM_WORLD
@@ -486,8 +487,8 @@ class SEAMesh(object):
         :return: vdep (the deposited volume of the distributed sediments)
         """
 
-        if provFlux is None and getattr(self, "_oceanSweepOn", True):
-            vdep = self._distOceanSweep(sedflux)
+        if getattr(self, "_oceanSweepOn", True):
+            vdep = self._distOceanSweep(sedflux, provFlux=provFlux)
             if vdep is not None:
                 return vdep
 
@@ -701,7 +702,7 @@ class SEAMesh(object):
 
         return vdep
 
-    def _distOceanSweep(self, sedflux):
+    def _distOceanSweep(self, sedflux, provFlux=None):
         """
         Marine sediment cascade of ``_distOcean`` in one pass along the
         drainage order (Fortran ``oceansweep``) instead of one ``dMat1``
@@ -719,10 +720,16 @@ class SEAMesh(object):
         passes repeat until no outflow changes: about one pass per partition
         boundary a sediment path crosses. Collective.
 
-        Not used with provenance tracers (``_distOcean`` routes them in
-        lockstep with the iterative cascade).
+        With provenance tracers (``provFlux``) the classes are carried along
+        (Fortran ``oceansweepc``): a cell keeps each arriving class in the
+        proportion it keeps of its total arrival, so the deposited classes sum
+        to the deposit (``self._marDepProv``). The iterative cascade splits
+        them pass by pass instead, so the composition can differ where
+        arrivals of different composition reach a cell in different passes;
+        the total is the same.
 
         :arg sedflux: incoming marine sediment volumes (local)
+        :arg provFlux: per-class incoming volumes (lpoints, nC), or None
         :return: deposited volumes (local, ghosts synced), or None when a
             rank's block has a cycle (the caller runs the iterative cascade)
         """
@@ -749,20 +756,38 @@ class SEAMesh(object):
         po = pos[self.outletIDs]
         isout[po[po >= 0]] = 1
         ext = np.zeros(nown)
-        dep, out = oceansweep(ia, ja, aa, order, nord, init, cap, ext, issink, isout)
+        cols = provFlux is not None
+        if cols:
+            initc = np.ascontiguousarray(np.asarray(provFlux, dtype=np.float64)[own].T)
+            extc = np.zeros_like(initc)
+
+        def sweep(ext, extc):
+            if cols:
+                return oceansweepc(ia, ja, aa, order, nord, init, cap, ext, issink,
+                                   isout, initc, extc)
+            dep, out = oceansweep(ia, ja, aa, order, nord, init, cap, ext, issink, isout)
+            return dep, out, None, None, None
+
+        def external(out, Dd):
+            # arrivals from donors on other ranks: dMat1 product minus the
+            # block's own part (round-off zeroed where all donors are local)
+            self.tmp.setArray(out)
+            self.dMat1.mult(self.tmp, self.tmp1)
+            full = self.tmp1.getArray()
+            e = full - Dd @ out
+            e[np.abs(e) <= 1.0e-12 * np.abs(full)] = 0.0
+            return np.maximum(e, 0.0)
+
+        dep, out, depc, arrc, outc = sweep(ext, extc if cols else None)
         npass = 1
         if MPI.COMM_WORLD.Get_size() > 1:
             Dd = scipy.sparse.csr_matrix((aa, ja, ia), shape=(nown, nown))
             while True:
-                self.tmp.setArray(out)
-                self.dMat1.mult(self.tmp, self.tmp1)
-                full = self.tmp1.getArray()
-                ext = full - Dd @ out
-                # round-off of the difference where all donors are local
-                ext[np.abs(ext) <= 1.0e-12 * np.abs(full)] = 0.0
-                ext = np.maximum(ext, 0.0)
-                dep, out2 = oceansweep(ia, ja, aa, order, nord, init, cap, ext,
-                                       issink, isout)
+                ext = external(out, Dd)
+                if cols:
+                    extc = np.ascontiguousarray(
+                        np.array([external(outc[c], Dd) for c in range(len(outc))]))
+                dep, out2, depc, arrc, outc = sweep(ext, extc if cols else None)
                 npass += 1
                 ch = MPI.COMM_WORLD.allreduce(float(np.abs(out2 - out).max(initial=0.0)),
                                               op=MPI.MAX)
@@ -772,6 +797,14 @@ class SEAMesh(object):
                 if ch <= 1.0e-12 * max(sc, 1.0) or npass > 200:
                     break
         self._oceanPasses = npass
+        if cols:
+            vdepP = np.zeros((self.lpoints, len(depc)))
+            for c in range(len(depc)):
+                self.tmp.setArray(depc[c])
+                self.dm.globalToLocal(self.tmp, self.tmpL)
+                vdepP[:, c] = self.tmpL.getArray()
+            vdepP[self.outletIDs, :] = 0.0
+            self._marDepProv = vdepP
         self.tmp.setArray(dep)
         self.dm.globalToLocal(self.tmp, self.tmpL)
         vdep = self.tmpL.getArray().copy()

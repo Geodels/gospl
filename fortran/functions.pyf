@@ -413,6 +413,69 @@ python module _fortran
             integer, optional,check(len(ja)>=nnz),depend(ja) :: nnz=len(ja)
         end subroutine sedsweep
 
+        subroutine oceansweepc(ia,ja,aa,order,nord,init,cap,ext,issink,isout,initc,extc,dep,out,depc,arrc,outc,n,nnz,nc)
+            integer dimension(n + 1),intent(in) :: ia
+            integer dimension(nnz),intent(in) :: ja
+            double precision dimension(nnz),intent(in),depend(nnz) :: aa
+            integer dimension(n),intent(in),depend(n) :: order
+            integer intent(in) :: nord
+            double precision dimension(n),intent(in),depend(n) :: init
+            double precision dimension(n),intent(in),depend(n) :: cap
+            double precision dimension(n),intent(in),depend(n) :: ext
+            integer dimension(n),intent(in),depend(n) :: issink
+            integer dimension(n),intent(in),depend(n) :: isout
+            double precision dimension(nc,n),intent(in),depend(n) :: initc
+            double precision dimension(nc,n),intent(in),depend(nc,n) :: extc
+            double precision dimension(n),intent(out),depend(n) :: dep
+            double precision dimension(n),intent(out),depend(n) :: out
+            double precision dimension(nc,n),intent(out),depend(nc,n) :: depc
+            double precision dimension(nc,n),intent(out),depend(nc,n) :: arrc
+            double precision dimension(nc,n),intent(out),depend(nc,n) :: outc
+            integer, optional,check((len(ia)-1)>=n),depend(ia) :: n=(len(ia)-1)
+            integer, optional,check(len(ja)>=nnz),depend(ja) :: nnz=len(ja)
+            integer, optional,check(shape(initc,0)==nc),depend(initc) :: nc=shape(initc,0)
+        end subroutine oceansweepc
+
+        subroutine sedsweepc(ia,ja,aa,order,nord,arr,arrf,dep,depf,fst,fstf,extc,fstc,grp,arrc,depc,outc,n,nnz,nc)
+            integer dimension(n + 1),intent(in) :: ia
+            integer dimension(nnz),intent(in) :: ja
+            double precision dimension(nnz),intent(in),depend(nnz) :: aa
+            integer dimension(n),intent(in),depend(n) :: order
+            integer intent(in) :: nord
+            double precision dimension(n),intent(in),depend(n) :: arr
+            double precision dimension(n),intent(in),depend(n) :: arrf
+            double precision dimension(n),intent(in),depend(n) :: dep
+            double precision dimension(n),intent(in),depend(n) :: depf
+            double precision dimension(n),intent(in),depend(n) :: fst
+            double precision dimension(n),intent(in),depend(n) :: fstf
+            double precision dimension(nc,n),intent(in),depend(n) :: extc
+            double precision dimension(nc,n),intent(in),depend(nc,n) :: fstc
+            integer dimension(nc),intent(in),depend(nc) :: grp
+            double precision dimension(nc,n),intent(out),depend(nc,n) :: arrc
+            double precision dimension(nc,n),intent(out),depend(nc,n) :: depc
+            double precision dimension(nc,n),intent(out),depend(nc,n) :: outc
+            integer, optional,check((len(ia)-1)>=n),depend(ia) :: n=(len(ia)-1)
+            integer, optional,check(len(ja)>=nnz),depend(ja) :: nnz=len(ja)
+            integer, optional,check(shape(extc,0)==nc),depend(extc) :: nc=shape(extc,0)
+        end subroutine sedsweepc
+
+        subroutine fracsweep(ia,ja,aa,order,nord,ext,lam,cap,usecap,dep,out,n,nnz,nc)
+            integer dimension(n + 1),intent(in) :: ia
+            integer dimension(nnz),intent(in) :: ja
+            double precision dimension(nnz),intent(in),depend(nnz) :: aa
+            integer dimension(n),intent(in),depend(n) :: order
+            integer intent(in) :: nord
+            double precision dimension(nc,n),intent(in),depend(n) :: ext
+            double precision dimension(n),intent(in),depend(n) :: lam
+            double precision dimension(n),intent(in),depend(n) :: cap
+            integer intent(in) :: usecap
+            double precision dimension(nc,n),intent(out),depend(nc,n) :: dep
+            double precision dimension(nc,n),intent(out),depend(nc,n) :: out
+            integer, optional,check((len(ia)-1)>=n),depend(ia) :: n=(len(ia)-1)
+            integer, optional,check(len(ja)>=nnz),depend(ja) :: nnz=len(ja)
+            integer, optional,check(shape(ext,0)==nc),depend(ext) :: nc=shape(ext,0)
+        end subroutine fracsweep
+
     end interface
 
 end python module _fortran
