@@ -619,10 +619,7 @@ class SEAMesh(object):
         key = id(self._gW)
         if key not in cache:
             D = self._gW.getDiagonalBlock()
-            ia, ja, aa = D.getValuesCSR()
-            ia = ia.astype(np.int32)
-            ja = ja.astype(np.int32)
-            aa = np.asarray(aa, dtype=np.float64)
+            ia, ja, aa = csr_for_fortran(*D.getValuesCSR())
             order, nord = dagorder(ia, ja, aa)
             ok = MPI.COMM_WORLD.allreduce(bool(nord == len(ia) - 1), op=MPI.LAND)
             cache[key] = (ia, ja, aa, order, nord, ok)
