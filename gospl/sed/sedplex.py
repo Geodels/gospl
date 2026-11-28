@@ -561,7 +561,7 @@ class SEDMesh(object):
 
         return excess, sedFilled_changed
 
-    def _distributeSedimentSweep(self, hl, vSed, vSedF, vSedP=None):
+    def _distributeSedimentSweep(self, hl, vSed, vSedF, vSedP=None, vSedL=None):
         """
         Continental sediment cascade through depressions in one pass along
         the drainage order, instead of one flow-direction build and routing
@@ -596,8 +596,9 @@ class SEDMesh(object):
         bottom rather than along the flat surface to the spill node; with
         dual lithology a depression that receives spill-over in several rounds
         settles them together. Provenance classes follow the total (Fortran
-        ``sedsweepc``) into ``_pitRetProv``. Not yet used with several
-        lithologies (``_litMulti``).
+        ``sedsweepc``) into ``_pitRetProv``; several lithologies follow
+        their size group into ``_pitRetL`` and add their spill-over load to
+        ``_litFlux``.
 
         Scratch Vecs: ``self.tmp``, ``self.tmp1``, ``self.tmpL``,
         ``self.nQs`` (left at zero). Collective.
@@ -614,8 +615,8 @@ class SEDMesh(object):
         dual = self.stratLith
         # No depression overflows with the initial load: nothing is routed
         # (the iterative cascade stops after its first round).
-        _, _, _, _, inV0, inVf0, inVp0, _ = self._pitInflow(vSed, vSedF, vSedP,
-                                                            keep=False)
+        _, _, _, _, inV0, inVf0, inVp0, inVl0 = self._pitInflow(vSed, vSedF, vSedP,
+                                                                vSedL, keep=False)
         if not (inV0 - self.pitParams[:, 0] > 1.0e-3).any():  # TODO-REFACTOR: value 1e-3 (the former DEPOSIT_FLOOR) but distinct role (sediment-routing convergence threshold, as in _moveDownstream); do not replace  # mpi-lint: ok inV0 Allreduced, pitParams global
             return False
         lsink0 = self.lsink.copy()
@@ -811,24 +812,33 @@ class SEDMesh(object):
         self._sedSweepPasses = npass
         self._sedSweepGens = gen + 1
 
-        # Provenance classes: one more pass (and passes across ranks) carries
-        # them through the converged network, each kept at a depression in the
-        # two stages of the total (Fortran `sedsweepc`, group 0).
-        keptP = None
-        if vSedP is not None:
+        # Provenance classes and lithologies: one more pass (and passes across
+        # ranks) carries them through the converged network, each kept at a
+        # depression in the two stages of its group (Fortran `sedsweepc`):
+        # the total for a class, the fine or coarse part for a lithology.
+        keptP = keptL = None
+        npc = 0 if vSedP is None else inVp0.shape[1]
+        nlc = 0 if vSedL is None else inVl0.shape[1]
+        if npc + nlc > 0:
             G, (gsrc, gdst, gw) = G, gh
             ia, ja, aa, order, nord = G
-            nc = inVp0.shape[1]
+            nc = npc + nlc
             grp = np.zeros(nc, dtype=np.int32)
+            inC = np.zeros((npit, nc))
+            if npc:
+                inC[:, :npc] = inVp0
+            if nlc:
+                inC[:, npc:] = inVl0
+                grp[npc:] = np.where(np.array(self.litFine), 1, 2)
             fstc = np.zeros((nc, N))
-            fstc[:, pnode[locpit]] = inVp0[locpit].T
+            fstc[:, pnode[locpit]] = inC[locpit].T
             extc = fstc.copy()
-            npc = 0
+            ncp = 0
             while True:
                 arrc, depc, outc = sedsweepc(ia, ja, aa, order, nord, arr, arrf, dep,
                                              depf, base, basef, extc, fstc, grp)
-                npc += 1
-                if MPI.COMM_WORLD.Get_size() == 1 or npc > 500:
+                ncp += 1
+                if MPI.COMM_WORLD.Get_size() == 1 or ncp > 500:
                     break
                 ext2 = fstc.copy()
                 for c in range(nc):
@@ -851,9 +861,13 @@ class SEDMesh(object):
                 extc = ext2
                 if ch <= 1.0e-12 * max(sc, 1.0):
                     break
-            keptP = np.zeros((npit, nc))
-            keptP[locpit] = depc[:, pnode[locpit]].T
-            MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, keptP, op=MPI.SUM)
+            keptC = np.zeros((npit, nc))
+            keptC[locpit] = depc[:, pnode[locpit]].T
+            MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, keptC, op=MPI.SUM)
+            if npc:
+                keptP = keptC[:, :npc]
+            if nlc:
+                keptL = keptC[:, npc:]
         csink0 = lsink0 & (self.pitIDs < 0)
         if not self._domainHasOutlet:
             self._closedDepo[csink0] += np.multiply(vSed, self.inIDs)[csink0]
@@ -894,6 +908,15 @@ class SEDMesh(object):
                 fr = np.divide(kept, tot, out=np.zeros_like(kept), where=tot > 0.0)
                 keptP[orphan] = (inVp0[orphan] + 0.0) * fr[orphan, None]
             self._pitRetProv = keptP
+        if keptL is not None:
+            if orphan.any():
+                # no spill node: each lithology kept as its size group is
+                frf = np.divide(keptf, totf, out=np.zeros_like(keptf), where=totf > 0.0)
+                frc = np.divide(kept - keptf, tot - totf, out=np.zeros_like(kept),
+                                where=(tot - totf) > 0.0)
+                fl = np.where(np.array(self.litFine)[None, :], frf[:, None], frc[:, None])
+                keptL[orphan] = inVl0[orphan] * fl[orphan]
+            self._pitRetL = keptL
         if full.any():
             self.sedFilled[np.isin(pid, np.where(full)[0])] = self.lFill[
                 np.isin(pid, np.where(full)[0])]
@@ -921,6 +944,21 @@ class SEDMesh(object):
             self.dm.globalToLocal(self.tmp, self.tmpL)
             self.tmpL.scale(1.0 / self.dt)
             whole.axpy(1.0, self.tmpL)
+
+        # Each lithology's spill-over load added to `_litFlux` (m3/yr), as the
+        # total's: arrival outside depressions, overflow at a spill node.
+        if nlc:
+            for l in range(nlc):
+                c = npc + l
+                thr = np.zeros(self.lpoints)
+                thr[own] = arrc[c, :nown]
+                sA = spill[inside]
+                ov = outc[c, pnode[locpit[inside]]]
+                thr[sA] = np.where(ov > 0.0, ov, thr[sA])
+                thr[hl < self.sedFilled] = 0.0
+                self.tmp.setArray(thr[own])
+                self.dm.globalToLocal(self.tmp, self.tmpL)
+                self._litFlux[:, l] += self.tmpL.getArray() / self.dt
 
         self.tmp.set(0.0)
         self.tmp1.set(0.0)
@@ -995,8 +1033,8 @@ class SEDMesh(object):
 
         step = 0
         excess = True
-        if self._sedSweepOn and not self._litMulti:
-            excess = not self._distributeSedimentSweep(hl, vSed, vSedF, vSedP)
+        if self._sedSweepOn:
+            excess = not self._distributeSedimentSweep(hl, vSed, vSedF, vSedP, vSedL)
         max_iters = 5000
         while excess:
             if step >= max_iters:

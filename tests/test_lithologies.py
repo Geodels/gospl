@@ -245,3 +245,67 @@ def test_marine_balancing_degenerate_priors(tmp_path):
             m.destroy()
     finally:
         os.chdir(cwd)
+
+
+@pytest.mark.parametrize("split", ["fine", "coarse"])
+def test_continental_sweep_carries_lithologies(tmp_path, split):
+    """Protects: ``sedplex._distributeSedimentSweep`` with several
+    lithologies (Fortran ``sedsweepc``, size groups). Each depression must
+    keep the same volume of every lithology as the iterative rounds
+    (``_pitRetL``) and the same per-lithology load must reach every node
+    (``_litFlux``), at every call, with a load heavy enough for depressions to
+    overflow."""
+    from gospl.model import Model
+    import gospl.sed.sedplex as sp
+
+    yml = _case(tmp_path, "sw" + split, split=split)
+    orig = sp.SEDMesh._distributeSediment
+    rec = []
+
+    def both(self, hl):
+        snap = (self.lsink.copy(), self.pitVol.copy(), self.sedFilled.copy(),
+                self.vSedLocal.getArray().copy() * 1.0e3,
+                self.vSedFLocal.getArray().copy() * 1.0e3,
+                self._litFlux.copy() * 1.0e3)
+        res = {}
+        for on in (False, True):
+            self.lsink = snap[0].copy()
+            self.pitVol = snap[1].copy()
+            self.sedFilled = snap[2].copy()
+            self.vSedLocal.setArray(snap[3])
+            self.vSedFLocal.setArray(snap[4])
+            self._litFlux = snap[5].copy()
+            self._sedSweepOn = on
+            self._sedSweepPasses = 0
+            orig(self, hl)
+            res[on] = (self.pitVol.copy(), self._pitRetL.copy(), self._litFlux.copy(),
+                       self._sedSweepPasses)
+        own = self.inIDs == 1
+        out = own & (self.pitIDs < 0)
+        k = max(float((self.pitParams[:, 0] - res[False][0]).sum()), 1e-30)
+        lf = max(float(np.abs(res[False][2][out]).max(initial=0.0)), 1e-30)
+        rec.append((float(np.abs(res[True][0] - res[False][0]).sum()) / k,
+                    float(np.abs(res[True][1] - res[False][1]).sum()) / k,
+                    float(np.abs(res[True][2] - res[False][2])[out].max(initial=0.0)) / lf,
+                    res[True][3]))
+        return None
+
+    cwd = os.getcwd()
+    os.chdir(tmp_path)
+    sp.SEDMesh._distributeSediment = both
+    try:
+        m = Model(yml, verbose=False, showlog=False)
+        try:
+            assert m._litMulti
+            m._sedSweepOn = True
+            m.runProcesses()
+        finally:
+            m.destroy()
+    finally:
+        sp.SEDMesh._distributeSediment = orig
+        os.chdir(cwd)
+    assert rec
+    assert any(r[3] > 0 for r in rec), "no depression overflowed: the sweep never ran"
+    assert max(r[0] for r in rec) < 1.0e-6, rec
+    assert max(r[1] for r in rec) < 1.0e-6, rec
+    assert max(r[2] for r in rec) < 1.0e-6, rec
