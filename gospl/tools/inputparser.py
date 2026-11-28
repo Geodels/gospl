@@ -782,16 +782,23 @@ class ReadYaml(object):
             # Preconditioner for the soil SNES Krylov solve: 'hypre'
             # (BoomerAMG, default), 'gamg', 'bjacobi', 'asm', ...
             self.soil_pc = str(soilDict.get("pcType", "hypre"))
-            # Primary nonlinear solver: 'ngmres' (accelerator + multigrid PC,
-            # default) or 'qn' (limited-memory quasi-Newton / L-BFGS).
-            # Whichever is chosen, the other is the fallback. 'qn' was the
-            # default until 2026-11-25: once the SNES stopped on its residual
-            # (stol = 0), it failed at every step on a regional margin (47k and
-            # 190k nodes) and on the global continental_geochem example
-            # (500 iterations or a failed line search), and the fallback
-            # finished at its relaxed 1e-4; 'ngmres' + hypre converged to the
-            # full tolerance with no fallback, as fast or faster.
-            self.soil_solver = str(soilDict.get("solver", "ngmres"))
+            # Solver of the soil-SPL residual: 'newton' (default since
+            # 2026-11-29: Newton with the analytic Jacobian, each step solved
+            # in drainage order or by the coupled erosion-deposition solve,
+            # `soilSPL._solveSoilNewton`; the SNES pair below is its fallback),
+            # 'ngmres' (accelerator over Richardson steps) or 'qn' (L-BFGS);
+            # with 'ngmres' or 'qn' the other is the fallback. 'ngmres' stalled
+            # at 500 iterations every step on a 370,830-node sphere (350 s a
+            # step, 2.4 s without soil); Newton took 6 s and agrees with it to
+            # its tolerance (1 mm) where it converges. 'qn' was the default
+            # until 2026-11-25 (it failed at every step on a regional margin).
+            self.soil_solver = str(soilDict.get("solver", "newton")).lower()
+            if self.soil_solver not in ("newton", "ngmres", "qn"):
+                raise ValueError(
+                    "soil: solver must be 'newton', 'ngmres' or 'qn' (got %r)."
+                    % self.soil_solver
+                )
+            self.soil_newton_maxit = int(soilDict.get("newtonMaxIter", 50))
 
         except KeyError:
             self.cptSoil = False
@@ -813,7 +820,8 @@ class ReadYaml(object):
             self.soil_rtol = 1.0e-6
             self.soil_atol = 1.0e-6
             self.soil_pc = "hypre"
-            self.soil_solver = "ngmres"
+            self.soil_solver = "newton"
+            self.soil_newton_maxit = 50
 
         return
 

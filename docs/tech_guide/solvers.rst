@@ -115,16 +115,28 @@ River incision (stream power law)
        primary; ``spl: pcType``, ``rtol``, ``atol``, ``maxIter``. Not yet
        measured on the regional margin (the soil SNES, which had the same
        default, now uses ``ngmres``: see below).
-   * - soil-aware SPL (``soil:``, ``soilspl_``)
-     - SNES ``ngmres`` + ``nrichardson`` / CG / hypre BoomerAMG, rtol 1e-6;
-       ``qn`` fallback (``soilsplfb_``, rtol x 100); adaptive sub-stepping if
-       both fail
-     - ``soil: solver: qn`` (the default until November 2026: it failed at
-       nearly every step on the regional margin and on the global
-       ``continental_geochem`` example, and the fallback finished at 1e-4;
-       ``ngmres`` converged at 1e-6 with no fallback, in 58 % of the time at
-       47k nodes). ``soil: pcType: gamg | bjacobi | asm``; ``rtol: 1.e-5``
-       with ``hypre`` is a tested fast setting (user guide).
+   * - soil-aware SPL (``soil:``)
+     - Newton with the analytic Jacobian (since 2026-11-29,
+       ``soil: solver: newton``): each step one drainage-order solve, or with
+       ``G > 0`` the coupled elevation/sediment-flux fieldsplit solve
+       (``soilnewton_``, as ``spl_ed_``); backtracking line search; converged
+       on the residual 2-norm (``rtol``, ``atol``), or a stagnated iterate
+       within the fallback's ``max(100 rtol, 1e-4)``; at most
+       ``newtonMaxIter`` (50) iterations. On failure the SNES pair below,
+       then adaptive sub-stepping
+     - ``soil: solver: ngmres`` (SNES ``ngmres`` over ``nrichardson`` steps,
+       ``soilspl_``, the default from 2026-11-25 to 11-29) with ``qn``
+       fallback (``soilsplfb_``, rtol x 100), or ``qn`` (the default until
+       2026-11-25). Without a Jacobian neither handles the soil/bedrock
+       erodibility switch: on a 370,830-node sphere (``G = 2``, dt 50 kyr,
+       4 ranks) ``ngmres`` stalled at 500 iterations every step, each with a
+       routing solve, and ``qn`` finished with sub-steps: up to 350 s a step
+       against 6 s for Newton (about 15 iterations); on the 228,573-node
+       ``soil_generation`` margin Newton takes 4 to 5 iterations (the same
+       wall time as ``ngmres``). Both solve the same residual: from the same
+       state the solutions differ by 1 mm, the ``ngmres`` tolerance
+       (``GOSPL_SOIL_COMPARE=1`` checks it at every step;
+       ``GOSPL_SOIL_NEWTON_TRACE=1`` prints the Newton iterations).
 
 
 Hillslope and soil diffusion

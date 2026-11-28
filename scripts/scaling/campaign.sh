@@ -54,9 +54,9 @@
 #                columns through the marine routing and diffusion)
 #   waves        carbonate + waves + coastal erosion
 #   groundwater  water table + duricrust
-#   soil         soil production and transport (not in the default FEATURES:
-#                on a 370k-node global mesh its SNES stalls and the step takes
-#                ~150x the default, November 2026; add it with FEATURES)
+#   soil         soil production and transport (Newton solve since
+#                2026-11-29; with the former SNES a step took ~150x the default
+#                on a 370k-node global mesh)
 #
 # Results: scaling_<res>_<variant>/scaling_p<N>.json; then
 #   python analyze_scaling.py scaling_10km_default -o scaling_10km_default/summary
@@ -83,7 +83,7 @@ WALLTIME_MAP_5KM="${WALLTIME_MAP_5KM:-96=02:30:00,144=02:00:00,192=01:30:00,240=
 
 FEATURE_RES="${FEATURE_RES:-10km}"
 FEATURE_RANKS="${FEATURE_RANKS:-48 96 192}"
-FEATURES="${FEATURES:-dual provenance gravity carbonate waves groundwater reuseflow fast}"
+FEATURES="${FEATURES:-dual provenance gravity carbonate waves groundwater soil reuseflow fast}"
 FEATURE_WALLTIME="${FEATURE_WALLTIME:-01:00:00}"
 
 variant_settings() {

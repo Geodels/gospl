@@ -507,33 +507,22 @@ Soil production, erosion, transport and deposition
         k. ``activation`` the Arrhenius activation energy ``Ea`` (J/mol, optional, default ``40.e3``); only used when ``tempMap`` is set.
         l. ``tempRef`` the reference temperature (degrees Celsius, optional, default ``15.0``) at which the production rate equals ``maxProd``; only used when ``tempMap`` is set.
 
-        The soil-aware non-linear SPL is solved with a PETSc ``SNES``. Its
-        behaviour can be tuned (all optional) with:
+        The soil-aware non-linear SPL is solved by Newton's method (the
+        default since November 2026), with a PETSc ``SNES`` as its fallback.
+        Its behaviour can be tuned (all optional) with:
 
-        m. ``maxIter`` is the maximum number of non-linear iterations (default ``500``),
-        n. ``rtol`` / ``atol`` are the relative / absolute convergence tolerances (default ``1.e-6``),
-        o. ``pcType`` is the preconditioner for the ``ngmres`` Krylov solve (default ``'hypre'`` BoomerAMG; ``'gamg'``, ``'bjacobi'`` or ``'asm'`` can help on heavily-decomposed / ocean-dominated partitions),
-        p. ``solver`` selects the primary non-linear solver: ``'ngmres'`` (default, accelerator + multigrid preconditioner) or ``'qn'`` (limited-memory quasi-Newton / L-BFGS).
-
-        .. tip::
-
-            The soil solve is usually the dominant cost of a soil-enabled run. The default ``solver: 'ngmres'`` (with ``pcType: 'hypre'``) converges to the full tolerance on regional and global models. ``'qn'`` was the default until November 2026: on those models it now fails at nearly every step (iteration limit or failed line search) and the step is finished by the fallback at a relaxed tolerance (100 times ``rtol``). Prefer switching ``solver`` over relaxing ``rtol``: a loose ``rtol`` can leave the elevation field under-resolved and **destabilise the downstream sediment-routing solver**, which is both slower and less accurate.
+        m. ``solver`` selects the solver: ``'newton'`` (default: Newton with the analytic Jacobian, each iteration one linear solve in drainage order, or the coupled erosion-deposition solve when ``G > 0``), ``'ngmres'`` (SNES accelerator over Richardson steps) or ``'qn'`` (limited-memory quasi-Newton / L-BFGS); with ``'newton'`` the SNES pair is the fallback, with ``'ngmres'`` or ``'qn'`` the other one is,
+        n. ``newtonMaxIter`` is the maximum number of Newton iterations (default ``50``),
+        o. ``rtol`` / ``atol`` are the relative / absolute convergence tolerances on the residual (default ``1.e-6``),
+        p. ``maxIter`` is the maximum number of SNES iterations (default ``500``) and ``pcType`` the preconditioner of the SNES fallback (default ``'hypre'``).
 
         .. tip::
 
-            **Validated fast preset for a stiff regional soil run.** ::
-
-                soil:
-                    solver: 'ngmres'
-                    pcType: 'hypre'
-                    rtol: 1.e-5
-                    atol: 1.e-5
-
-            converged cleanly in ~30 non-linear iterations and cut the soil solve by roughly 3–5× versus the un-tuned ``ngmres`` at ``rtol = 1.e-6``, with no artefacts in the elevation or deposition fields. Two findings worth keeping in mind when tuning from here: do **not** loosen ``rtol``/``atol`` to ``1.e-4`` — at that tolerance the global residual norm stops while a single node remains under-resolved, producing an isolated elevation **spike** ("needle"); and at ``1.e-5`` the stronger ``pcType: 'hypre'`` BoomerAMG preconditioner *beat* the cheaper ``'bjacobi'`` on wall-clock (fewer Krylov iterations per ``ngmres`` step more than offset its higher per-application cost). The cheaper ``'bjacobi'`` only wins at the over-loose ``1.e-4`` that should not be used. So: tighten the tolerance to ``1.e-5`` and keep the stronger preconditioner.
+            The soil solve was the dominant cost of a soil-enabled run until November 2026. The SNES solvers, which have no Jacobian, stall where the erodibility switches from the soil to the bedrock value within a step (rivers cutting through the soil): on a 370,830-node global mesh ``'ngmres'`` hit 500 iterations every step and a step took up to 350 s (2.4 s without soil). Newton takes about 15 iterations and 6 s there, 4 to 5 iterations on a regional margin, and finds the same solution (1 mm, the SNES tolerance). Keep ``rtol`` at its default: a loose tolerance can leave the elevation field under-resolved (an isolated elevation spike at ``1.e-4``) and **destabilise the downstream sediment-routing solver**.
 
         .. note::
 
-            If the chosen primary solver stalls on a stiff soil-production residual, goSPL automatically retries that timestep with the *complementary* solver (quasi-Newton ⇄ ``ngmres`` multigrid accelerator) before continuing. If **both** solvers still diverge — which happens when a node whose duricrust/armour has just eroded off suddenly captures a large drainage, so the demanded single-step incision becomes very large and the slope term overshoots — the fluvial solve is retried with **adaptive sub-stepping**: the step is split into ``N = 4 → 8 → 16`` increments of :math:`\Delta t/N` (each cuts the demanded per-solve incision by ``N`` until the residual is smooth enough to converge), and the increments sum to the full step's erosion. Erosion is therefore *retained*, not skipped; only a step still diverging after ``N = 16`` is reverted to its prior elevation (no fluvial erosion that step) as a last resort. This makes the solve robust to drainage-capture / de-armouring transients that would otherwise spike the topography.
+            If the Newton solve does not converge, goSPL retries that timestep with the SNES solvers (quasi-Newton, then ``ngmres``) before continuing. If **both** solvers still diverge — which happens when a node whose duricrust/armour has just eroded off suddenly captures a large drainage, so the demanded single-step incision becomes very large and the slope term overshoots — the fluvial solve is retried with **adaptive sub-stepping**: the step is split into ``N = 4 → 8 → 16`` increments of :math:`\Delta t/N` (each cuts the demanded per-solve incision by ``N`` until the residual is smooth enough to converge), and the increments sum to the full step's erosion. Erosion is therefore *retained*, not skipped; only a step still diverging after ``N = 16`` is reverted to its prior elevation (no fluvial erosion that step) as a last resort. This makes the solve robust to drainage-capture / de-armouring transients that would otherwise spike the topography.
 
 
 Sediment surface erodibility factor

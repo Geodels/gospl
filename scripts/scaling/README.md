@@ -121,11 +121,10 @@ code:
    - **Feature costs** (`PARTS=features`): the 10 km mesh (`FEATURE_RES`) at 48,
      96 and 192 ranks (`FEATURE_RANKS`), one sweep per variant: `dual`,
      `provenance`, `gravity`, `carbonate`, `waves` (carbonate + waves + coastal
-     erosion), `groundwater`, `reuseflow`, `fast` (reuseflow +
-     `marineSolver: linear`). `soil` exists but is not in the default list: on
-     the 370k-node global test mesh its solver (`ngmres` + hypre) stalls at 500
-     iterations every step and the `qn` fallback with sub-steps takes up to
-     350 s a step (2.4 s without soil), November 2026. The feature variants are overlays merged into
+     erosion), `groundwater`, `soil`, `reuseflow`, `fast` (reuseflow +
+     `marineSolver: linear`). On the 370k-node global test mesh at 4 ranks the
+     soil step took up to 350 s with the former SNES solver and about 8 s with
+     the Newton solve of 2026-11-29 (2.4 s without soil). The feature variants are overlays merged into
      the input (`variants/*.yml`, `--overlay` of `run_scaling.py`; `@MESH@`
      stands for the mesh folder). The reference is the `default` sweep of the
      scaling part at the same rank counts.

@@ -1419,6 +1419,7 @@ class UnstMesh(object):
             "_snes_nl", "_snes_nl_f", "_snes_nl_x", "_snes_nl_J",
             "_snes_soil", "_snes_soil_f", "_snes_soil_x",
             "_snes_soil_fb", "_snes_soil_fb_f",
+            "_sn_F", "_sn_dx", "_sn_x", "_sn_rhs", "_sn_zero", "_cmp_snes", "_cmp_f",
             "_snes_hill", "_snes_hill_f", "_snes_hill_x",
             "_snes_hill_sG", "_snes_hill_sL",
             "_hillDelivG",

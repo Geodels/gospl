@@ -3,7 +3,8 @@ gather elevation and discharge in input-mesh order on rank 0, print a hash.
 
     mpirun -n 4 python scripts/det_probe.py input.yml K [SECTION.KEY=VALUE ...]
 
-Run it twice: different hashes at the same rank count mean the run is not
+With DET_SAVE=prefix the gathered fields are also saved (prefix_elev.npy,
+prefix_FA.npy) for a comparison. Run it twice: different hashes at the same rank count mean the run is not
 reproducible (see AGENTS.md > Known bugs, flat flexure).
 """
 import hashlib
@@ -43,6 +44,8 @@ for name, vec in (("elev", m.hLocal), ("FA", m.FAL)):
         full = np.zeros(i.max() + 1)
         full[i] = v
         out[name] = hashlib.sha1(full.tobytes()).hexdigest()[:12]
+        if os.environ.get("DET_SAVE"):
+            np.save(os.environ["DET_SAVE"] + "_%s.npy" % name, full)
 m.destroy()
 if comm.rank == 0:
     print("HASH", " ".join("%s=%s" % kv for kv in out.items()), " ".join(sets), flush=True)

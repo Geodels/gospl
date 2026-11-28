@@ -15,6 +15,7 @@ from gospl.tools.constants import BEDROCK_EXPOSED, ICE_COVER_MIN
 if "READTHEDOCS" not in os.environ:
     from gospl._fortran import fctcoeff
     from gospl._fortran import local_spl
+    from gospl._fortran import local_spl_coeff
     from gospl._fortran import jacobiancoeff
 
 MPIrank = petsc4py.PETSc.COMM_WORLD.Get_rank()
@@ -64,7 +65,16 @@ class soilSPL(object):
         self.soil_atol = getattr(self, "soil_atol", 1.0e-6)
         self.soil_maxit = getattr(self, "soil_maxit", 500)
         self.soil_pc = getattr(self, "soil_pc", "hypre")
-        self.soil_solver = getattr(self, "soil_solver", "qn")
+        self.soil_solver = getattr(self, "soil_solver", "newton")
+        self.soil_newton_maxit = getattr(self, "soil_newton_maxit", 50)
+        # Newton solve (`_solveSoilNewton`): residual, step, trial and
+        # right-hand-side Vecs, created on first use
+        self._sn_F = None
+        self._sn_dx = None
+        self._sn_x = None
+        self._sn_rhs = None
+        self._sn_zero = None
+        self._soilNewtonReason = None
 
         # Cached SNES + helper vectors for the soil-aware SPL solver; created
         # lazily on first call and reused across timesteps.
@@ -167,6 +177,7 @@ class soilSPL(object):
             self._solve_KSP(True, self.fMati, self.tmp1, self.tmp, dag=True)
             self.dm.globalToLocal(self.tmp, self.tmpL)
             Qt = self.tmpL.getArray()
+            self._soilQtNeg = Qt < 0.
             Qt[Qt < 0.] = 0.
             Qt[self.seaID] = 0.
 
@@ -217,11 +228,11 @@ class soilSPL(object):
 
         * **primary** (``primary=True``) -- a Nonlinear GMRES accelerator
           (``ngmres``) right-preconditioned by Nonlinear Richardson
-          (``nrichardson``). The Richardson sweep is what actually applies the
-          Krylov solve (``cg``) and the multigrid preconditioner (HYPRE
-          BoomerAMG by default, or ``self.soil_pc``); a *bare* ``ngmres`` ignores
-          the KSP/PC entirely, which is why the previous setup stalled to
-          ``SNES_DIVERGED_MAX_IT`` on the stiff soil-production residual.
+          (``nrichardson``). No Jacobian is set, so the Richardson sweep takes
+          plain residual steps (``x - lambda F(x)``) and the ``cg`` KSP and its
+          preconditioner configured below are not applied. Since 2026-11-29
+          this pair is the fallback of the Newton solve (`_solveSoilNewton`),
+          or the primary with ``soil: solver: ngmres | qn``.
         * **fallback** (``primary=False``) -- a limited-memory quasi-Newton
           solver (``qn``, L-BFGS) with a matrix-free critical-point line search.
           It builds an approximate Jacobian from secant updates (no analytic
@@ -246,7 +257,8 @@ class soilSPL(object):
 
         if primary:
             prefix = "soilspl_"
-            solver = self.soil_solver
+            # with the Newton solve first, the SNES pair is its fallback
+            solver = "qn" if self.soil_solver == "newton" else self.soil_solver
             snes.setTolerances(rtol=self.soil_rtol, atol=self.soil_atol,
                                max_it=self.soil_maxit,
                                stol=0.0)
@@ -257,7 +269,7 @@ class soilSPL(object):
             # quasi-Newton vs the globally-convergent multigrid-preconditioned
             # accelerator), with a relaxed relative tolerance and a larger
             # iteration budget as a last resort.
-            solver = "ngmres" if self.soil_solver == "qn" else "qn"
+            solver = "qn" if self.soil_solver == "ngmres" else "ngmres"
             snes.setTolerances(rtol=max(self.soil_rtol * 100.0, 1.0e-4),
                                atol=self.soil_atol,
                                max_it=max(2 * self.soil_maxit, 200),
@@ -321,6 +333,18 @@ class soilSPL(object):
         the informational "fallback recovered" line; the caller decides what to
         do on an outright failure (sub-step, then discard).
         """
+        if self.soil_solver == "newton":
+            r, its = self._solveSoilNewton(x, guess)
+            self._soilNewtonReason = r
+            if r >= 0:
+                _rs.record(self, "soil_newton", its=int(its), relaxed=bool(r == 3))
+                return r
+            _rs.record(self, "soil_newton_failed", reason=int(r), its=int(its))
+            if MPIrank == 0:
+                print("Soil SPL: Newton solve did not converge (reason %d after "
+                      "%d its); SNES fallback." % (r, its), flush=True)
+            if self._snes_soil is None:
+                self._snes_soil, self._snes_soil_f = self._build_soil_snes(primary=True)
         guess.copy(result=x)
         self._snes_soil.solve(None, x)
         r = self._snes_soil.getConvergedReason()
@@ -337,8 +361,8 @@ class soilSPL(object):
                        primary_its=int(it0), reason=int(r),
                        its=int(self._snes_soil_fb.getIterationNumber()))
             if MPIrank == 0 and r >= 0:
-                pn = self.soil_solver
-                fn = "ngmres" if self.soil_solver == "qn" else "qn"
+                pn = "qn" if self.soil_solver == "newton" else self.soil_solver
+                fn = "qn" if pn == "ngmres" else "ngmres"
                 print(
                     "Soil SPL: primary (%s) stalled (reason %d after %d its); "
                     "%s fallback converged (reason %d, %d its)."
@@ -346,6 +370,165 @@ class soilSPL(object):
                     flush=True,
                 )
         return r
+
+    def _soilJacobian(self, x):
+        """
+        Jacobian of the soil-SPL residual (`_form_residual_soil`) at the
+        global elevation ``x``, without the dependence of the upstream
+        sediment flux ``Qt`` (the coupled solve carries it) and of the clips
+        (``hSoil >= 0``, ``Qt >= 0``):
+
+        .. math::
+
+            J_{ii} = (1 - f_{dep}) + c'_i S_i^n + c_i\\, n S_i^{n-1} \\sum_k w_k / d_k,
+            \\qquad J_{ik} = -c_i\\, n S_i^{n-1} w_k / d_k
+
+        with :math:`c = K_{br} e + K_s (1 - e)`, :math:`e = \\exp(-h_s / h^*)`
+        and :math:`c' = (K_s - K_{br})\\, e\\, (\\partial h_s / \\partial h) / h^*`
+        (the soil thins as the surface is lowered). Where soil is less erodible
+        than bedrock :math:`c' < 0` can make the diagonal small: that term is
+        then limited to half the rest of the diagonal (a quasi-Newton step;
+        the line search keeps the iteration descending). Only owned rows are
+        set.
+
+        Uses the scratch local Vec ``hl``.
+
+        :arg x: global Vec, current elevation
+        :return: assembled PETSc matrix (the caller destroys it); its diagonal
+            includes ``fDep`` (``1 + ...``), as the erosion matrix of
+            `SPL._coupledSolve`.
+        """
+        self.dm.globalToLocal(x, self.hl)
+        h = self.hl.getArray()
+        hs0 = self.soilH + h - self.hOldArray
+        pos = hs0 > 0.0
+        hs0 = np.where(pos, hs0, 0.0)
+        if self.tempFile is not None:
+            prod = self.dt * self.prodSoil * self.rainVal
+        else:
+            prod = self.dt * self.prodSoil
+        ep = np.exp(-hs0 / self.Hs)
+        hs = hs0 + prod * ep
+        dhs = np.where(pos, 1.0 - prod * ep / self.Hs, 0.0)
+        e = np.exp(-hs / self.h_star)
+        c = self.Kbr * e + self.K_soil * (1.0 - e)
+        dc = (self.K_soil - self.Kbr) * e * dhs / self.h_star
+
+        S, coeffs = local_spl_coeff(self.flowDir, h, self.rcvIDi,
+                                    self.distRcvi, self.wghtVali)
+        n = self.spl_n
+        Sn = np.zeros_like(S)
+        dSn = np.zeros_like(S)
+        up = S > 0.0
+        Sn[up] = S[up] ** n
+        dSn[up] = n * S[up] ** (n - 1.0)
+        rest = (1.0 - self.fDep) + c * dSn * coeffs[:, 0]
+        soilTerm = np.maximum(dc * Sn, -0.5 * rest)
+        diag = rest + soilTerm + self.fDep
+        off = (c * dSn)[:, None] * coeffs[:, 1:]
+        return self._receiverMatrix(diag, self.rcvIDi[:, : self.flowDir],
+                                    off[:, : self.flowDir], owned_only=True)
+
+    def _solveSoilNewton(self, x, guess):
+        """
+        Newton solve of the soil-SPL residual (`_form_residual_soil`) into
+        ``x`` (from the current elevation), the default soil solver since
+        November 2026 (``soil: solver: newton``).
+
+        Each iteration solves :math:`J \\delta = -F` with the Jacobian of
+        `_soilJacobian`: in drainage order (`_solve_KSP`, ``dag=True``)
+        without deposition, or with the coupled erosion-deposition solve of
+        `SPL._coupledSolve` (the upstream sediment flux as the second field)
+        with ``G > 0``; then a backtracking line search on the residual norm.
+        Converged on the residual 2-norm as the SNES solvers (``rtol``,
+        ``atol`` of the ``soil`` block).
+
+        The ``ngmres`` + ``nrichardson`` and ``qn`` solvers it replaces stalled
+        on global meshes, where the erodibility switches from the soil to the
+        bedrock value within a step (on a 370,830-node sphere, 500 ``ngmres``
+        iterations every step, each with a routing solve, and up to 350 s a
+        step).
+
+        Uses the scratch Vecs ``tmp``, ``tmp1``, ``tmpL``, ``hl`` (through the
+        residual) and its own ``_sn_F``, ``_sn_dx``, ``_sn_x``, ``_sn_rhs``,
+        ``_sn_zero``.
+
+        :arg x: global Vec receiving the solution
+        :arg guess: global Vec, starting elevation
+        :return: ``(reason, iterations)``: reason ``2`` converged (``rtol``,
+            ``atol``), ``3`` stagnated within the relaxed tolerance of the SNES
+            fallback (``max(100 rtol, 1e-4)`` relative), ``< 0`` not converged
+            (the caller falls back to the SNES solvers).
+        """
+        if self._sn_F is None:
+            self._sn_F = self.hGlobal.duplicate()
+            self._sn_dx = self.hGlobal.duplicate()
+            self._sn_x = self.hGlobal.duplicate()
+            self._sn_rhs = self.hGlobal.duplicate()
+            self._sn_zero = self.hGlobal.duplicate()
+        F, dx, xt, rhs = self._sn_F, self._sn_dx, self._sn_x, self._sn_rhs
+        self._sn_zero.set(0.0)
+
+        guess.copy(result=x)
+        self._form_residual_soil(None, x, F)
+        fn = F.norm()
+        f0 = fn
+        maxit = self.soil_newton_maxit
+        for it in range(maxit + 1):
+            if fn <= self.soil_atol or fn <= self.soil_rtol * f0:
+                return 2, it
+            if it == maxit or not np.isfinite(fn):
+                if np.isfinite(fn) and fn <= max(self.soil_rtol * 100.0, 1.0e-4) * f0:
+                    return 3, it
+                return -1, it
+            J = self._soilJacobian(x)
+            F.copy(result=rhs)
+            rhs.scale(-1.0)
+            if self.fDepa > 0:
+                # no flux coupling where the residual clips Qt to zero
+                fdepq = np.where(self._soilQtNeg, 0.0, self.fDep)
+                sol = self._coupledSolve(J, rhs, self._sn_zero, prefix="soilnewton_",
+                                         fdepq=fdepq)
+                sol.copy(result=dx)
+                sol.destroy()
+            else:
+                dx.set(0.0)
+                self._solve_KSP(False, J, rhs, dx, dag=True)
+            J.destroy()
+            # Backtracking line search on ||F|| (Armijo, halving)
+            lam = 1.0
+            accepted = False
+            for _ in range(8):
+                x.copy(result=xt)
+                xt.axpy(lam, dx)
+                self._form_residual_soil(None, xt, F)
+                fnew = F.norm()
+                if np.isfinite(fnew) and fnew <= (1.0 - 1.0e-4 * lam) * fn:
+                    accepted = True
+                    break
+                lam *= 0.5
+            if not accepted:
+                # restore the residual state (nsoilH, ...) at the last iterate
+                self._form_residual_soil(None, x, F)
+                # Stagnation on the non-smooth parts of the residual (receivers
+                # entering or leaving the slope, the soil/bedrock switch): accept
+                # the iterate if it meets the relaxed tolerance of the SNES
+                # fallback, max(100 rtol, 1e-4) relative.
+                if fn <= max(self.soil_rtol * 100.0, 1.0e-4) * f0:
+                    return 3, it
+                return -2, it
+            if os.environ.get("GOSPL_SOIL_NEWTON_TRACE"):
+                # collectives on every rank, the print on rank 0
+                finf = F.norm(petsc4py.PETSc.NormType.INFINITY)
+                neg = int(np.sum(self._soilQtNeg[self.glIDs] & (self.fDep[self.glIDs] > 0))) \
+                    if self.fDepa > 0 else 0
+                neg = MPI.COMM_WORLD.allreduce(neg, op=MPI.SUM)
+                if MPIrank == 0:
+                    print("  [soil newton] it %d |F| %.4e -> %.4e lambda %g |F|inf %.3e "
+                          "Qt<0 land %d" % (it, fn, fnew, lam, finf, neg), flush=True)
+            xt.copy(result=x)
+            fn = fnew
+        return -1, maxit
 
     def _adaptiveSubstepSoil(self, x, PA, surfK):
         """
@@ -467,9 +650,10 @@ class soilSPL(object):
         # dt-scaled erodibility (erosion limiter + Kbr / K_soil) for the full step.
         self._soilErodibility(PA, surfK)
 
-        if self._snes_soil is None:
-            self._snes_soil, self._snes_soil_f = self._build_soil_snes(primary=True)
+        if self._snes_soil_x is None:
             self._snes_soil_x = self.hGlobal.duplicate()
+        if self._snes_soil is None and self.soil_solver != "newton":
+            self._snes_soil, self._snes_soil_f = self._build_soil_snes(primary=True)
 
         x = self._snes_soil_x
         r = self._soilSNESsolve(x, self.hGlobal)
@@ -481,6 +665,41 @@ class soilSPL(object):
         # discarded. See `_adaptiveSubstepSoil`.
         if r < 0:
             self._adaptiveSubstepSoil(x, PA, surfK)
+
+        if os.environ.get("GOSPL_SOIL_COMPARE") and self.soil_solver == "newton":
+            # trace only: the same system solved by the ngmres SNES from the
+            # same state, and the difference of the two solutions
+            if getattr(self, "_cmp_snes", None) is None:
+                keep = self.soil_solver
+                self.soil_solver = "ngmres"
+                self._cmp_snes, self._cmp_f = self._build_soil_snes(primary=True)
+                self.soil_solver = keep
+            y = x.duplicate()
+            self.hGlobal.copy(result=y)
+            self._cmp_snes.solve(None, y)
+            rc = self._cmp_snes.getConvergedReason()
+            y.axpy(-1.0, x)
+            dmax = y.norm(petsc4py.PETSc.NormType.INFINITY)
+            y.destroy()
+            self._soilCompareDiff = max(getattr(self, "_soilCompareDiff", 0.0), dmax)
+            self._form_residual_soil(None, x, self.tmp)
+            if MPIrank == 0:
+                print("  [soil compare] ngmres reason %d its %d: max |x_ngmres - x_newton| = %.3e m"
+                      % (rc, self._cmp_snes.getIterationNumber(), dmax), flush=True)
+
+        if os.environ.get("GOSPL_SOIL_NEWTON_TRACE"):
+            # residual at the start and at the solution (the last evaluation
+            # is at the solution, so nsoilH stays consistent)
+            Ft = self.hGlobal.duplicate()
+            self._form_residual_soil(None, self.hGlobal, Ft)
+            f0t = Ft.norm()
+            self._form_residual_soil(None, x, Ft)
+            f1t = Ft.norm()
+            fit = Ft.norm(petsc4py.PETSc.NormType.INFINITY)
+            Ft.destroy()
+            if MPIrank == 0:
+                print("  [soil solve] %s reason %d: |F| %.4e -> %.4e (rel %.2e), |F|inf %.3e"
+                      % (self.soil_solver, r, f0t, f1t, f1t / f0t, fit), flush=True)
 
         # Get eroded sediment thicknesses
         self.tmp.waxpy(-1.0, self.hOld, x)

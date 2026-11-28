@@ -138,9 +138,48 @@ class SPL(object):
         :arg eMat: erosion matrix (from the purely-erosive SPL model)
         """
 
+        # Right-hand sides: (1 - fDep) hOld and hOld * area / dt
+        self.tmpL.setArray(1. - self.fDep)
+        self.localToGlobal(self.tmpL, self.tmp)
+        self.tmp.pointwiseMult(self.tmp, self.hOld)
+        self.tmp1.pointwiseMult(self.hOld, self.areaGlobal)
+        self.tmp1.scale(1. / self.dt)
+
+        # Update the solution
+        self.newH = self._coupledSolve(eMat, self.tmp, self.tmp1)
+
+        return
+
+    def _coupledSolve(self, eMat, rhs_h, rhs_q, prefix="spl_ed_", fdepq=None):
+        """
+        Solve the coupled erosion-deposition system of `_coupledEDSystem`
+        for given right-hand sides:
+
+        .. math::
+
+            \\begin{bmatrix} E - \\mathrm{diag}(f_{dep}) & -\\mathrm{diag}(f_{dep} \\Delta t / \\Omega) \\\\ \\mathrm{diag}(\\Omega / \\Delta t) & F \\end{bmatrix}
+            \\begin{bmatrix} h \\\\ q \\end{bmatrix} =
+            \\begin{bmatrix} r_h \\\\ r_q \\end{bmatrix}
+
+        with :math:`E` the erosion matrix and :math:`F` the upstream-integration
+        matrix ``fMati``. The soil Newton solve (`soilSPL._solveSoilNewton`)
+        uses it with its Jacobian in place of :math:`E`.
+
+        :arg eMat: erosion matrix (diagonal including the identity)
+        :arg rhs_h: global Vec, right-hand side of the elevation rows
+        :arg rhs_q: global Vec, right-hand side of the flux rows
+        :arg prefix: PETSc options prefix of the solve
+        :arg fdepq: ``f_dep`` of the flux coupling (the upper-right block),
+            when it differs from ``self.fDep`` (a Jacobian where the flux is
+            clipped); ``None`` uses ``self.fDep``
+
+        :return: the elevation part of the solution (a global Vec)
+        """
+
         # Define submatrices
         A00 = self._matrix_build_diag(-self.fDep)
-        A01 = self._matrix_build_diag(-self.fDep * self.dt / self.larea)
+        A01 = self._matrix_build_diag(
+            -(self.fDep if fdepq is None else fdepq) * self.dt / self.larea)
         A10 = self._matrix_build_diag(self.larea / self.dt)
 
         # Assemble the matrix for the coupled system
@@ -156,12 +195,7 @@ class SPL(object):
         A10.destroy()
 
         # Create nested vectors
-        self.tmpL.setArray(1. - self.fDep)
-        self.localToGlobal(self.tmpL, self.tmp)
-        self.tmp.pointwiseMult(self.tmp, self.hOld)
-        self.tmp1.pointwiseMult(self.hOld, self.areaGlobal)
-        self.tmp1.scale(1. / self.dt)
-        rhs_vec = petsc4py.PETSc.Vec().createNest([self.tmp, self.tmp1], comm=MPIcomm)
+        rhs_vec = petsc4py.PETSc.Vec().createNest([rhs_h, rhs_q], comm=MPIcomm)
         rhs_vec.setUp()
         hq_vec = rhs_vec.duplicate()
 
@@ -170,7 +204,7 @@ class SPL(object):
         # Options prefix so the coupled solve can be tuned from the command line
         # without editing code, e.g. `-spl_ed_pc_fieldsplit_type additive` or
         # `-spl_ed_fieldsplit_h_pc_type hypre`.
-        ksp.setOptionsPrefix("spl_ed_")
+        ksp.setOptionsPrefix(prefix)
         ksp.setType(petsc4py.PETSc.KSP.Type.TFQMR)
         ksp.setOperators(sysMat)
         ksp.setTolerances(rtol=self.rtol)
@@ -191,9 +225,9 @@ class SPL(object):
         # via PETSC_OPTIONS / `-spl_ed_*`.
         opts = petsc4py.PETSc.Options()
         for key, val in (
-            ("spl_ed_pc_fieldsplit_type", "schur"),
-            ("spl_ed_pc_fieldsplit_schur_fact_type", "full"),
-            ("spl_ed_pc_fieldsplit_schur_precondition", "selfp"),
+            (prefix + "pc_fieldsplit_type", "schur"),
+            (prefix + "pc_fieldsplit_schur_fact_type", "full"),
+            (prefix + "pc_fieldsplit_schur_precondition", "selfp"),
             # Block solves. They MUST go through the options database: the
             # `subksps[i].setType("preonly")` calls below run before
             # `setFromOptions` switches the split to Schur, so they never took
@@ -204,12 +238,12 @@ class SPL(object):
             # application per rank block; q: EXACT per-rank LU (the routing
             # block is a permuted triangular matrix per rank, as for the flow
             # rescue). Same solution as before (checked against MUMPS).
-            ("spl_ed_fieldsplit_h_ksp_type", "preonly"),
-            ("spl_ed_fieldsplit_h_pc_type", "gasm"),
-            ("spl_ed_fieldsplit_q_ksp_type", "preonly"),
-            ("spl_ed_fieldsplit_q_pc_type", "bjacobi"),
-            ("spl_ed_fieldsplit_q_sub_pc_type", "lu"),
-            ("spl_ed_fieldsplit_q_sub_pc_factor_shift_type", "nonzero"),
+            (prefix + "fieldsplit_h_ksp_type", "preonly"),
+            (prefix + "fieldsplit_h_pc_type", "gasm"),
+            (prefix + "fieldsplit_q_ksp_type", "preonly"),
+            (prefix + "fieldsplit_q_pc_type", "bjacobi"),
+            (prefix + "fieldsplit_q_sub_pc_type", "lu"),
+            (prefix + "fieldsplit_q_sub_pc_factor_shift_type", "nonzero"),
         ):
             if not opts.hasName(key):
                 opts.setValue(key, val)
@@ -245,8 +279,8 @@ class SPL(object):
                     flush=True,
                 )
 
-        # Update the solution
-        self.newH = hq_vec.getSubVector(nested_IS[0][0])
+        # The elevation part of the solution
+        out = hq_vec.getSubVector(nested_IS[0][0])
 
         # Clean up
         subksps[0].destroy()
@@ -261,7 +295,7 @@ class SPL(object):
         hq_vec.destroy()
         rhs_vec.destroy()
 
-        return
+        return out
 
     def _getEroDepRate(self):
         r"""

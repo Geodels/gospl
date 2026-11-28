@@ -223,7 +223,7 @@ def test_soil_hillslope_conservation(minimal_ice_soil_model):
     assert np.max(np.abs(dbed)) < 1.0e-6, "soil creep moved the bedrock (lHbed changed)"
 
 
-@pytest.mark.parametrize("case", ["soil", "nlspl_ed"])
+@pytest.mark.parametrize("case", ["soil", "soil_ngmres", "nlspl_ed"])
 def test_snes_converge_on_the_residual(tmp_path, monkeypatch, case):
     """
     Protects: the soil-aware SPL and the non-linear SPL with deposition
@@ -236,6 +236,11 @@ def test_snes_converge_on_the_residual(tmp_path, monkeypatch, case):
     collapsed, which depends on the partition (a carbonate run with the soil
     model differed by 7e-4 m between np=1 and np=3). ``stol = 0`` makes them
     stop on the residual (or the iteration limit, then the fallbacks).
+
+    Since 2026-11-29 the soil default is the Newton solve
+    (`_solveSoilNewton`), which stops on the residual by construction
+    (reason 2, or 3 within the fallback's relaxed tolerance); ``soil_ngmres``
+    keeps the SNES check.
     """
     import re
     import shutil
@@ -245,9 +250,13 @@ def test_snes_converge_on_the_residual(tmp_path, monkeypatch, case):
     monkeypatch.chdir(tmp_path)
     for f in ("mesh.npz", "soiltemp.npz"):
         shutil.copy(FIXTURES_DIR / f, tmp_path / f)
-    if case == "soil":
+    if case.startswith("soil"):
         yml = "minimal_soil_strata.yml"
-        shutil.copy(FIXTURES_DIR / yml, tmp_path / yml)
+        text = (FIXTURES_DIR / yml).read_text()
+        if case == "soil_ngmres":
+            text = re.sub(r"(\nsoil:\n)", "\\1    solver: ngmres\n", text, count=1)
+            assert "solver: ngmres" in text
+        (tmp_path / yml).write_text(text)
         attr = "_snes_soil"
     else:
         text = (FIXTURES_DIR / "minimal.yml").read_text()
@@ -259,6 +268,11 @@ def test_snes_converge_on_the_residual(tmp_path, monkeypatch, case):
     m = Model(yml, verbose=False, showlog=False)
     try:
         m.runProcesses()
+        if case == "soil":
+            assert m.soil_solver == "newton"
+            assert m._soilNewtonReason in (2, 3), (
+                f"soil Newton stopped with reason {m._soilNewtonReason}")
+            return
         snes = getattr(m, attr)
         assert snes is not None
         reason = snes.getConvergedReason()
@@ -270,6 +284,88 @@ def test_snes_converge_on_the_residual(tmp_path, monkeypatch, case):
             attr, reason = attr + "_fb", fb.getConvergedReason()
         # 2 = CONVERGED_FNORM_ABS, 3 = CONVERGED_FNORM_RELATIVE (4 = SNORM)
         assert reason in (2, 3), f"{attr} stopped with reason {reason}"
+    finally:
+        m.destroy()
+
+
+def _soil_model(tmp_path, monkeypatch, extra=""):
+    import shutil
+
+    from gospl.model import Model
+
+    monkeypatch.chdir(tmp_path)
+    for f in ("mesh.npz", "soiltemp.npz"):
+        shutil.copy(FIXTURES_DIR / f, tmp_path / f)
+    yml = "minimal_soil_strata.yml"
+    text = (FIXTURES_DIR / yml).read_text()
+    if extra:
+        text = text.replace("\nsoil:\n", "\nsoil:\n" + extra, 1)
+    (tmp_path / yml).write_text(text)
+    return Model(yml, verbose=False, showlog=False)
+
+
+def test_soil_newton_jacobian(tmp_path, monkeypatch):
+    """
+    Protects: `soilSPL._soilJacobian` is the derivative of the soil-SPL
+    residual (`_form_residual_soil`), checked against finite differences on
+    every row, without deposition (the Jacobian leaves out the flux ``Qt``,
+    which the coupled solve carries). A wrong sign or a missing term (the
+    soil/bedrock switch ``c'``, the slope coefficients) fails it; with it the
+    Newton solve converges quadratically (2026-11-29).
+    """
+    m = _soil_model(tmp_path, monkeypatch)
+    try:
+        m.runProcesses()   # sets the step state (hOldArray, soilH, Kbr, ...)
+        m.fDepa = 0.0
+        m.fDep = np.zeros_like(m.fDep)
+        x = m.hGlobal.duplicate()
+        m.hGlobal.copy(result=x)
+        # a state inside the step: part of the soil eroded, slopes kept
+        rng = np.random.default_rng(0)
+        xa = x.getArray()
+        xa -= 0.3 + 0.01 * rng.random(len(xa))
+        x.setArray(xa)
+        J = m._soilJacobian(x)
+        v = x.duplicate()
+        v.setArray(rng.standard_normal(len(xa)) * 1.0e-3)
+        Jv = x.duplicate()
+        J.mult(v, Jv)
+        F0, F1 = x.duplicate(), x.duplicate()
+        m._form_residual_soil(None, x, F0)
+        eps = 1.0e-4
+        xe = x.duplicate()
+        x.copy(result=xe)
+        xe.axpy(eps, v)
+        m._form_residual_soil(None, xe, F1)
+        fd = (F1.getArray() - F0.getArray()) / eps
+        jv = Jv.getArray()
+        scale = np.abs(fd).max()
+        assert scale > 0.0
+        # relative to the largest entry; the clips (S >= 0, hSoil >= 0) make
+        # a few rows non-smooth: allow them, but not a systematic error
+        err = np.abs(jv - fd) / scale
+        assert np.median(err) < 1.0e-6, np.median(err)
+        assert (err > 1.0e-3).mean() < 0.01, (err > 1.0e-3).mean()
+        for vec in (J, v, Jv, F0, F1, xe, x):
+            vec.destroy()
+    finally:
+        m.destroy()
+
+
+def test_soil_newton_matches_snes(tmp_path, monkeypatch):
+    """
+    Protects: the Newton soil solve (default since 2026-11-29) finds the same
+    solution as the ``ngmres`` SNES it replaced, on the same system and from
+    the same state (``GOSPL_SOIL_COMPARE`` solves both each step), to the
+    SNES tolerance; and it converges on the residual.
+    """
+    monkeypatch.setenv("GOSPL_SOIL_COMPARE", "1")
+    m = _soil_model(tmp_path, monkeypatch)
+    try:
+        m.runProcesses()
+        assert m._soilNewtonReason in (2, 3)
+        assert getattr(m, "_soilCompareDiff", None) is not None
+        assert m._soilCompareDiff < 1.0e-2, m._soilCompareDiff
     finally:
         m.destroy()
 

@@ -131,7 +131,7 @@ Created lazily on first use, stored as `self._X`, reused for the whole run (avoi
 | `flow/gwplex.py` | `_soluteKSPSolve` | `_ksp_solute` (+`_ksp_solute_lu`) | KSP `fgmres`+hypre BoomerAMG rtol 1e-10 (`gw_solute_`, default since 2026-11-25); direct MUMPS fallback on failure (`gw_solutelu_`), or primary without hypre |
 | `eroder/nlSPL.py` | `_solveNL_ed` | `_snes_ed` (+`_fb`) | SNES `qn`, `ngmres` fallback |
 | `eroder/nlSPL.py` | `_solveNL` | `_snes_nl` | SNES nrichardson + analytic Jacobian |
-| `eroder/soilSPL.py` | `_solveSoil` | `_snes_soil` (+`_fb`) | SNES `ngmres`+hypre (`soilspl_`, default since 2026-11-25), `qn` fallback, adaptive sub-stepping |
+| `eroder/soilSPL.py` | `_solveSoil` | `_sn_F`/`_sn_dx`/`_sn_x`/`_sn_rhs`/`_sn_zero` (Newton Vecs), `_snes_soil` (+`_fb`) | Newton with the analytic Jacobian (`_solveSoilNewton`, default since 2026-11-29; drainage-order solve, or the coupled fieldsplit `soilnewton_` with `G > 0`), then SNES `qn`/`ngmres` (`soilspl_`/`soilsplfb_`), then adaptive sub-stepping |
 | `eroder/soilSPL.py` | `diffuseSoil` | `_ts_soil` | TS rosw; stage solve gmres+gasm (NOT preonly), atol 1e-3 m, rtol 0 |
 | `sed/hillslope.py` | `_hillSlopeNL` | `_snes_hill` (+`_snes_hill_sG/sL` slope halo) | SNES `qn` (`hillnl_`; bare `ngmres` aborted on fine meshes) |
 | `sed/hillslope.py` | `_diffuseImplicit` | `_ts_marine` | TS rosw (marine + lake, `marineSolver: ts`); stage solve gmres+gasm (NOT preonly: rosw has no Newton correction) |

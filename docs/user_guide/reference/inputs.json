@@ -903,10 +903,19 @@
     "notes": "regolith needs time: strat > 0."
    },
    {
+    "key": "newtonMaxIter",
+    "unit": "- (iterations)",
+    "default": "50",
+    "meaning": "Maximum iterations of the soil Newton solve (solver: newton); the SNES fallback takes over beyond.",
+    "range": "20 to 100",
+    "resolution": "none",
+    "notes": "About 5 iterations on a regional margin, 15 on a global mesh with a 50 kyr step."
+   },
+   {
     "key": "maxIter",
     "unit": "- (iterations)",
     "default": "500",
-    "meaning": "Maximum iterations of the soil SNES.",
+    "meaning": "Maximum iterations of the soil SNES (the Newton fallback, or the primary with solver: ngmres | qn).",
     "range": "100 to 1000",
     "resolution": "none",
     "notes": ""
@@ -940,10 +949,10 @@
    },
    {
     "key": "solver",
-    "unit": "- (ngmres | qn)",
-    "default": "ngmres",
-    "meaning": "Primary soil non-linear solver; the other is the fallback.",
-    "range": "ngmres",
+    "unit": "- (newton | ngmres | qn)",
+    "default": "newton",
+    "meaning": "Soil-SPL solver: Newton with the analytic Jacobian (the SNES pair is its fallback), or one of the SNES solvers (the other is then the fallback).",
+    "range": "newton",
     "resolution": "none",
     "notes": ""
    }

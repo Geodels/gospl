@@ -25,6 +25,7 @@ Class SPL
 
       ~SPL._eroMats
       ~SPL._coupledEDSystem
+      ~SPL._coupledSolve
       ~SPL._getEroDepRate
       ~SPL._glacialAbrasion
 
@@ -39,5 +40,6 @@ Private functions
 
 .. automethod:: eroder.SPL.SPL._eroMats
 .. automethod:: eroder.SPL.SPL._coupledEDSystem
+.. automethod:: eroder.SPL.SPL._coupledSolve
 .. automethod:: eroder.SPL.SPL._getEroDepRate
 .. automethod:: eroder.SPL.SPL._glacialAbrasion

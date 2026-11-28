@@ -31,6 +31,8 @@ Class soilSPL
       ~soilSPL._build_soil_snes
       ~soilSPL._soilErodibility
       ~soilSPL._soilSNESsolve
+      ~soilSPL._soilJacobian
+      ~soilSPL._solveSoilNewton
       ~soilSPL._adaptiveSubstepSoil
       ~soilSPL._solveSoil
       ~soilSPL._getEroDepRateSoil
@@ -57,6 +59,8 @@ Private functions
 .. automethod:: eroder.soilSPL.soilSPL._build_soil_snes
 .. automethod:: eroder.soilSPL.soilSPL._soilErodibility
 .. automethod:: eroder.soilSPL.soilSPL._soilSNESsolve
+.. automethod:: eroder.soilSPL.soilSPL._soilJacobian
+.. automethod:: eroder.soilSPL.soilSPL._solveSoilNewton
 .. automethod:: eroder.soilSPL.soilSPL._adaptiveSubstepSoil
 .. automethod:: eroder.soilSPL.soilSPL._solveSoil
 .. automethod:: eroder.soilSPL.soilSPL._getEroDepRateSoil

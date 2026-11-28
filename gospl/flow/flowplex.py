@@ -343,7 +343,7 @@ class FAMesh(object):
 
         return matrix
 
-    def _receiverMatrix(self, diag, rcv, vals):
+    def _receiverMatrix(self, diag, rcv, vals, owned_only=False):
         """
         Single-pass CSR assembly of a receiver-stencil matrix: ``diag`` on the
         diagonal and ``vals[:, k]`` in column ``rcv[:, k]`` of each local row
@@ -361,6 +361,11 @@ class FAMesh(object):
         :arg diag: ``(lpoints,)`` diagonal values.
         :arg rcv: ``(lpoints, K)`` local receiver (column) indices.
         :arg vals: ``(lpoints, K)`` values in those columns.
+        :arg owned_only: leave the ghost rows empty (their owner sets them).
+            Needed when the row values depend on the current state through
+            the receivers (a Jacobian): a ghost's receivers can be off the
+            partition, and an inserted ghost row would collide with the
+            owner's (AGENTS.md, MPI contract #2).
 
         :return: assembled PETSc matrix (the caller owns and destroys it).
         """
@@ -377,6 +382,10 @@ class FAMesh(object):
         # A negative column (a ghost node without a local receiver) is
         # ignored by PETSc's setValues: drop it the same way.
         keep = cols >= 0
+        if owned_only:
+            own = np.zeros(n, dtype=bool)
+            own[self.glIDs] = True
+            keep &= own[rows]
         A = scipy.sparse.coo_matrix(
             (data.ravel()[keep], (rows[keep], cols[keep])), shape=(n, n)
         ).tocsr()
