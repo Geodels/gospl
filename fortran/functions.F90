@@ -3520,3 +3520,70 @@ subroutine oceansweep(ia, ja, aa, order, nord, init, cap, ext, issink, isout, de
   return
 
 end subroutine oceansweep
+
+subroutine sedsweep(ia, ja, aa, order, nord, ext, extf, fst, fstf, cap, arr, arrf, &
+                    dep, depf, out, outf, n, nnz)
+!*****************************************************************************
+! Continental sediment cascade through depressions in one pass along the
+! drainage order (sedplex._distributeSedimentSweep). Rows are the rank's
+! owned nodes followed by one capacity node per depression; the matrix
+! (CSR, 0-based) holds a(r,j) = share of j's outflow reaching r, `order`
+! from dagorder (donors first). For row r the arrival is
+!   arr(r) = ext(r) + sum_j a(r,j) out(j)
+! (and the same for the fine part arrf with outf). A row keeps
+! dep = min(arr, cap) (cap = 0 except on the depression nodes) and passes
+! out = arr - dep. Within what it keeps, the fine part settles last (coarse
+! first), first for the part fst/fstf of ext (the load of the depression's
+! own catchment), then for the rest, as the rounds of the iterative cascade.
+
+  implicit none
+
+  integer :: n, nnz, nord
+  integer, intent(in) :: ia(n+1), ja(nnz), order(n)
+  double precision, intent(in) :: aa(nnz), ext(n), extf(n), fst(n), fstf(n), cap(n)
+  double precision, intent(out) :: arr(n), arrf(n), dep(n), depf(n)
+  double precision, intent(out) :: out(n), outf(n)
+
+  integer :: p, r, k, j
+  double precision :: a, af, b, bf, d1, d2, c1, c2
+
+  arr = 0.d0
+  arrf = 0.d0
+  dep = 0.d0
+  depf = 0.d0
+  out = 0.d0
+  outf = 0.d0
+  do p = 1, min(nord, n)
+    r = order(p) + 1
+    a = ext(r)
+    af = extf(r)
+    do k = ia(r)+1, ia(r+1)
+      j = ja(k) + 1
+      if(j /= r .and. j >= 1 .and. j <= n)then
+        a = a + aa(k) * out(j)
+        af = af + aa(k) * outf(j)
+      endif
+    enddo
+    af = min(max(af, 0.d0), a)
+    arr(r) = a
+    arrf(r) = af
+    if(cap(r) > 0.d0)then
+      b = min(max(fst(r), 0.d0), a)
+      bf = min(max(fstf(r), 0.d0), b, af)
+      d1 = min(b, cap(r))
+      c1 = min(b - bf, d1)
+      d2 = min(a - b, cap(r) - d1)
+      c2 = min((a - b) - (af - bf), d2)
+      dep(r) = d1 + d2
+      depf(r) = (d1 - c1) + (d2 - c2)
+      out(r) = a - dep(r)
+      outf(r) = af - depf(r)
+    else
+      out(r) = a
+      outf(r) = af
+    endif
+  enddo
+
+  return
+
+end subroutine sedsweep

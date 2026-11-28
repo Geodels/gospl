@@ -502,8 +502,10 @@ class nlSPL(object):
         add_rate = self.tmpL.getArray() / self.dt
         self.EbLocal.setArray(add_rate)
 
-        # Destroy flow matrices
-        self.fMati.destroy()
+        # Destroy flow matrices (with `domain: reuseflow` the sediment
+        # routing still needs fMati: `_getSedFlux` destroys it)
+        if self.nodep or not getattr(self, "reuseFlow", False):
+            self.fMati.destroy()
         self.fMat.destroy()
 
         if MPIrank == 0 and self.verbose:

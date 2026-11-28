@@ -114,6 +114,16 @@ Hillslope and marine deposition parameters
 
         ``marineSolver: linear`` takes a single backward-Euler step per goSPL step with the diffusivity frozen at the routed deposit (the Picard solver with one sub-step and one iteration): the cost of one linear solve, as in FastScape's marine diffusion, but about 3 % rms deposit error from one step on the same margin, with local errors of tens of metres where thick deposits build. Use it for quick exploratory runs.
 
+        *Optional: reuse of the marine routing*
+
+        .. code:: yaml
+
+            diffusion:
+                # ... above keys ...
+                marineRouteEvery: 1    # rebuild the marine routing every N steps (default 1)
+
+        The river sediment that reaches the sea is routed across the shelf and slope along flow directions computed on a smoothed, depression-filled copy of the seafloor, which takes about a sixth of the step on a regional margin (0.2 s of 1.25 s on 500,000 nodes and 4 ranks). With ``marineRouteEvery: N`` (a whole number >= 1) these directions and the distance to the coast are computed every ``N`` steps and reused in between (not with ``Gmar > 0`` on a global mesh, where they are rebuilt every step). The volumes are conserved, but the routing then ignores the deposits of the steps since it was built, and river-mouth deposits that fill to sea level change where the next sediment goes: on the 500,000-node margin the marine deposits after the first step with a one-step-old routing differed by 3.3 m rms from the default (27 % of the deposit, four times the effect of a 1 % change of the erodibility ``K``), growing to 7.3 m (36 %) after four reused steps with ``N = 5``. The saving is 7 % of the step with ``N = 2`` and 13 % with ``N = 5``. Keep the default unless the marine deposits of a step are thin compared with the water depth.
+
         If the adaptive ``ts`` solver gives up during a run (too many rejected internal steps, typically with km-thick river-mouth deposits over steep slopes on a global mesh), goSPL prints a warning and switches to the ``picard`` solver for the rest of the run instead of stopping (it uses ``picardSub``/``picardIts``, or their defaults).
 
         Both solvers move only freshly deposited sediment: across each cell face the diffusivity is taken from the higher of the two cells, so a cell without new deposit cannot lose its pre-existing bed. The ``picard`` solver also limits each cell's export over a sub-step to the deposit it holds, which matters on fine meshes (cells of ~10 km or less) where a thin deposit on a steep slope could otherwise cut into its bed; **use** ``picard`` **on fine global meshes** (``ts`` has no such limit). With ``-v`` the log prints ``Marine diffusion mass rescale``, a final volume correction that should read close to 1. A value far from 1 indicates a problem worth reporting (before November 2026 it read about 0.5 on global runs, because bare seafloor fed material into the deposits).

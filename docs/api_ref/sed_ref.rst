@@ -24,7 +24,9 @@ Class SEDMesh
    .. autosummary::
 
       ~SEDMesh._getSedFlux
+      ~SEDMesh._pitInflow
       ~SEDMesh._moveDownstream
+      ~SEDMesh._distributeSedimentSweep
       ~SEDMesh._distributeSediment
       ~SEDMesh._bottomUpDelta
       ~SEDMesh._spillCoords
@@ -46,7 +48,9 @@ Private functions
 ---------------------
 
 .. automethod:: sed.sedplex.SEDMesh._getSedFlux
+.. automethod:: sed.sedplex.SEDMesh._pitInflow
 .. automethod:: sed.sedplex.SEDMesh._moveDownstream
+.. automethod:: sed.sedplex.SEDMesh._distributeSedimentSweep
 .. automethod:: sed.sedplex.SEDMesh._distributeSediment
 .. automethod:: sed.sedplex.SEDMesh._bottomUpDelta
 .. automethod:: sed.sedplex.SEDMesh._spillCoords

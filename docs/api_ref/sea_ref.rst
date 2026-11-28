@@ -18,6 +18,7 @@ Class SEAMesh
    .. autosummary::
 
       ~SEAMesh.seaChange
+      ~SEAMesh._marineInput
 
    .. rubric:: Private Methods
 
@@ -37,6 +38,7 @@ Public functions
 ---------------------
 
 .. automethod:: sed.seaplex.SEAMesh.seaChange
+.. automethod:: sed.seaplex.SEAMesh._marineInput
 
 
 Private functions

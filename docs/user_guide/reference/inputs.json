@@ -75,6 +75,15 @@
     "notes": "Undocumented in the user guide."
    },
    {
+    "key": "reuseflow",
+    "unit": "bool",
+    "default": "False",
+    "meaning": "Route the sediment with the flow directions, depressions and discharge of the flow accumulation done before the river incision (one flow accumulation a step, as FastScape) instead of a second one on the eroded surface.",
+    "range": "False; True for exploratory or long runs (-14 % a step on a 500k-node margin on 4 ranks; one-step deposit difference 2.5 % rms in the sea, like a 1 % change of K)",
+    "resolution": "none",
+    "notes": "Added 2026-11-28. Only with deposition on (nodep: False). The output discharge is the one of the start of the step."
+   },
+   {
     "key": "overlap",
     "unit": "- (cells)",
     "default": "1",
@@ -497,6 +506,15 @@
     "range": "10 to 100 (20 gave 1.4 % rms of ts on a 190k-node margin)",
     "resolution": "The cap matters on fine meshes and long dt, where the diffusion number is large: raise it by about (dx_old/dx_new)^2 when refining (4x per halving).",
     "notes": "Minimum 1."
+   },
+   {
+    "key": "marineRouteEvery",
+    "unit": "- (steps)",
+    "default": "1",
+    "meaning": "Rebuild the marine routing (flow directions on the smoothed, depression-filled seafloor, and the distance to the coast) every N steps and reuse it in between.",
+    "range": "1 (default); larger values save 7 % (N = 2) to 13 % (N = 5) of a step on a 500k-node margin but move the marine deposits: 3.3 m rms (27 %) after one reused step there",
+    "resolution": "Matters more where the marine deposits of a step are thick compared with the water depth (fine meshes, long steps).",
+    "notes": "Added 2026-11-28. Whole number >= 1. Ignored (1) with Gmar > 0 on a global mesh."
    },
    {
     "key": "picardDiff",

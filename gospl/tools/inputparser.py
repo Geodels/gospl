@@ -321,6 +321,11 @@ class ReadYaml(object):
                 pass
 
         self.nodep = domainDict.get("nodep", False)
+        # Route the sediment with the flow directions, depressions and
+        # discharge of the flow accumulation done before the incision,
+        # instead of a second flow accumulation on the eroded surface (opt-in,
+        # FastScape-like; 2026-11-28).
+        self.reuseFlow = bool(domainDict.get("reuseflow", False))
 
         npstrata = domainDict.get("npstrata")
         if npstrata is None:
@@ -634,8 +639,13 @@ class ReadYaml(object):
             # (hillslope._channelDiffusion). None: diffusion everywhere, as
             # before. With rain P, channelQ / P is a drainage area.
             self.hillChannelQ = hillDict.get("channelQ")
+            # Marine routing operator (smoothed, eps-filled seafloor, coast
+            # distance) rebuilt every N steps and reused in between (opt-in;
+            # 1 = every step, the default).
+            self.marineRouteEvery = hillDict.get("marineRouteEvery", 1)
         except KeyError:
             self.hillChannelQ = None
+            self.marineRouteEvery = 1
             self.nlK = 10.0
             self.clinSlp = 1.0e-6
             self.Gmar = 0.
@@ -663,6 +673,11 @@ class ReadYaml(object):
                                  "number per sub-step, e.g. 0.1; 0 = always picardSub).")
             if self.picardDiff == 0.0:
                 self.picardDiff = None
+        if int(self.marineRouteEvery) != self.marineRouteEvery or self.marineRouteEvery < 1:
+            raise ValueError(
+                "diffusion: marineRouteEvery must be a whole number of steps >= 1"
+            )
+        self.marineRouteEvery = int(self.marineRouteEvery)
         if self.hillChannelQ is not None:
             self.hillChannelQ = float(self.hillChannelQ)
             if self.hillChannelQ <= 0.0:

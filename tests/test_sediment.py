@@ -1294,3 +1294,216 @@ def test_channel_cells_total_sediment_conserved(tmp_path):
         f"supply to channels {out:.3e} m3 too small vs activity {act:.3e}")
     assert pend == 0.0, f"supply left unrouted: {pend:.3e} m3"
     assert abs(dV) / act < 1.0e-4, f"|sum dcumED|/activity = {abs(dV) / act:.2e}"
+
+
+def test_continental_sweep_matches_rounds(minimal_model):
+    """
+    Protects: `sedplex._distributeSedimentSweep` (Fortran `sedsweep`). The
+    one-pass continental cascade through depressions must keep the same
+    volume in every depression as the iterative rounds (`GOSPL_SED_SWEEP=0`
+    path, `_moveDownstream`), deliver the same load to the sea and the
+    outlets, and leave the load identical outside depressions, at every call
+    of a model run, on any number of ranks.
+    """
+    from mpi4py import MPI
+    import gospl.sed.sedplex as sp
+
+    model = minimal_model
+    orig = sp.SEDMesh._distributeSediment
+    rec = []
+
+    def both(self, hl):
+        # a heavier load than the fixture's, so that depressions overflow
+        snap = (self.lsink.copy(), self.pitVol.copy(), self.sedFilled.copy(),
+                self.vSedLocal.getArray().copy() * 1.0e3)
+        res = {}
+        for on in (False, True):
+            self.lsink = snap[0].copy()
+            self.pitVol = snap[1].copy()
+            self.sedFilled = snap[2].copy()
+            self.vSedLocal.setArray(snap[3])
+            self._sedSweepOn = on
+            self._sedSweepPasses = 0
+            orig(self, hl)
+            res[on] = (self.pitVol.copy(), self.vSedLocal.getArray().copy(),
+                       self._sedSweepPasses)
+        own = self.inIDs == 1
+        cap = self.pitParams[:, 0]
+        kept = cap - res[False][0]
+        dk = float(np.abs(res[True][0] - res[False][0]).sum())
+        out = (self.pitIDs < 0) & own
+        dl = MPI.COMM_WORLD.allreduce(
+            float(np.abs(res[True][1] - res[False][1])[out].max(initial=0.0)), op=MPI.MAX)
+        lmax = MPI.COMM_WORLD.allreduce(
+            float(np.abs(res[False][1])[own].max(initial=0.0)), op=MPI.MAX)
+        rec.append((dk / max(float(kept.sum()), 1e-30), dl / max(lmax, 1e-30),
+                    res[True][2], len(cap)))
+        return None
+
+    model._sedSweepOn = True
+    sp.SEDMesh._distributeSediment = both
+    try:
+        model.runProcesses()
+    finally:
+        sp.SEDMesh._distributeSediment = orig
+        model.destroy()
+    assert rec, "the fixture never ran the continental cascade"
+    assert any(r[2] > 0 for r in rec), "no depression overflowed: the sweep never ran"
+    assert max(r[0] for r in rec) < 1.0e-6, "kept volumes differ: %s" % rec
+    assert max(r[1] for r in rec) < 1.0e-6, "load outside depressions differs: %s" % rec
+
+
+def _fixture_with(tmp_path, yml_name, section, line):
+    """Copy a fixture (YAML + mesh) to tmp_path with one extra key in a
+    section and return the model (caller destroys it, from tmp_path)."""
+    import os
+    import shutil
+    from gospl.model import Model
+    from _helpers import FIXTURES_DIR
+
+    src = FIXTURES_DIR / yml_name
+    if not src.exists() or not (FIXTURES_DIR / "mesh.npz").exists():
+        pytest.skip(f"{yml_name} / mesh.npz not present")
+    shutil.copy(FIXTURES_DIR / "mesh.npz", tmp_path / "mesh.npz")
+    text = src.read_text()
+    assert f"{section}:\n" in text
+    text = text.replace(f"{section}:\n", f"{section}:\n    {line}\n", 1)
+    (tmp_path / "opt.yml").write_text(text)
+    cwd = os.getcwd()
+    os.chdir(tmp_path)
+    try:
+        return Model("opt.yml", verbose=False, showlog=False)
+    finally:
+        os.chdir(cwd)
+
+
+def _closed_budget(m):
+    """Run the model; return (|sum dcumED| / activity, activity)."""
+    from mpi4py import MPI
+
+    owned = m.inIDs == 1
+    before = m.cumEDLocal.getArray().copy()
+    m.runProcesses()
+    dED = m.cumEDLocal.getArray() - before
+    dV = MPI.COMM_WORLD.allreduce(float(np.sum((dED * m.larea)[owned])))
+    act = MPI.COMM_WORLD.allreduce(float(np.sum((np.abs(dED) * m.larea)[owned])))
+    return abs(dV) / max(act, 1e-30), act
+
+
+def test_reuseflow_routes_once_and_conserves(tmp_path):
+    """
+    Protects: `domain: reuseflow` (one flow accumulation a step; the
+    sediment follows the flow routed before the incision). The second
+    accumulation must be skipped, the incision must leave `fMati` for the
+    sediment load, and the marine input must not count twice the load that
+    passes through a cell eroded below sea level since the routing
+    (`seaplex.seaChange`, `_loadInit`): on a closed sphere the volume change
+    must vanish like with two accumulations.
+    """
+    import os
+    import gospl.flow.flowplex as fp
+
+    m = _fixture_with(tmp_path, "minimal.yml", "domain", "reuseflow: True")
+    cwd = os.getcwd()
+    os.chdir(tmp_path)
+    calls = []
+    orig = fp.FAMesh.flowAccumulation
+
+    def count(self):
+        calls.append(1)
+        return orig(self)
+
+    fp.FAMesh.flowAccumulation = count
+    try:
+        if getattr(m, "flatModel", True):
+            pytest.skip("mass conservation needs a closed sphere")
+        assert m.reuseFlow
+        steps = int(round((m.tEnd - m.tNow) / m.dt))
+        rel, act = _closed_budget(m)
+    finally:
+        fp.FAMesh.flowAccumulation = orig
+        m.destroy()
+        os.chdir(cwd)
+    assert len(calls) == steps, f"{len(calls)} flow accumulations for {steps} steps"
+    assert act > 0.0
+    assert rel < 1.0e-4, f"|sum dcumED|/activity = {rel:.2e}"
+
+
+def test_marine_route_every(tmp_path):
+    """
+    Protects: `diffusion: marineRouteEvery` (the marine routing operator
+    and coast distance rebuilt every N steps, reused in between). The build
+    must run once every N steps and the reused operator must conserve volume
+    on a closed sphere; the key accepts whole numbers >= 1 only.
+    """
+    import os
+    import gospl.sed.seaplex as sea
+
+    m = _fixture_with(tmp_path, "minimal.yml", "diffusion", "marineRouteEvery: 3")
+    cwd = os.getcwd()
+    os.chdir(tmp_path)
+    calls = []
+    orig = sea.SEAMesh._matOcean
+
+    def count(self):
+        calls.append(1)
+        return orig(self)
+
+    sea.SEAMesh._matOcean = count
+    try:
+        if getattr(m, "flatModel", True):
+            pytest.skip("mass conservation needs a closed sphere")
+        assert m.marineRouteEvery == 3
+        steps = int(round((m.tEnd - m.tNow) / m.dt))
+        rel, act = _closed_budget(m)
+    finally:
+        sea.SEAMesh._matOcean = orig
+        m.destroy()
+        os.chdir(cwd)
+    assert len(calls) == -(-steps // 3), f"{len(calls)} builds for {steps} steps"
+    assert act > 0.0
+    assert rel < 1.0e-4, f"|sum dcumED|/activity = {rel:.2e}"
+    for bad in ("0", "1.5"):
+        with pytest.raises(ValueError):
+            _fixture_with(tmp_path, "minimal.yml", "diffusion", f"marineRouteEvery: {bad}")
+
+
+def test_reuseflow_marine_input_counted_once(minimal_model):
+    """
+    Protects: `seaplex._marineInput` with `domain: reuseflow`. The load was
+    routed before the incision, so a cell eroded below sea level since then
+    still passes it on to the next sea cell: summing the load over the sea
+    cells would count it twice (+13 % marine input on the first step of a
+    500k-node margin, 2026-11-28). It must enter the sea once.
+    """
+    m = minimal_model
+    try:
+        sea = np.where((m.lFill <= m.sealevel) & (m.inIDs == 1))[0]
+        if len(sea) == 0:
+            pytest.skip("fixture has no sea")
+        s = r = None
+        for c in sea:
+            nb = m.FVmesh_ngbID[c]
+            nb = nb[(nb >= 0) & (m.lFill[np.maximum(nb, 0)] <= m.sealevel)]
+            if len(nb):
+                s, r = int(c), int(nb[0])
+                break
+        assert s is not None
+        m.sinkIDs = m.lFill <= m.sealevel
+        m.wghtVali = np.zeros_like(m.wghtVali)
+        m.rcvIDi = np.tile(np.arange(m.lpoints)[:, None], (1, m.rcvIDi.shape[1]))
+        m.rcvIDi[s, 0] = r
+        m.wghtVali[s, 0] = 1.0
+        load = np.zeros(m.lpoints)
+        load[[s, r]] = 1.0          # through-flux of 1 m3/yr crossing s into r
+        m.vSedLocal.setArray(load)
+        m._loadInit = load.copy()
+        m.reuseFlow = True
+        sedFlux, passL = m._marineInput()
+        assert passL[s] and not passL[r]
+        assert abs(sedFlux.sum() - m.dt) < 1e-9 * m.dt, sedFlux.sum() / m.dt
+        m.reuseFlow = False
+        sedFlux, _ = m._marineInput()
+        assert abs(sedFlux.sum() - 2.0 * m.dt) < 1e-9 * m.dt
+    finally:
+        m.destroy()

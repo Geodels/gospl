@@ -392,6 +392,27 @@ python module _fortran
             integer, optional,check(len(ja)>=nnz),depend(ja) :: nnz=len(ja)
         end subroutine oceansweep
 
+        subroutine sedsweep(ia,ja,aa,order,nord,ext,extf,fst,fstf,cap,arr,arrf,dep,depf,out,outf,n,nnz)
+            integer dimension(n + 1),intent(in) :: ia
+            integer dimension(nnz),intent(in) :: ja
+            double precision dimension(nnz),intent(in),depend(nnz) :: aa
+            integer dimension(n),intent(in),depend(n) :: order
+            integer intent(in) :: nord
+            double precision dimension(n),intent(in),depend(n) :: ext
+            double precision dimension(n),intent(in),depend(n) :: extf
+            double precision dimension(n),intent(in),depend(n) :: fst
+            double precision dimension(n),intent(in),depend(n) :: fstf
+            double precision dimension(n),intent(in),depend(n) :: cap
+            double precision dimension(n),intent(out),depend(n) :: arr
+            double precision dimension(n),intent(out),depend(n) :: arrf
+            double precision dimension(n),intent(out),depend(n) :: dep
+            double precision dimension(n),intent(out),depend(n) :: depf
+            double precision dimension(n),intent(out),depend(n) :: out
+            double precision dimension(n),intent(out),depend(n) :: outf
+            integer, optional,check((len(ia)-1)>=n),depend(ia) :: n=(len(ia)-1)
+            integer, optional,check(len(ja)>=nnz),depend(ja) :: nnz=len(ja)
+        end subroutine sedsweep
+
     end interface
 
 end python module _fortran

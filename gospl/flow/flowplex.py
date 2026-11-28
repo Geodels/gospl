@@ -1262,7 +1262,7 @@ class FAMesh(object):
         hr[close] = lf[close]
         return hr
 
-    def _buildFlowDirection(self, h, down=True):
+    def _buildFlowDirection(self, h, down=True, matrix=True):
         """
         This function builds from neighbouring slopes the flow directions. It calls a fortran subroutine that locally computes for each vertice:
 
@@ -1272,6 +1272,8 @@ class FAMesh(object):
 
         :arg h: elevation in the form of a Numpy Array
         :arg down: boolean to indicate whether the filled elevation needs to be considered or not.
+        :arg matrix: also assemble the flow matrix ``self.fMat`` (False: the
+            receiver arrays only, for the sediment sweep through depressions)
         """
 
         # Get open marine regions
@@ -1329,7 +1331,8 @@ class FAMesh(object):
 
         self.lsink = lsink == 1
 
-        self.matrixFlow(self.flowDir)
+        if matrix:
+            self.matrixFlow(self.flowDir)
 
         return
 

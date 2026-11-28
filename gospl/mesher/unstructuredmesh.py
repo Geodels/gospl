@@ -1382,6 +1382,7 @@ class UnstMesh(object):
             "_oroAc", "_oroAf", "_oroKSP", "_oroQc", "_oroQs",
             "_gwMat", "_ksp_gw",
             "_soluteMat", "_ksp_solute", "_ksp_solute_lu",
+            "dMat1",
         ):
             obj = getattr(self, name, None)
             if obj is not None:
