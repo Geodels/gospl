@@ -3470,3 +3470,51 @@ subroutine donordiff(h, cd, w, ngb, rlim, dtl, uselim, coeffs, outf, n, k)
   return
 
 end subroutine donordiff
+
+subroutine oceansweep(ia, ja, aa, order, nord, init, cap, ext, issink, isout, dep, out, n, nnz)
+!*****************************************************************************
+! Marine sediment cascade in one pass along the drainage order
+! (seaplex._distOceanSweep): the converged result of the iterative cascade of
+! seaplex._distOcean. The cascade matrix (rows = receivers, entries a(r,j) =
+! the share of donor j's outflow reaching r) is given as the rank's diagonal
+! block in CSR form (0-based ia/ja), `order` from dagorder (donors first).
+! For row r, the arrival is ext(r) (from donors on other ranks) plus
+! sum_j a(r,j) out(j); then
+!   outlet: dep = 0, out = 0 (leaves the domain);
+!   terminal sink: dep = init + arrival, out = 0;
+!   other: dep = min(arrival, cap), out = init + arrival - dep.
+
+  implicit none
+
+  integer :: n, nnz, nord
+  integer, intent(in) :: ia(n+1), ja(nnz), order(n), issink(n), isout(n)
+  double precision, intent(in) :: aa(nnz), init(n), cap(n), ext(n)
+  double precision, intent(out) :: dep(n), out(n)
+
+  integer :: p, r, k, j
+  double precision :: arr
+
+  dep = 0.d0
+  out = 0.d0
+  do p = 1, min(nord, n)
+    r = order(p) + 1
+    arr = ext(r)
+    do k = ia(r)+1, ia(r+1)
+      j = ja(k) + 1
+      if(j /= r .and. j >= 1 .and. j <= n) arr = arr + aa(k) * out(j)
+    enddo
+    if(isout(r) == 1)then
+      dep(r) = 0.d0
+      out(r) = 0.d0
+    elseif(issink(r) == 1)then
+      dep(r) = init(r) + arr
+      out(r) = 0.d0
+    else
+      dep(r) = min(arr, cap(r))
+      out(r) = init(r) + arr - dep(r)
+    endif
+  enddo
+
+  return
+
+end subroutine oceansweep

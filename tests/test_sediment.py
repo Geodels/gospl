@@ -682,6 +682,44 @@ def test_marine_jacobi_matches_assembled_solve(minimal_model):
         model.destroy()
 
 
+def test_marine_cascade_sweep_matches_iterative(minimal_model, monkeypatch):
+    """
+    Protects: `seaplex._distOceanSweep` (Fortran `oceansweep`). The one-pass
+    drainage-order marine cascade must give the converged deposits of the
+    iterative `_distOcean` cascade (to round-off and its residual threshold)
+    at every call of a model run, on any number of ranks.
+    """
+    from mpi4py import MPI
+    import gospl.sed.seaplex as sp
+
+    model = minimal_model
+    orig = sp.SEAMesh._distOcean
+    diffs, used = [], []
+
+    def both(self, sedflux, provFlux=None):
+        if provFlux is not None:
+            return orig(self, sedflux, provFlux=provFlux)
+        self._oceanSweepOn = False
+        ref = orig(self, sedflux.copy())
+        self._oceanSweepOn = True
+        got = orig(self, sedflux.copy())
+        used.append(getattr(self, "_oceanPasses", 0) > 0)
+        tot = MPI.COMM_WORLD.allreduce(float(np.abs(ref[self.glIDs]).sum()))
+        d = MPI.COMM_WORLD.allreduce(float(np.abs(got - ref)[self.glIDs].sum()))
+        diffs.append(d / max(tot, 1e-30))
+        return got
+
+    monkeypatch.setattr(sp.SEAMesh, "_distOcean", both)
+    try:
+        model.runProcesses()
+    finally:
+        model.destroy()
+    assert diffs, "the fixture never routed marine sediment"
+    assert all(used), "the sweep fell back to the iterative cascade"
+    # the iterative cascade stops at a residual of 1e-6 of the routed volume
+    assert max(diffs) < 2.0e-6, "sweep vs iterative: relative L1 %.3e" % max(diffs)
+
+
 def test_marine_ts_failure_falls_back_to_picard(minimal_model):
     """
     Protects: `_diffuseImplicit` falls back to the Picard solver when the

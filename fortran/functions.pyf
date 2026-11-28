@@ -375,6 +375,23 @@ python module _fortran
             integer, optional,check(shape(w,0)==k),depend(w) :: k=shape(w,0)
         end subroutine donordiff
 
+        subroutine oceansweep(ia,ja,aa,order,nord,init,cap,ext,issink,isout,dep,out,n,nnz)
+            integer dimension(n + 1),intent(in) :: ia
+            integer dimension(nnz),intent(in) :: ja
+            double precision dimension(nnz),intent(in),depend(nnz) :: aa
+            integer dimension(n),intent(in),depend(n) :: order
+            integer intent(in) :: nord
+            double precision dimension(n),intent(in),depend(n) :: init
+            double precision dimension(n),intent(in),depend(n) :: cap
+            double precision dimension(n),intent(in),depend(n) :: ext
+            integer dimension(n),intent(in),depend(n) :: issink
+            integer dimension(n),intent(in),depend(n) :: isout
+            double precision dimension(n),intent(out),depend(n) :: dep
+            double precision dimension(n),intent(out),depend(n) :: out
+            integer, optional,check((len(ia)-1)>=n),depend(ia) :: n=(len(ia)-1)
+            integer, optional,check(len(ja)>=nnz),depend(ja) :: nnz=len(ja)
+        end subroutine oceansweep
+
     end interface
 
 end python module _fortran

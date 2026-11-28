@@ -41,7 +41,7 @@ The input `.npz` supplies `v` (coords), `c` (triangles), `z` (elevation). Two in
 
 ## Marine diffusion kernels (2026-11-28)
 
-`donordiff` computes the coefficients of `hillslope._donorDiffCoeffs` (no Jacobian term, no residual) with the same operations in the same order as the NumPy code, so the coefficients are identical (guard `test_marine_fortran_coefficients_match_numpy`). It does not return the residual on purpose: gfortran fuses `v*dz` into the running sum (fused multiply-add), which rounds differently from NumPy's separate multiply and add, so a Fortran residual differed by an ulp. `jacobidiff` is one Jacobi sweep over a row list for `hillslope._diffuseJacobi`. Both take `(faces, nodes)` arrays, the transposed view of NumPy's row-major `(nodes, faces)`: with `(nodes, faces)` in Fortran the inner face loop strides by `n` and the kernel was no faster than NumPy.
+`donordiff` computes the coefficients of `hillslope._donorDiffCoeffs` (no Jacobian term, no residual) with the same operations in the same order as the NumPy code, so the coefficients are identical (guard `test_marine_fortran_coefficients_match_numpy`). It does not return the residual on purpose: gfortran fuses `v*dz` into the running sum (fused multiply-add), which rounds differently from NumPy's separate multiply and add, so a Fortran residual differed by an ulp. `oceansweep` is the marine cascade in one pass along a `dagorder` order (`seaplex._distOceanSweep`). `jacobidiff` is one Jacobi sweep over a row list for `hillslope._diffuseJacobi`. Both take `(faces, nodes)` arrays, the transposed view of NumPy's row-major `(nodes, faces)`: with `(nodes, faces)` in Fortran the inner face loop strides by `n` and the kernel was no faster than NumPy.
 
 ## Memory-safety lessons
 

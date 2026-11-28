@@ -10,6 +10,7 @@ import petsc4py
 from gospl.tools.petscgc import safe_garbage_cleanup
 from gospl.tools.zprobe import reportVolume
 import numpy as np
+import scipy.sparse
 from scipy import spatial
 
 from mpi4py import MPI
@@ -25,6 +26,8 @@ from gospl.tools.constants import (
 if "READTHEDOCS" not in os.environ:
     from gospl._fortran import mfdrcvrs
     from gospl._fortran import epsfill
+    from gospl._fortran import dagorder
+    from gospl._fortran import oceansweep
 
 MPIrank = petsc4py.PETSc.COMM_WORLD.Get_rank()
 MPIcomm = petsc4py.PETSc.COMM_WORLD
@@ -476,6 +479,11 @@ class SEAMesh(object):
         :return: vdep (the deposited volume of the distributed sediments)
         """
 
+        if provFlux is None and getattr(self, "_oceanSweepOn", True):
+            vdep = self._distOceanSweep(sedflux)
+            if vdep is not None:
+                return vdep
+
         marVol = self.maxDepQs.copy()
         sinkVol = sedflux.copy()
         vdep = np.zeros(self.lpoints, dtype=float)
@@ -684,6 +692,84 @@ class SEAMesh(object):
             del marVol, sinkVol
             gc.collect()
 
+        return vdep
+
+    def _distOceanSweep(self, sedflux):
+        """
+        Marine sediment cascade of ``_distOcean`` in one pass along the
+        drainage order (Fortran ``oceansweep``) instead of one ``dMat1``
+        product per hop (~200 passes a step on a 500k-node margin).
+
+        A cell keeps ``min(arrival, capacity)`` and passes the rest with its
+        own incoming flux; outlets keep nothing; terminal sinks keep
+        everything. What a cell keeps depends only on its total arrival, not on
+        the order the flux arrives in, so on an acyclic network one pass in
+        drainage order (``dagorder`` on the rank's diagonal block of
+        ``dMat1``) gives the converged result of the iterative cascade
+        (without its residual threshold). In parallel each rank sweeps its
+        block with the arrivals from donors on other ranks taken from the
+        previous pass (``dMat1`` product minus the block's own part), and the
+        passes repeat until no outflow changes: about one pass per partition
+        boundary a sediment path crosses. Collective.
+
+        Not used with provenance tracers (``_distOcean`` routes them in
+        lockstep with the iterative cascade).
+
+        :arg sedflux: incoming marine sediment volumes (local)
+        :return: deposited volumes (local, ghosts synced), or None when a
+            rank's block has a cycle (the caller runs the iterative cascade)
+        """
+        D = self.dMat1.getDiagonalBlock()
+        ia, ja, aa = D.getValuesCSR()
+        ia = ia.astype(np.int32)
+        ja = ja.astype(np.int32)
+        aa = np.asarray(aa, dtype=np.float64)
+        order, nord = dagorder(ia, ja, aa)
+        nown = len(ia) - 1
+        if not MPI.COMM_WORLD.allreduce(bool(nord == nown), op=MPI.LAND):
+            return None
+        own = self.glIDs
+        pos = -np.ones(self.lpoints, dtype=np.int64)
+        pos[own] = np.arange(nown)
+        init = np.asarray(sedflux, dtype=np.float64)[own].copy()
+        cap = np.asarray(self.maxDepQs, dtype=np.float64)[own].copy()
+        issink = self.is_sink_local[own].astype(np.int32)
+        isout = np.zeros(nown, dtype=np.int32)
+        po = pos[self.outletIDs]
+        isout[po[po >= 0]] = 1
+        ext = np.zeros(nown)
+        dep, out = oceansweep(ia, ja, aa, order, nord, init, cap, ext, issink, isout)
+        npass = 1
+        if MPI.COMM_WORLD.Get_size() > 1:
+            Dd = scipy.sparse.csr_matrix((aa, ja, ia), shape=(nown, nown))
+            while True:
+                self.tmp.setArray(out)
+                self.dMat1.mult(self.tmp, self.tmp1)
+                full = self.tmp1.getArray()
+                ext = full - Dd @ out
+                # round-off of the difference where all donors are local
+                ext[np.abs(ext) <= 1.0e-12 * np.abs(full)] = 0.0
+                ext = np.maximum(ext, 0.0)
+                dep, out2 = oceansweep(ia, ja, aa, order, nord, init, cap, ext,
+                                       issink, isout)
+                npass += 1
+                ch = MPI.COMM_WORLD.allreduce(float(np.abs(out2 - out).max(initial=0.0)),
+                                              op=MPI.MAX)
+                sc = MPI.COMM_WORLD.allreduce(float(np.abs(out2).max(initial=0.0)),
+                                              op=MPI.MAX)
+                out = out2
+                if ch <= 1.0e-12 * max(sc, 1.0) or npass > 200:
+                    break
+        self._oceanPasses = npass
+        self.tmp.setArray(dep)
+        self.dm.globalToLocal(self.tmp, self.tmpL)
+        vdep = self.tmpL.getArray().copy()
+        vdep[self.outletIDs] = 0.0
+        self.tmp.set(0.0)
+        self.tmp1.set(0.0)
+        reportVolume(self, "marine sink force-dep",
+                     np.where(self.is_sink_local, vdep, 0.0) / self.larea,
+                     note="(%d terminal sink cells)" % int(self.is_sink_local.sum()))
         return vdep
 
     def _marineFineFraction(self, hl, sedFlux, fineFlux):
