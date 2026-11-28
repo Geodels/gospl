@@ -615,16 +615,19 @@ class ReadYaml(object):
             # on a 190k-node margin picard with 20 sub-steps took 68 % of the
             # ts step and its deposits were within 1.4 % rms of ts (9 % with 10
             # sub-steps); its cost grows more slowly with the mesh, and it limits
-            # each cell's export to its deposit (ts does not).
+            # each cell's export to its deposit (ts does not). 'linear' (2026-11-28)
+            # = one backward-Euler solve a step, diffusivity frozen at the routed
+            # deposit (picard with 1 sub-step and 1 iteration; ~3 % rms).
             self.marineSolver = str(hillDict.get("marineSolver", "picard")).lower()
             self.picardSub = int(hillDict.get("picardSub", 20))
             self.picardIts = int(hillDict.get("picardIts", 2))
             # Target diffusion number per Picard sub-step: the step's largest
             # diffusion number over the diffusing cells sets the number of
-            # sub-steps (at most picardSub); 0 = always picardSub. Default 0.1
-            # (~0.15 % rms deposit error from one step on a 100k-node margin,
-            # 2026-11-28; picardSub 20 alone was 0.02 %, at 5x the cost).
-            self.picardDiff = hillDict.get("picardDiff", 0.1)
+            # sub-steps (at most picardSub); 0 = always picardSub. Default 0.25
+            # (one-step deposit error ~0.25 % rms, 1 m max on 100 m deposits,
+            # on a 500k-node margin at a diffusion number of 2: 8 sub-steps
+            # instead of 20; 0.1 gave 0.07 %, 2026-11-28).
+            self.picardDiff = hillDict.get("picardDiff", 0.25)
             # Optional channel threshold (m3/yr): land cells whose discharge
             # reaches it are rivers, held fixed in the hillslope diffusion; the
             # material hillslopes deliver to them joins the routed river load
@@ -645,11 +648,11 @@ class ReadYaml(object):
             self.marineSolver = "picard"
             self.picardSub = 20
             self.picardIts = 2
-            self.picardDiff = 0.1
+            self.picardDiff = 0.25
 
         self.clinSlp = max(1.0e-6, self.clinSlp)
         self.nl_pit_inlet_bias = min(1.0, max(0.0, self.nl_pit_inlet_bias))
-        if self.marineSolver not in ("ts", "picard"):
+        if self.marineSolver not in ("ts", "picard", "linear"):
             self.marineSolver = "picard"
         self.picardSub = max(1, self.picardSub)
         self.picardIts = max(1, self.picardIts)

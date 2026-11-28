@@ -484,7 +484,7 @@
     "key": "marineSolver",
     "unit": "- (picard | ts)",
     "default": "picard",
-    "meaning": "Marine and lake non-linear diffusion solver: lagged-diffusivity backward Euler (picard) or adaptive PETSc TS rosw (ts).",
+    "meaning": "Marine and lake non-linear diffusion solver: lagged-diffusivity backward Euler (picard), one backward-Euler solve a step with the diffusivity frozen at the routed deposit (linear, FastScape-like cost, ~3 % rms deposit error from one step), or adaptive PETSc TS rosw (ts).",
     "range": "picard (required on fine global meshes)",
     "resolution": "none",
     "notes": "Unknown values fall back to picard. ts falls back to picard if it fails."
@@ -501,9 +501,9 @@
    {
     "key": "picardDiff",
     "unit": "- (diffusion number)",
-    "default": "0.1",
+    "default": "0.25",
     "meaning": "Target diffusion number per picard sub-step: the step's largest diffusion number over the diffusing cells, (nonlinKm + 1e-4) dt max sum w, sets ceil(D / picardDiff) sub-steps (at most picardSub). 0 always uses picardSub.",
-    "range": "0.05 to 0.2 (one-step deposit error ~0.08 % / 0.15 % / 0.25 % rms of a 40-sub-step solve on a 100k-node margin)",
+    "range": "0.1 to 1 (one-step deposit error 0.07 / 0.25 / 0.5 / 0.9 % rms of a 40-sub-step solve for 0.1 / 0.25 / 0.5 / 1 on a 500k-node margin at D = 2)",
     "resolution": "Resolution-independent: the number of sub-steps follows dt/dx^2 by itself, up to picardSub.",
     "notes": "Added 2026-11-28; before, picardSub sub-steps were always taken."
    },

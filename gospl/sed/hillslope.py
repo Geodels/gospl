@@ -1426,7 +1426,7 @@ class hillSLP(object):
 
         # Opt-in: lagged-diffusivity (Picard) linear solver instead of the
         # adaptive non-linear TS (see _diffuseImplicitPicard). Default 'ts'.
-        if getattr(self, "marineSolver", "ts") == "picard":
+        if getattr(self, "marineSolver", "ts") in ("picard", "linear"):
             return self._diffuseImplicitPicard(dh, mask, Cd_val, label=label)
 
         t0 = process_time()
@@ -1646,6 +1646,8 @@ class hillSLP(object):
         :arg Cd_val: diffusion coefficient (m2/yr)
         :return: number of sub-steps
         """
+        if getattr(self, "marineSolver", "picard") == "linear":
+            return 1
         nmax = max(1, int(getattr(self, "picardSub", 20)))
         target = getattr(self, "picardDiff", None)
         if not target:
@@ -1698,6 +1700,12 @@ class hillSLP(object):
         nsub = self._picardSubsteps(mask, Cd_val)
         self._picardNsub = nsub
         npic = int(getattr(self, "picardIts", 2))
+        if getattr(self, "marineSolver", "picard") == "linear":
+            # One backward-Euler step with the diffusivity frozen at the routed
+            # deposit: a single linear solve per goSPL step (FastScape-like
+            # cost); ~3 % rms deposit error from one step at a diffusion
+            # number of 2, against ~0.25 % with the default Picard.
+            nsub, npic = 1, 1
         dt_sub = self.dt / nsub
 
         Cd0 = np.zeros(self.lpoints)

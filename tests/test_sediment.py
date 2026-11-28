@@ -720,6 +720,31 @@ def test_marine_cascade_sweep_matches_iterative(minimal_model, monkeypatch):
     assert max(diffs) < 2.0e-6, "sweep vs iterative: relative L1 %.3e" % max(diffs)
 
 
+def test_marine_linear_solver_one_solve(minimal_model):
+    """
+    Protects: `diffusion: marineSolver: linear` (one backward-Euler solve a
+    step, diffusivity frozen at the routed deposit). It must take a single
+    sub-step and conserve the deposit volume like the Picard solver.
+    """
+    from mpi4py import MPI
+
+    model = minimal_model
+    try:
+        if MPI.COMM_WORLD.allreduce(len(model.seaID)) == 0:
+            pytest.skip("fixture has no sea")
+        owned = model.inIDs == 1
+        dh = np.zeros(model.lpoints)
+        dh[model.seaID] = 2.0
+        model.marineSolver = "linear"
+        vin = MPI.COMM_WORLD.allreduce(float(np.sum((dh * model.larea)[owned])))
+        nd = model._diffuseImplicit(dh, model.seaID, model.nlK, label="marine")
+        vout = MPI.COMM_WORLD.allreduce(float(np.sum((nd * model.larea)[owned])))
+        assert model._picardNsub == 1
+    finally:
+        model.destroy()
+    assert abs(vout / vin - 1.0) < 1.0e-3, "linear marine solve volume ratio %.5f" % (vout / vin)
+
+
 def test_marine_ts_failure_falls_back_to_picard(minimal_model):
     """
     Protects: `_diffuseImplicit` falls back to the Picard solver when the

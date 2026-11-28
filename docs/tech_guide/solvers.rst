@@ -168,7 +168,10 @@ Marine and lake deposition
        sweeps when diagonally dominant enough (contraction ``q < 0.5``; stop
        when the error bound ``q/(1-q) max|dx|`` is below 1e-7 m), else
        Richardson + ``bjacobi`` on the assembled matrix
-     - ``marineSolver: ts``: adaptive non-linear TS ``rosw`` (the default until
+     - ``marineSolver: linear``: one sub-step and one iteration (a single
+       linear solve a step), about 3 % rms deposit error from one step on a
+       500k margin against 0.25 % with the default. ``marineSolver: ts``:
+       adaptive non-linear TS ``rosw`` (the default until
        November 2026). Tested on 189,497 nodes: ``picard`` with 20 sub-steps
        took 68 % of the ``ts`` step and its deposits were within 1.4 % rms of
        ``ts``; with 10 sub-steps 51 % and 9 %; 30 sub-steps and 3 iterations
@@ -179,8 +182,10 @@ Marine and lake deposition
        Adaptive sub-steps (November 2026), 100k-node margin, one step against
        40 sub-steps: ``picardDiff`` 0.05 (8 sub-steps) 0.08 % rms, 0.1 (4)
        0.15 %, 0.2 (2) 0.25 %, 0.5 (1) 0.71 %; 20 fixed sub-steps 0.02 % at
-       about 2.7x the cost of the marine stage. ``picardDiff: 0`` restores the
-       fixed count. Jacobi vs the assembled KSP (November 2026, same
+       about 2.7x the cost of the marine stage; 500k margin (D = 2): 0.1
+       0.07 % (20 sub-steps), 0.25 0.25 % (8, the default since 2026-11-28),
+       0.5 0.52 % (4), 1 0.91 % (2). ``picardDiff: 0`` restores the fixed
+       count. Jacobi vs the assembled KSP (November 2026, same
        margin): Picard solver 0.34 -> 0.18 s a step, deposits within 4e-5 m
        (the KSP's own tolerance), same partition differences.
    * - marine flow-direction smoothing (``marsmooth_``)
@@ -210,7 +215,14 @@ Flexure and orography
    * - flat flexure (``flexure: method: fem``, ``flexfem_``)
      - direct LU (serial) / MUMPS (parallel), factorised once
      - an iterative solver for meshes too large to factorise:
-       ``-flexfem_ksp_type gmres -flexfem_pc_type gamg``.
+       ``-flexfem_ksp_type gmres -flexfem_pc_type gamg``. MUMPS's parallel
+       factorisation is not reproducible from one run to the next (about
+       4e-9 m of deflection on 3 ranks, November 2026; a run with deposition
+       and thresholds can amplify that to metres within a few steps, as it
+       amplifies any round-off). For run-to-run reproducibility use
+       ``-flexfem_pc_factor_mat_solver_type superlu_dist`` (2e-13 m between
+       runs), at about 3x the flexure time and 1.3 GB more per rank on a
+       500k-node mesh on 4 ranks.
    * - global flexure (``method: global``)
      - spherical-harmonic solution on a regular grid (rank 0)
      -
