@@ -418,7 +418,8 @@ def test_provenance_compaction_rescale():
 def test_marine_sweep_carries_provenance(minimal_prov_multi_model):
     """
     Protects: `seaplex._distOceanSweep` with provenance (Fortran
-    `oceansweepc`). The classes go through the one-pass marine cascade: the
+    `oceansweepc`, opt-in `_oceanSweepColumns`; by default the iterative
+    cascade handles columns). The classes go through the one-pass marine cascade: the
     total deposit must equal the iterative cascade's (to its residual
     threshold), the deposited classes must sum to the deposit, and each
     class's deposit must match the iterative lockstep split closely (it can
@@ -439,8 +440,10 @@ def test_marine_sweep_carries_provenance(minimal_prov_multi_model):
         ref = orig(self, sedflux.copy(), provFlux=provFlux.copy())
         refP = self._marDepProv.copy()
         self._oceanSweepOn = True
+        self._oceanSweepColumns = True                    # opt in (off by default)
         got = orig(self, sedflux.copy(), provFlux=provFlux.copy())
         gotP = self._marDepProv.copy()
+        self._oceanSweepColumns = False
         own = self.glIDs
         tot = MPI.COMM_WORLD.allreduce(float(np.abs(ref[own]).sum()))
         d = MPI.COMM_WORLD.allreduce(float(np.abs(got - ref)[own].sum()))
@@ -565,3 +568,30 @@ def test_marine_tracer_columns_batched(minimal_prov_multi_model):
     assert rec, "the fixture never diffused marine tracers"
     assert used and all(used), "the batched solve fell back"
     assert max(rec) < 1.0e-6, rec
+
+
+def test_marine_columns_use_iterative_cascade_by_default(minimal_prov_multi_model):
+    """
+    Protects the 2026-11-29 default: with columns (provenance, lithologies) the
+    marine cascade is the iterative one (composition set pass by pass, closer
+    material first); the one-pass sweep only runs without columns unless
+    `_oceanSweepColumns` is set.
+    """
+    import gospl.sed.seaplex as sp
+
+    model = minimal_prov_multi_model
+    orig = sp.SEAMesh._distOceanSweep
+    calls = []
+
+    def spy(self, sedflux, provFlux=None):
+        calls.append(provFlux is not None)
+        return orig(self, sedflux, provFlux=provFlux)
+
+    sp.SEAMesh._distOceanSweep = spy
+    try:
+        assert model._oceanSweepColumns is False
+        model.runProcesses()
+    finally:
+        sp.SEAMesh._distOceanSweep = orig
+        model.destroy()
+    assert not any(calls), "the sweep ran with columns"

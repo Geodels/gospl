@@ -129,7 +129,7 @@ def test_lithology_table_parse(tmp_path):
 
 @pytest.mark.slow
 @pytest.mark.parametrize("split", ["fine", "coarse"])
-def test_lithology_split_matches_dual(tmp_path, split):
+def test_lithology_split_matches_dual(tmp_path, split, monkeypatch):
     """
     Protects: the routed composition of several lithologies (river routing,
     pit cascade, marine lockstep and balancing, gravity currents).
@@ -137,8 +137,12 @@ def test_lithology_split_matches_dual(tmp_path, split):
     A fraction split into two identical lithologies gives the dual run: same
     elevation and layer thickness, same fine pile (sum of the fine-like
     piles), and each lithology conserved (eroded = deposited, closed fixture
-    with gravity currents on).
+    with gravity currents on). Both runs use the iterative marine cascade
+    (`GOSPL_OCEAN_SWEEP=0`): by default the dual run, without columns, takes
+    the one-pass sweep and the split run, with columns, the iterative cascade,
+    which agree only to the iterative cascade's stopping threshold (~1e-6).
     """
+    monkeypatch.setenv("GOSPL_OCEAN_SWEEP", "0")
     ref = _run(tmp_path, _case(tmp_path, "ref", extra=GRAV))
     spl = _run(tmp_path, _case(tmp_path, "spl", split=split, extra=GRAV))
     assert spl["litNb"] == 2

@@ -88,6 +88,9 @@ class SEAMesh(object):
         # Marine cascade in one pass (`_distOceanSweep`); GOSPL_OCEAN_SWEEP=0
         # keeps the iterative cascade.
         self._oceanSweepOn = os.environ.get("GOSPL_OCEAN_SWEEP", "1") != "0"
+        # Columns (provenance, lithologies) through the sweep: off, the
+        # iterative cascade sets their composition pass by pass (see _distOcean)
+        self._oceanSweepColumns = False
         self._gWorder = None
 
         return
@@ -1177,7 +1180,13 @@ class SEAMesh(object):
         :return: vdep (the deposited volume of the distributed sediments)
         """
 
-        if getattr(self, "_oceanSweepOn", True):
+        # With columns (provenance, lithologies) the iterative cascade is kept
+        # (2026-11-29): it fills a cell's room pass by pass, material arriving
+        # in fewer hops first, which sets the deposited composition (it feeds
+        # the carbonate production); the sweep keeps each column in proportion
+        # to the cell's total arrival. `_oceanSweepColumns` opts in.
+        if getattr(self, "_oceanSweepOn", True) and (
+                provFlux is None or getattr(self, "_oceanSweepColumns", False)):
             vdep = self._distOceanSweep(sedflux, provFlux=provFlux)
             if vdep is not None:
                 return vdep
@@ -1622,13 +1631,17 @@ class SEAMesh(object):
         passes repeat until no outflow changes: about one pass per partition
         boundary a sediment path crosses. Collective.
 
-        With provenance tracers (``provFlux``) the classes are carried along
-        (Fortran ``oceansweepc``): a cell keeps each arriving class in the
-        proportion it keeps of its total arrival, so the deposited classes sum
-        to the deposit (``self._marDepProv``). The iterative cascade splits
-        them pass by pass instead, so the composition can differ where
-        arrivals of different composition reach a cell in different passes;
-        the total is the same.
+        With columns (``provFlux``: provenance classes, lithologies) and
+        ``_oceanSweepColumns`` set (off by default, ``_distOcean`` keeps the
+        iterative cascade for them) the columns are carried along (Fortran
+        ``oceansweepc``): a cell keeps each arriving column in the proportion
+        it keeps of its total arrival, so the deposited columns sum to the
+        deposit (``self._marDepProv``). The iterative cascade splits them pass
+        by pass instead (material arriving in fewer hops first), so the
+        composition differs where arrivals of different composition reach a
+        cell in different passes; the total is the same. On the goSPL-examples
+        mixed_carbonate_clastic margin this changed the relief by 10 % rms over
+        100 steps through the carbonate production, hence the default.
 
         :arg sedflux: incoming marine sediment volumes (local)
         :arg provFlux: per-class incoming volumes (lpoints, nC), or None
