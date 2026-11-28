@@ -1,0 +1,10 @@
+mesh_100k_margin np1 marine repeat1 0.464
+mesh_100k_margin np1 marine repeat2 0.458
+mesh_100k_margin np4 marine repeat1 0.203
+mesh_100k_margin np4 marine repeat2 0.203
+mesh_500k_margin np4 marine repeat1 1.266
+mesh_500k_margin np4 marine repeat2 1.280
+mesh_500k_dev np4 base repeat1 0.228
+mesh_500k_dev np4 base repeat2 0.228
+mesh_500k_margin np8 all repeat1 2.056
+mesh_500k_margin np8 all repeat2 2.149

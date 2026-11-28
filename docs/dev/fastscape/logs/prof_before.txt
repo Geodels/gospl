@@ -1,0 +1,33 @@
+===== mixed (feature branch before merge)
+wall per step 3.324 s over 5 steps
+   2.014    0.004       1  sed/seaplex.py:1667 seaChange
+   1.406    0.000       1  sed/hillslope.py:1230 _diffuseOcean
+   1.128    1.128     132  ~:0 <method 'solve' of 'petsc4py.PETSc.KSP' objects>
+   0.926    0.037       1  sed/hillslope.py:1569 _diffuseImplicitPicard
+   0.477    0.001       1  sed/hillslope.py:1323 _diffuseProvTracers
+   0.311    0.001       2  flow/flowplex.py:1589 flowAccumulation
+   0.275    0.000       1  sed/carbplex.py:651 carbProduction
+   1.128     132  ~:0 <method 'solve' of 'petsc4py.PETSc.KSP' objects>
+   0.037       1  sed/hillslope.py:1569 _diffuseImplicitPicard
+===== gravity (feature branch before merge)
+wall per step 4.356 s over 5 steps
+   3.046    0.006       1  sed/seaplex.py:1667 seaChange
+   1.618    1.618     140  ~:0 <method 'solve' of 'petsc4py.PETSc.KSP' objects>
+   1.475    0.001       1  sed/hillslope.py:1230 _diffuseOcean
+   0.967    0.043       1  sed/hillslope.py:1569 _diffuseImplicitPicard
+   0.540    0.001       2  sed/seaplex.py:578 _gravRoute
+   0.506    0.001       1  sed/hillslope.py:1323 _diffuseProvTracers
+   0.307    0.001       2  flow/flowplex.py:1589 flowAccumulation
+   1.618     140  ~:0 <method 'solve' of 'petsc4py.PETSc.KSP' objects>
+   0.043       1  sed/hillslope.py:1569 _diffuseImplicitPicard
+===== waves (feature branch before merge)
+wall per step 3.643 s over 5 steps
+   2.087    0.003       1  sed/seaplex.py:1667 seaChange
+   1.458    0.000       1  sed/hillslope.py:1230 _diffuseOcean
+   1.353    1.353     134  ~:0 <method 'solve' of 'petsc4py.PETSc.KSP' objects>
+   0.959    0.036       1  sed/hillslope.py:1569 _diffuseImplicitPicard
+   0.497    0.001       1  sed/hillslope.py:1323 _diffuseProvTracers
+   0.316    0.001       2  flow/flowplex.py:1589 flowAccumulation
+   0.277    0.000       1  sed/carbplex.py:651 carbProduction
+   1.353     134  ~:0 <method 'solve' of 'petsc4py.PETSc.KSP' objects>
+   0.036       1  sed/hillslope.py:1569 _diffuseImplicitPicard

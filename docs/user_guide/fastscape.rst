@@ -152,3 +152,8 @@ variable-resolution meshes, millions of nodes on many ranks, and processes that
 FastScape does not include (lake volumes and deltas, stratigraphy with
 compaction, groundwater, ice, carbonates, gravity currents). FastScape is the
 faster tool for regional problems on a regular grid that fit its processes.
+
+The full analysis (1, 4 and 8 ranks, memory, run-to-run variance, the options
+``reuseflow`` and ``marineRouteEvery`` with their accuracy, the scripts and raw
+logs) is kept with the source in ``docs/dev/FASTSCAPE_COMPARISON.md`` and
+``docs/dev/fastscape/``.

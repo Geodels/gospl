@@ -1,0 +1,132 @@
+===== mixed
+wall per step 2.077 s over 5 steps
+   2.077    0.001       0  model.py:382 runProcesses
+   1.449    0.004       1  sed/seaplex.py:1926 seaChange
+   1.237    0.000       1  sed/hillslope.py:1295 _diffuseOcean
+   0.770    0.767     133  ~:0 <method 'solve' of 'petsc4py.PETSc.KSP' objects>
+   0.717    0.000       1  sed/hillslope.py:1465 _diffuseImplicit
+   0.717    0.029       1  sed/hillslope.py:1730 _diffuseImplicitPicard
+   0.519    0.001       1  sed/hillslope.py:1388 _diffuseProvTracers
+   0.290    0.076      41  sed/hillslope.py:720 _assembleDiffMatCSR
+   0.224    0.006      41  sed/hillslope.py:577 _donorDiffCoeffs
+   0.217    0.213      40  sed/hillslope.py:680 _donorDiffCoeffsF
+   0.167    0.167      47  ~:0 <method 'setValuesLocalCSR' of 'petsc4py.PETSc.Mat' objects>
+   0.166    0.000       1  sed/carbplex.py:678 carbProduction
+   0.163    0.007       1  sed/carbplex.py:704 _carbIntegrate
+   0.139    0.097       1  sed/seaplex.py:1459 _marineLitShare
+   0.111    0.000       1  sed/carbplex.py:610 _carbStatic
+   0.110    0.000       1  sed/carbplex.py:146 _carbTurbidity
+   0.110    0.000       1  sed/carbplex.py:195 _carbPlumeSolve
+   0.098    0.014       1  sed/stratplex.py:1465 getCompaction
+   0.089    0.000       1  sed/hillslope.py:1145 getHillslope
+   0.088    0.001       1  sed/hillslope.py:189 _hillSlope
+   0.085    0.000       1  tools/outmesh.py:108 visModel
+   0.085    0.013       0  tools/outmesh.py:361 _outputMesh
+   0.767     133  ~:0 <method 'solve' of 'petsc4py.PETSc.KSP' objects>
+   0.213      40  sed/hillslope.py:680 _donorDiffCoeffsF
+   0.167      47  ~:0 <method 'setValuesLocalCSR' of 'petsc4py.PETSc.Mat' objects>
+   0.097       1  sed/seaplex.py:1459 _marineLitShare
+   0.076      41  sed/hillslope.py:720 _assembleDiffMatCSR
+   0.069     736  ~:0 <method 'reduce' of 'numpy.ufunc' objects>
+   0.042       4  /Users/tsalles/.local/share/mamba/envs/gospl-smoke/lib/python3.11/site-packages/h5py/_hl/dataset.py:848 __setitem__
+   0.042      47  ~:0 <method 'assemblyEnd' of 'petsc4py.PETSc.Mat' objects>
+   0.029       1  sed/hillslope.py:1730 _diffuseImplicitPicard
+   0.028      32  sed/carbplex.py:658 _carbRates
+   0.027      40  sed/hillslope.py:1634 _diffuseJacobi
+   0.027       0  tools/outmesh.py:216 _outputStrat
+   0.027     391  ~:0 <method 'copy' of 'numpy.ndarray' objects>
+   0.019       1  sed/seaplex.py:752 _globalCoastsTree
+   0.018      17  /Users/tsalles/.local/share/mamba/envs/gospl-smoke/lib/python3.11/site-packages/numpy/lib/shape_base.py:54 take_along_axis
+   0.017       2  sed/stratplex.py:1018 erodeStrat
+   0.017       1  /Users/tsalles/.local/share/mamba/envs/gospl-smoke/lib/python3.11/site-packages/numpy/core/shape_base.py:219 vstack
+   0.016      69  ~:0 <built-in method numpy.core._multiarray_umath.interp>
+   0.016       3  flow/pitfilling.py:576 _performFilling
+   0.015      10  ~:0 <method 'getValuesCSR' of 'petsc4py.PETSc.Mat' objects>
+===== gravity
+wall per step 2.467 s over 5 steps
+   2.467    0.001       0  model.py:382 runProcesses
+   1.826    0.007       1  sed/seaplex.py:1926 seaChange
+   1.309    0.000       1  sed/hillslope.py:1295 _diffuseOcean
+   0.806    0.802     133  ~:0 <method 'solve' of 'petsc4py.PETSc.KSP' objects>
+   0.757    0.000       1  sed/hillslope.py:1465 _diffuseImplicit
+   0.757    0.037       1  sed/hillslope.py:1730 _diffuseImplicitPicard
+   0.551    0.001       1  sed/hillslope.py:1388 _diffuseProvTracers
+   0.301    0.081      41  sed/hillslope.py:720 _assembleDiffMatCSR
+   0.234    0.007      41  sed/hillslope.py:577 _donorDiffCoeffs
+   0.226    0.222      40  sed/hillslope.py:680 _donorDiffCoeffsF
+   0.180    0.180      49  ~:0 <method 'setValuesLocalCSR' of 'petsc4py.PETSc.Mat' objects>
+   0.167    0.000       1  sed/carbplex.py:678 carbProduction
+   0.164    0.007       1  sed/carbplex.py:704 _carbIntegrate
+   0.157    0.137       2  sed/seaplex.py:299 _gravSpread
+   0.146    0.001       1  sed/seaplex.py:1406 _gravFineFraction
+   0.132    0.090       1  sed/seaplex.py:1459 _marineLitShare
+   0.111    0.000       1  sed/carbplex.py:610 _carbStatic
+   0.110    0.000       1  sed/carbplex.py:146 _carbTurbidity
+   0.110    0.000       1  sed/carbplex.py:195 _carbPlumeSolve
+   0.106    0.005       1  sed/seaplex.py:129 _gravNetwork
+   0.099    0.000       1  tools/outmesh.py:108 visModel
+   0.099    0.014       0  tools/outmesh.py:361 _outputMesh
+   0.802     133  ~:0 <method 'solve' of 'petsc4py.PETSc.KSP' objects>
+   0.222      40  sed/hillslope.py:680 _donorDiffCoeffsF
+   0.180      49  ~:0 <method 'setValuesLocalCSR' of 'petsc4py.PETSc.Mat' objects>
+   0.137       2  sed/seaplex.py:299 _gravSpread
+   0.095     844  ~:0 <method 'reduce' of 'numpy.ufunc' objects>
+   0.090       1  sed/seaplex.py:1459 _marineLitShare
+   0.081      41  sed/hillslope.py:720 _assembleDiffMatCSR
+   0.050       5  /Users/tsalles/.local/share/mamba/envs/gospl-smoke/lib/python3.11/site-packages/h5py/_hl/dataset.py:848 __setitem__
+   0.045      49  ~:0 <method 'assemblyEnd' of 'petsc4py.PETSc.Mat' objects>
+   0.039       2  sed/seaplex.py:209 _gravReceivers
+   0.037       1  sed/hillslope.py:1730 _diffuseImplicitPicard
+   0.033      40  sed/hillslope.py:1634 _diffuseJacobi
+   0.032       0  tools/outmesh.py:216 _outputStrat
+   0.030     508  ~:0 <method 'copy' of 'numpy.ndarray' objects>
+   0.028      32  sed/carbplex.py:658 _carbRates
+   0.023       4  sed/seaplex.py:265 _gravSmooth
+   0.019       1  sed/seaplex.py:752 _globalCoastsTree
+   0.018      17  /Users/tsalles/.local/share/mamba/envs/gospl-smoke/lib/python3.11/site-packages/numpy/lib/shape_base.py:54 take_along_axis
+   0.018      12  ~:0 <method 'getValuesCSR' of 'petsc4py.PETSc.Mat' objects>
+   0.018       3  sed/stratplex.py:1018 erodeStrat
+===== waves
+wall per step 2.197 s over 5 steps
+   2.197    0.000       0  model.py:382 runProcesses
+   1.498    0.004       1  sed/seaplex.py:1926 seaChange
+   1.290    0.000       1  sed/hillslope.py:1295 _diffuseOcean
+   0.797    0.000       1  sed/hillslope.py:1465 _diffuseImplicit
+   0.797    0.033       1  sed/hillslope.py:1730 _diffuseImplicitPicard
+   0.781    0.777     133  ~:0 <method 'solve' of 'petsc4py.PETSc.KSP' objects>
+   0.493    0.001       1  sed/hillslope.py:1388 _diffuseProvTracers
+   0.324    0.085      42  sed/hillslope.py:720 _assembleDiffMatCSR
+   0.233    0.006      41  sed/hillslope.py:577 _donorDiffCoeffs
+   0.226    0.222      40  sed/hillslope.py:680 _donorDiffCoeffsF
+   0.185    0.185      48  ~:0 <method 'setValuesLocalCSR' of 'petsc4py.PETSc.Mat' objects>
+   0.172    0.000       1  sed/carbplex.py:678 carbProduction
+   0.169    0.007       1  sed/carbplex.py:704 _carbIntegrate
+   0.135    0.093       1  sed/seaplex.py:1459 _marineLitShare
+   0.114    0.000       1  sed/carbplex.py:610 _carbStatic
+   0.113    0.000       1  sed/carbplex.py:146 _carbTurbidity
+   0.113    0.000       1  sed/carbplex.py:195 _carbPlumeSolve
+   0.101    0.029       3  sed/stratplex.py:1018 erodeStrat
+   0.097    0.014       1  sed/stratplex.py:1465 getCompaction
+   0.090    0.000       1  tools/outmesh.py:108 visModel
+   0.090    0.015       0  tools/outmesh.py:361 _outputMesh
+   0.085    0.000       1  sed/hillslope.py:1145 getHillslope
+   0.777     133  ~:0 <method 'solve' of 'petsc4py.PETSc.KSP' objects>
+   0.222      40  sed/hillslope.py:680 _donorDiffCoeffsF
+   0.185      48  ~:0 <method 'setValuesLocalCSR' of 'petsc4py.PETSc.Mat' objects>
+   0.093       1  sed/seaplex.py:1459 _marineLitShare
+   0.085      42  sed/hillslope.py:720 _assembleDiffMatCSR
+   0.072     767  ~:0 <method 'reduce' of 'numpy.ufunc' objects>
+   0.048      48  ~:0 <method 'assemblyEnd' of 'petsc4py.PETSc.Mat' objects>
+   0.044       5  /Users/tsalles/.local/share/mamba/envs/gospl-smoke/lib/python3.11/site-packages/h5py/_hl/dataset.py:848 __setitem__
+   0.033       1  sed/hillslope.py:1730 _diffuseImplicitPicard
+   0.030      40  sed/hillslope.py:1634 _diffuseJacobi
+   0.029      32  sed/carbplex.py:658 _carbRates
+   0.029       3  sed/stratplex.py:1018 erodeStrat
+   0.028     408  ~:0 <method 'copy' of 'numpy.ndarray' objects>
+   0.028       0  tools/outmesh.py:216 _outputStrat
+   0.024      23  /Users/tsalles/.local/share/mamba/envs/gospl-smoke/lib/python3.11/site-packages/numpy/lib/shape_base.py:54 take_along_axis
+   0.019      23  sed/stratplex.py:702 _fillZeroPorosity
+   0.019       1  sed/seaplex.py:752 _globalCoastsTree
+   0.018      70  ~:0 <built-in method numpy.core._multiarray_umath.interp>
+   0.017       1  /Users/tsalles/.local/share/mamba/envs/gospl-smoke/lib/python3.11/site-packages/numpy/core/shape_base.py:219 vstack
+   0.017      11  ~:0 <method 'getValuesCSR' of 'petsc4py.PETSc.Mat' objects>

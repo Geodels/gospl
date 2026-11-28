@@ -1,0 +1,9 @@
+mesh_500k_margin marine np8 default 1.201 1848/1601
+mesh_500k_margin marine np8 reuse 1.066 1878/1631
+mesh_500k_margin marine np8 linreuse 0.709 2126/1678
+mesh_500k_margin all np8 default 2.005 2363/2175
+mesh_500k_margin all np8 reuse 1.918 2494/2162
+mesh_500k_margin all np8 linreuse 1.539 2613/2201
+mesh_500k_margin dual np8 default 1.386 2046/1621
+mesh_500k_margin dual np8 reuse 1.266 1970/1663
+mesh_500k_margin dual np8 linreuse 0.935 2184/1768

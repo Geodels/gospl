@@ -1,0 +1,109 @@
+== np1 mesh_100k_margin all
+  sweep: fine added at sea 0.000000e+00 outlets 0.000000e+00; fine kept in pits 0.000000e+00
+  iter: fine added at sea 0.000000e+00 outlets 0.000000e+00; fine kept in pits 0.000000e+00
+pits=102 kept(it)=9.3720e+08 |dkept|max=0.000e+00 sum=0.000e+00 full-differ=0 |dsedLoad|max=1.164e-10 (max 2.863e+05) closed 0.000e+00/0.000e+00 dRetFine=0.000e+00 passes=1 t sweep 0.0295 it 0.0502
+  sweep: fine added at sea 0.000000e+00 outlets 0.000000e+00; fine kept in pits 0.000000e+00
+  iter: fine added at sea 0.000000e+00 outlets 0.000000e+00; fine kept in pits 0.000000e+00
+pits=323 kept(it)=8.6805e+08 |dkept|max=0.000e+00 sum=0.000e+00 full-differ=0 |dsedLoad|max=2.213e+05 (max 3.010e+05) closed 0.000e+00/0.000e+00 dRetFine=0.000e+00 passes=1 t sweep 0.0293 it 0.1494
+  sweep: fine added at sea 0.000000e+00 outlets 0.000000e+00; fine kept in pits 0.000000e+00
+  iter: fine added at sea 0.000000e+00 outlets 0.000000e+00; fine kept in pits 0.000000e+00
+pits=402 kept(it)=8.7188e+08 |dkept|max=0.000e+00 sum=0.000e+00 full-differ=0 |dsedLoad|max=3.092e+05 (max 3.124e+05) closed 0.000e+00/0.000e+00 dRetFine=0.000e+00 passes=1 t sweep 0.0286 it 0.1479
+  sweep: fine added at sea 0.000000e+00 outlets 0.000000e+00; fine kept in pits 0.000000e+00
+  iter: fine added at sea 0.000000e+00 outlets 0.000000e+00; fine kept in pits 0.000000e+00
+pits=391 kept(it)=7.7711e+08 |dkept|max=0.000e+00 sum=0.000e+00 full-differ=0 |dsedLoad|max=3.073e+05 (max 3.112e+05) closed 0.000e+00/0.000e+00 dRetFine=0.000e+00 passes=1 t sweep 0.0328 it 0.1038
+  sweep: fine added at sea 0.000000e+00 outlets 0.000000e+00; fine kept in pits 0.000000e+00
+  iter: fine added at sea 0.000000e+00 outlets 0.000000e+00; fine kept in pits 0.000000e+00
+pits=375 kept(it)=7.7216e+08 |dkept|max=0.000e+00 sum=0.000e+00 full-differ=0 |dsedLoad|max=2.496e+05 (max 3.083e+05) closed 0.000e+00/0.000e+00 dRetFine=0.000e+00 passes=1 t sweep 0.0269 it 0.1448
+  sweep: fine added at sea 0.000000e+00 outlets 0.000000e+00; fine kept in pits 0.000000e+00
+  iter: fine added at sea 0.000000e+00 outlets 0.000000e+00; fine kept in pits 0.000000e+00
+pits=355 kept(it)=5.8456e+08 |dkept|max=0.000e+00 sum=0.000e+00 full-differ=0 |dsedLoad|max=3.035e+05 (max 3.072e+05) closed 0.000e+00/0.000e+00 dRetFine=0.000e+00 passes=1 t sweep 0.0301 it 0.1008
+== np3 mesh_100k_margin all
+  sweep: fine added at sea 0.000000e+00 outlets 0.000000e+00; fine kept in pits 0.000000e+00
+  iter: fine added at sea 0.000000e+00 outlets 0.000000e+00; fine kept in pits 0.000000e+00
+pits=102 kept(it)=9.3720e+08 |dkept|max=0.000e+00 sum=0.000e+00 full-differ=0 |dsedLoad|max=5.821e-11 (max 2.863e+05) closed 0.000e+00/0.000e+00 dRetFine=0.000e+00 passes=1 t sweep 0.0135 it 0.0218
+  sweep: fine added at sea 0.000000e+00 outlets 0.000000e+00; fine kept in pits 0.000000e+00
+  iter: fine added at sea 0.000000e+00 outlets 0.000000e+00; fine kept in pits 0.000000e+00
+pits=322 kept(it)=8.6805e+08 |dkept|max=0.000e+00 sum=0.000e+00 full-differ=0 |dsedLoad|max=2.203e+05 (max 3.010e+05) closed 0.000e+00/0.000e+00 dRetFine=0.000e+00 passes=1 t sweep 0.0134 it 0.0624
+  sweep: fine added at sea 0.000000e+00 outlets 0.000000e+00; fine kept in pits 0.000000e+00
+  iter: fine added at sea 0.000000e+00 outlets 0.000000e+00; fine kept in pits 0.000000e+00
+pits=400 kept(it)=8.7188e+08 |dkept|max=0.000e+00 sum=0.000e+00 full-differ=0 |dsedLoad|max=3.092e+05 (max 3.124e+05) closed 0.000e+00/0.000e+00 dRetFine=0.000e+00 passes=1 t sweep 0.0128 it 0.0616
+  sweep: fine added at sea 0.000000e+00 outlets 0.000000e+00; fine kept in pits 0.000000e+00
+  iter: fine added at sea 0.000000e+00 outlets 0.000000e+00; fine kept in pits 0.000000e+00
+pits=391 kept(it)=7.7711e+08 |dkept|max=0.000e+00 sum=0.000e+00 full-differ=0 |dsedLoad|max=2.519e+05 (max 3.112e+05) closed 0.000e+00/0.000e+00 dRetFine=0.000e+00 passes=2 t sweep 0.0129 it 0.0415
+  sweep: fine added at sea 0.000000e+00 outlets 0.000000e+00; fine kept in pits 0.000000e+00
+  iter: fine added at sea 0.000000e+00 outlets 0.000000e+00; fine kept in pits 0.000000e+00
+pits=376 kept(it)=7.7217e+08 |dkept|max=0.000e+00 sum=0.000e+00 full-differ=0 |dsedLoad|max=3.054e+05 (max 3.083e+05) closed 0.000e+00/0.000e+00 dRetFine=0.000e+00 passes=2 t sweep 0.0136 it 0.0633
+  sweep: fine added at sea 0.000000e+00 outlets 0.000000e+00; fine kept in pits 0.000000e+00
+  iter: fine added at sea 0.000000e+00 outlets 0.000000e+00; fine kept in pits 0.000000e+00
+pits=353 kept(it)=5.8454e+08 |dkept|max=0.000e+00 sum=0.000e+00 full-differ=0 |dsedLoad|max=1.529e+05 (max 3.072e+05) closed 0.000e+00/0.000e+00 dRetFine=0.000e+00 passes=2 t sweep 0.0131 it 0.0422
+== np1 mesh_100k_dev ed
+  sweep: fine added at sea 0.000000e+00 outlets 0.000000e+00; fine kept in pits 0.000000e+00
+  iter: fine added at sea 0.000000e+00 outlets 0.000000e+00; fine kept in pits 0.000000e+00
+pits=1 kept(it)=0.0000e+00 |dkept|max=0.000e+00 sum=0.000e+00 full-differ=0 |dsedLoad|max=0.000e+00 (max 5.026e+05) closed 0.000e+00/0.000e+00 dRetFine=0.000e+00 passes=1 t sweep 0.0168 it 0.0004
+  sweep: fine added at sea 0.000000e+00 outlets 0.000000e+00; fine kept in pits 0.000000e+00
+  iter: fine added at sea 0.000000e+00 outlets 0.000000e+00; fine kept in pits 0.000000e+00
+pits=1 kept(it)=0.0000e+00 |dkept|max=0.000e+00 sum=0.000e+00 full-differ=0 |dsedLoad|max=0.000e+00 (max 4.992e+05) closed 0.000e+00/0.000e+00 dRetFine=0.000e+00 passes=1 t sweep 0.0166 it 0.0004
+  sweep: fine added at sea 0.000000e+00 outlets 0.000000e+00; fine kept in pits 0.000000e+00
+  iter: fine added at sea 0.000000e+00 outlets 0.000000e+00; fine kept in pits 0.000000e+00
+pits=1 kept(it)=0.0000e+00 |dkept|max=0.000e+00 sum=0.000e+00 full-differ=0 |dsedLoad|max=0.000e+00 (max 4.960e+05) closed 0.000e+00/0.000e+00 dRetFine=0.000e+00 passes=1 t sweep 0.0175 it 0.0006
+  sweep: fine added at sea 0.000000e+00 outlets 0.000000e+00; fine kept in pits 0.000000e+00
+  iter: fine added at sea 0.000000e+00 outlets 0.000000e+00; fine kept in pits 0.000000e+00
+pits=1 kept(it)=0.0000e+00 |dkept|max=0.000e+00 sum=0.000e+00 full-differ=0 |dsedLoad|max=0.000e+00 (max 4.929e+05) closed 0.000e+00/0.000e+00 dRetFine=0.000e+00 passes=1 t sweep 0.0163 it 0.0004
+  sweep: fine added at sea 0.000000e+00 outlets 0.000000e+00; fine kept in pits 0.000000e+00
+  iter: fine added at sea 0.000000e+00 outlets 0.000000e+00; fine kept in pits 0.000000e+00
+pits=1 kept(it)=0.0000e+00 |dkept|max=0.000e+00 sum=0.000e+00 full-differ=0 |dsedLoad|max=0.000e+00 (max 4.902e+05) closed 0.000e+00/0.000e+00 dRetFine=0.000e+00 passes=1 t sweep 0.0162 it 0.0004
+  sweep: fine added at sea 0.000000e+00 outlets 0.000000e+00; fine kept in pits 0.000000e+00
+  iter: fine added at sea 0.000000e+00 outlets 0.000000e+00; fine kept in pits 0.000000e+00
+pits=1 kept(it)=0.0000e+00 |dkept|max=0.000e+00 sum=0.000e+00 full-differ=0 |dsedLoad|max=0.000e+00 (max 4.875e+05) closed 0.000e+00/0.000e+00 dRetFine=0.000e+00 passes=1 t sweep 0.0178 it 0.0009
+== np3 mesh_100k_dev ed
+  sweep: fine added at sea 0.000000e+00 outlets 0.000000e+00; fine kept in pits 0.000000e+00
+  iter: fine added at sea 0.000000e+00 outlets 0.000000e+00; fine kept in pits 0.000000e+00
+pits=1 kept(it)=0.0000e+00 |dkept|max=0.000e+00 sum=0.000e+00 full-differ=0 |dsedLoad|max=0.000e+00 (max 5.026e+05) closed 0.000e+00/0.000e+00 dRetFine=0.000e+00 passes=1 t sweep 0.0067 it 0.0003
+  sweep: fine added at sea 0.000000e+00 outlets 0.000000e+00; fine kept in pits 0.000000e+00
+  iter: fine added at sea 0.000000e+00 outlets 0.000000e+00; fine kept in pits 0.000000e+00
+pits=1 kept(it)=0.0000e+00 |dkept|max=0.000e+00 sum=0.000e+00 full-differ=0 |dsedLoad|max=0.000e+00 (max 4.992e+05) closed 0.000e+00/0.000e+00 dRetFine=0.000e+00 passes=1 t sweep 0.0069 it 0.0002
+  sweep: fine added at sea 0.000000e+00 outlets 0.000000e+00; fine kept in pits 0.000000e+00
+  iter: fine added at sea 0.000000e+00 outlets 0.000000e+00; fine kept in pits 0.000000e+00
+pits=1 kept(it)=0.0000e+00 |dkept|max=0.000e+00 sum=0.000e+00 full-differ=0 |dsedLoad|max=0.000e+00 (max 4.960e+05) closed 0.000e+00/0.000e+00 dRetFine=0.000e+00 passes=1 t sweep 0.0070 it 0.0003
+  sweep: fine added at sea 0.000000e+00 outlets 0.000000e+00; fine kept in pits 0.000000e+00
+  iter: fine added at sea 0.000000e+00 outlets 0.000000e+00; fine kept in pits 0.000000e+00
+pits=1 kept(it)=0.0000e+00 |dkept|max=0.000e+00 sum=0.000e+00 full-differ=0 |dsedLoad|max=0.000e+00 (max 4.929e+05) closed 0.000e+00/0.000e+00 dRetFine=0.000e+00 passes=1 t sweep 0.0067 it 0.0005
+  sweep: fine added at sea 0.000000e+00 outlets 0.000000e+00; fine kept in pits 0.000000e+00
+  iter: fine added at sea 0.000000e+00 outlets 0.000000e+00; fine kept in pits 0.000000e+00
+pits=1 kept(it)=0.0000e+00 |dkept|max=0.000e+00 sum=0.000e+00 full-differ=0 |dsedLoad|max=0.000e+00 (max 4.902e+05) closed 0.000e+00/0.000e+00 dRetFine=0.000e+00 passes=1 t sweep 0.0072 it 0.0004
+  sweep: fine added at sea 0.000000e+00 outlets 0.000000e+00; fine kept in pits 0.000000e+00
+  iter: fine added at sea 0.000000e+00 outlets 0.000000e+00; fine kept in pits 0.000000e+00
+pits=1 kept(it)=0.0000e+00 |dkept|max=0.000e+00 sum=0.000e+00 full-differ=0 |dsedLoad|max=0.000e+00 (max 4.875e+05) closed 0.000e+00/0.000e+00 dRetFine=0.000e+00 passes=1 t sweep 0.0070 it 0.0003
+== np1 mesh_100k base
+  sweep: fine added at sea 0.000000e+00 outlets 0.000000e+00; fine kept in pits 0.000000e+00
+  iter: fine added at sea 0.000000e+00 outlets 0.000000e+00; fine kept in pits 0.000000e+00
+Traceback (most recent call last):
+AttributeError: 'Model' object has no attribute 'sinkIDs'
+== np3 mesh_100k base
+  sweep: fine added at sea 0.000000e+00 outlets 0.000000e+00; fine kept in pits 0.000000e+00
+  iter: fine added at sea 0.000000e+00 outlets 0.000000e+00; fine kept in pits 0.000000e+00
+Traceback (most recent call last):
+Traceback (most recent call last):
+Traceback (most recent call last):
+AttributeError: 'Model' object has no attribute 'sinkIDs'
+AttributeError: 'Model' object has no attribute 'sinkIDs'
+AttributeError: 'Model' object has no attribute 'sinkIDs'
+== np3 mesh_100k_margin dual
+  sweep: fine added at sea 3.578955e+08 outlets 8.121415e+08; fine kept in pits 4.579781e+08
+  iter: fine added at sea 3.578955e+08 outlets 8.121415e+08; fine kept in pits 4.579781e+08
+pits=102 kept(it)=1.0429e+09 |dkept|max=0.000e+00 sum=0.000e+00 full-differ=0 |dsedLoad|max=1.164e-10 (max 3.168e+05) closed 0.000e+00/0.000e+00 dRetFine=0.000e+00 passes=1 t sweep 0.0079 it 0.0159
+  sweep: fine added at sea 7.962308e+08 outlets 7.892787e+08; fine kept in pits 4.557001e+08
+  iter: fine added at sea 7.962308e+08 outlets 7.892787e+08; fine kept in pits 4.557001e+08
+pits=365 kept(it)=9.7746e+08 |dkept|max=0.000e+00 sum=0.000e+00 full-differ=0 |dsedLoad|max=2.442e+05 (max 3.339e+05) closed 0.000e+00/0.000e+00 dRetFine=0.000e+00 passes=2 t sweep 0.0083 it 0.0338
+  sweep: fine added at sea 7.771671e+08 outlets 7.821269e+08; fine kept in pits 4.525485e+08
+  iter: fine added at sea 7.771671e+08 outlets 7.821269e+08; fine kept in pits 4.525485e+08
+pits=416 kept(it)=9.4281e+08 |dkept|max=0.000e+00 sum=0.000e+00 full-differ=0 |dsedLoad|max=2.589e+05 (max 3.457e+05) closed 0.000e+00/0.000e+00 dRetFine=0.000e+00 passes=2 t sweep 0.0085 it 0.0495
+  sweep: fine added at sea 7.384250e+08 outlets 8.333987e+08; fine kept in pits 4.261103e+08
+  iter: fine added at sea 7.384250e+08 outlets 8.333987e+08; fine kept in pits 4.261103e+08
+pits=383 kept(it)=1.0268e+09 |dkept|max=0.000e+00 sum=0.000e+00 full-differ=0 |dsedLoad|max=2.791e+05 (max 3.431e+05) closed 0.000e+00/0.000e+00 dRetFine=1.341e-07 passes=1 t sweep 0.0077 it 0.0442
+  sweep: fine added at sea 5.483078e+08 outlets 8.529640e+08; fine kept in pits 3.297991e+08
+  iter: fine added at sea 5.483078e+08 outlets 8.529640e+08; fine kept in pits 3.297991e+08
+pits=275 kept(it)=6.6721e+08 |dkept|max=0.000e+00 sum=0.000e+00 full-differ=0 |dsedLoad|max=1.746e-10 (max 3.402e+05) closed 0.000e+00/0.000e+00 dRetFine=0.000e+00 passes=2 t sweep 0.0085 it 0.0170
+  sweep: fine added at sea 7.010586e+08 outlets 8.454960e+08; fine kept in pits 3.234646e+08
+  iter: fine added at sea 7.011569e+08 outlets 8.454960e+08; fine kept in pits 3.233662e+08
+pits=260 kept(it)=6.5280e+08 |dkept|max=0.000e+00 sum=0.000e+00 full-differ=0 |dsedLoad|max=1.655e+05 (max 3.382e+05) closed 0.000e+00/0.000e+00 dRetFine=9.834e+04 passes=3 t sweep 0.0084 it 0.0345

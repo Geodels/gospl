@@ -1,0 +1,28 @@
+== np1 mesh_100k_margin all
+pits=102 |dkept|max=0.000e+00 sum=0.000e+00 full-differ=0 dRetFine=0.000e+00 passes=1 t sweep 0.0301 it 0.0481
+pits=323 |dkept|max=0.000e+00 sum=0.000e+00 full-differ=0 dRetFine=0.000e+00 passes=3 t sweep 0.0689 it 0.1536
+pits=402 |dkept|max=0.000e+00 sum=0.000e+00 full-differ=0 dRetFine=0.000e+00 passes=3 t sweep 0.0649 it 0.1466
+pits=391 |dkept|max=0.000e+00 sum=0.000e+00 full-differ=0 dRetFine=0.000e+00 passes=2 t sweep 0.0487 it 0.0995
+pits=375 |dkept|max=0.000e+00 sum=0.000e+00 full-differ=0 dRetFine=0.000e+00 passes=3 t sweep 0.0683 it 0.1507
+pits=355 |dkept|max=0.000e+00 sum=0.000e+00 full-differ=0 dRetFine=0.000e+00 passes=2 t sweep 0.0500 it 0.0977
+== np3 mesh_100k_margin all
+pits=102 |dkept|max=0.000e+00 sum=0.000e+00 full-differ=0 dRetFine=0.000e+00 passes=1 t sweep 0.0134 it 0.0208
+pits=322 |dkept|max=0.000e+00 sum=0.000e+00 full-differ=0 dRetFine=0.000e+00 passes=3 t sweep 0.0297 it 0.0625
+pits=400 |dkept|max=0.000e+00 sum=0.000e+00 full-differ=0 dRetFine=0.000e+00 passes=3 t sweep 0.0287 it 0.0616
+pits=391 |dkept|max=0.000e+00 sum=0.000e+00 full-differ=0 dRetFine=0.000e+00 passes=4 t sweep 0.0231 it 0.0433
+pits=374 |dkept|max=0.000e+00 sum=0.000e+00 full-differ=0 dRetFine=0.000e+00 passes=6 t sweep 0.0300 it 0.0611
+pits=353 |dkept|max=0.000e+00 sum=0.000e+00 full-differ=0 dRetFine=0.000e+00 passes=4 t sweep 0.0224 it 0.0423
+== np1 mesh_100k base
+pits=2855 |dkept|max=2.199e+02 sum=6.398e+02 full-differ=0 dRetFine=0.000e+00 passes=1 t sweep 0.0273 it 0.0245
+pits=2951 |dkept|max=2.184e+02 sum=2.353e+02 full-differ=0 dRetFine=0.000e+00 passes=1 t sweep 0.0280 it 0.0248
+pits=2941 |dkept|max=1.614e+02 sum=6.022e+02 full-differ=0 dRetFine=0.000e+00 passes=1 t sweep 0.0270 it 0.0243
+pits=2980 |dkept|max=1.332e+02 sum=2.669e+02 full-differ=0 dRetFine=0.000e+00 passes=1 t sweep 0.0275 it 0.0240
+pits=3026 |dkept|max=2.487e+02 sum=5.093e+02 full-differ=0 dRetFine=0.000e+00 passes=1 t sweep 0.0269 it 0.0243
+pits=3058 |dkept|max=2.847e+02 sum=1.038e+03 full-differ=0 dRetFine=0.000e+00 passes=1 t sweep 0.0274 it 0.0244
+== np3 mesh_100k_margin dual
+pits=102 |dkept|max=0.000e+00 sum=0.000e+00 full-differ=0 dRetFine=0.000e+00 passes=1 t sweep 0.0082 it 0.0159
+pits=365 |dkept|max=0.000e+00 sum=0.000e+00 full-differ=0 dRetFine=0.000e+00 passes=4 t sweep 0.0150 it 0.0337
+pits=416 |dkept|max=0.000e+00 sum=0.000e+00 full-differ=0 dRetFine=0.000e+00 passes=6 t sweep 0.0209 it 0.0483
+pits=383 |dkept|max=0.000e+00 sum=0.000e+00 full-differ=0 dRetFine=1.341e-07 passes=3 t sweep 0.0197 it 0.0444
+pits=275 |dkept|max=0.000e+00 sum=0.000e+00 full-differ=0 dRetFine=0.000e+00 passes=2 t sweep 0.0090 it 0.0170
+pits=260 |dkept|max=0.000e+00 sum=0.000e+00 full-differ=0 dRetFine=9.834e+04 passes=6 t sweep 0.0154 it 0.0341

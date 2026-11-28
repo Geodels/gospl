@@ -1,0 +1,24 @@
+== marine sweep-off vs on
+erodep   rms 8.8335e-03  max 1.0249e+00  (ref rms 2.6518e+01, ref max |.| 1.7943e+02)
+deposit  total 6.258659e+05 vs 6.258686e+05  (ratio 1.00000)
+erosion  total -1.623863e+06 vs -1.623864e+06  (ratio 1.00000)
+== marine np4 vs np1
+erodep   rms 4.8695e-02  max 3.2892e+00  (ref rms 2.6518e+01, ref max |.| 1.7943e+02)
+deposit  total 6.258556e+05 vs 6.258686e+05  (ratio 0.99998)
+erosion  total -1.623827e+06 vs -1.623864e+06  (ratio 0.99998)
+== all sweep-off vs on
+erodep   rms 6.8476e-01  max 4.2794e+01  (ref rms 2.1912e+01, ref max |.| 1.5419e+02)
+deposit  total 5.457279e+05 vs 5.455637e+05  (ratio 1.00030)
+erosion  total -1.162325e+06 vs -1.162162e+06  (ratio 1.00014)
+== all np4 vs np1
+erodep   rms 2.0276e+00  max 9.5744e+01  (ref rms 2.1912e+01, ref max |.| 1.5419e+02)
+deposit  total 5.455561e+05 vs 5.455637e+05  (ratio 0.99999)
+erosion  total -1.162146e+06 vs -1.162162e+06  (ratio 0.99999)
+== dual sweep-off vs on
+erodep   rms 1.5065e+00  max 8.5542e+01  (ref rms 2.7334e+01, ref max |.| 1.7636e+02)
+deposit  total 6.464403e+05 vs 6.440867e+05  (ratio 1.00365)
+erosion  total -1.657343e+06 vs -1.657225e+06  (ratio 1.00007)
+== dual np4 vs np1
+erodep   rms 1.5069e+00  max 8.5541e+01  (ref rms 2.7334e+01, ref max |.| 1.7636e+02)
+deposit  total 6.464025e+05 vs 6.440867e+05  (ratio 1.00360)
+erosion  total -1.657307e+06 vs -1.657225e+06  (ratio 1.00005)
