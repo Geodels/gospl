@@ -86,6 +86,8 @@ class hillSLP(object):
         # Tracer columns of the marine diffusion solved together
         # (`_diffuseColumns`); GOSPL_COLUMN_BATCH=0 keeps one KSP per column.
         self._colBatchOn = os.environ.get("GOSPL_COLUMN_BATCH", "1") != "0"
+        self._colG = None
+        self._colL = None
 
         # FV face weights vDist/(eLgt*area) per (node, neighbour slot), mesh
         # geometry only; built lazily by _donorDiffCoeffs (plain numpy array).
@@ -1347,7 +1349,8 @@ class hillSLP(object):
         Collective (one halo update per column and one reduction per
         iteration).
 
-        Scratch Vecs: ``self.tmp``, ``self.tmpL``.
+        Scratch Vecs: none (halo updates through its own ``_colG``/``_colL``,
+        since the caller holds results in the shared ones).
 
         :arg coeffs: stencil (lpoints, 1 + maxnb): diagonal, then neighbours
         :arg cols: initial columns (lpoints, nC), local
@@ -1388,12 +1391,18 @@ class hillSLP(object):
         X = np.array(cols, dtype=np.float64, order="C")      # (lpoints, nC)
         par = MPI.COMM_WORLD.Get_size() > 1
 
+        # private halo vectors: the caller (_diffuseOcean) keeps results in
+        # the shared scratch Vecs across this call
+        if par and self._colG is None:
+            self._colG = self.hGlobal.duplicate()
+            self._colL = self.hLocal.duplicate()
+
         def sync(X):
             if par:
                 for k in range(nC):
-                    self.tmp.setArray(X[own, k])
-                    self.dm.globalToLocal(self.tmp, self.tmpL)
-                    X[:, k] = self.tmpL.getArray()
+                    self._colG.setArray(X[own, k])
+                    self.dm.globalToLocal(self._colG, self._colL)
+                    X[:, k] = self._colL.getArray()
             return X
 
         X = sync(X)
