@@ -498,9 +498,12 @@ class Model(
                     _probeZ(self, "after hillslope")
 
                 if not self.nodep:
-                    # Downstream sediment deposition over the continents
-                    with self.profiler.phase("flow"), self._phase("flow"):
-                        _FAMesh.flowAccumulation(self)
+                    # Downstream sediment deposition over the continents. With
+                    # `domain: reuseflow` the sediment follows the flow of the
+                    # accumulation done before the incision (one per step).
+                    if not self.reuseFlow:
+                        with self.profiler.phase("flow"), self._phase("flow"):
+                            _FAMesh.flowAccumulation(self)
                     with self.profiler.phase("sed"), self._phase("sediment"):
                         _SEDMesh.sedChange(self)
                     _probeZ(self, "after continental sed")

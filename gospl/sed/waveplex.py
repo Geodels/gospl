@@ -194,7 +194,7 @@ class WaveMesh(object):
         gb = np.divide(saa * sbf - sab * saf, det, out=np.zeros(self.lpoints), where=good)
         for arr in (ga, gb):
             self.tmpL.setArray(arr)
-            self.dm.localToGlobal(self.tmpL, self.tmp)
+            self.localToGlobal(self.tmpL, self.tmp)
             self.dm.globalToLocal(self.tmp, self.tmpL)
             arr[:] = self.tmpL.getArray()
         return ga[:, None] * e1 + gb[:, None] * e2
@@ -244,7 +244,7 @@ class WaveMesh(object):
             ksp.setOperators(self._waveSmMat, self._waveSmMat)
             self._ksp_wavesm = ksp
         self.tmpL.setArray(f)
-        self.dm.localToGlobal(self.tmpL, self.tmp)
+        self.localToGlobal(self.tmpL, self.tmp)
         self.tmp1.set(0.0)
         self._ksp_wavesm.solve(self.tmp, self.tmp1)
         self.dm.globalToLocal(self.tmp1, self.tmpL)
@@ -298,7 +298,7 @@ class WaveMesh(object):
             self._ksp_wave = ksp
         self._ksp_wave.setOperators(self._waveMat, self._waveMat)
         self.tmpL.setArray(rhs)
-        self.dm.localToGlobal(self.tmpL, self.tmp)
+        self.localToGlobal(self.tmpL, self.tmp)
         self.tmp1.set(0.0)
         self._ksp_wave.solve(self.tmp, self.tmp1)
         if self._ksp_wave.getConvergedReason() < 0 and MPIrank == 0:
@@ -414,7 +414,7 @@ class WaveMesh(object):
         ero = np.clip(ero, 0.0, self.coastMax)
         # halo: the owners' values on the ghosts
         self.tmpL.setArray(ero)
-        self.dm.localToGlobal(self.tmpL, self.tmp)
+        self.localToGlobal(self.tmpL, self.tmp)
         self.dm.globalToLocal(self.tmp, self.tmpL)
         ero = self.tmpL.getArray().copy()
 
@@ -426,7 +426,7 @@ class WaveMesh(object):
                      ("thCoarse", "thFine", "provEro", "thL")
                      if getattr(self, k, None) is not None}
             self.tmpL.setArray(-ero)
-            self.dm.localToGlobal(self.tmpL, self.tmp)
+            self.localToGlobal(self.tmpL, self.tmp)
             self.erodeStrat()
             det = self.thCoarse * self.dt * self.larea
             fine = np.zeros(self.lpoints)
@@ -460,7 +460,7 @@ class WaveMesh(object):
 
         # elevation, cumulative erosion, rate
         self.tmpL.setArray(-ero)
-        self.dm.localToGlobal(self.tmpL, self.tmp)
+        self.localToGlobal(self.tmpL, self.tmp)
         self.cumED.axpy(1.0, self.tmp)
         self.hGlobal.axpy(1.0, self.tmp)
         self.dm.globalToLocal(self.cumED, self.cumEDLocal)

@@ -246,3 +246,24 @@ def test_temap_uniform_zero_and_late_first_event():
     g.tNow = 600.0
     g._updateTe()
     assert np.all(g.flexTe_local == 0.0)
+
+
+def test_flexure_solver_key():
+    """
+    Protects: `flexure: solver` (`inputparser._readFlex`). Default `mumps`,
+    `superlu_dist` accepted (run-to-run reproducible on several ranks), any
+    other value refused with a message.
+    """
+    import pytest
+    from gospl.tools.inputparser import ReadYaml
+
+    def parse(block):
+        r = ReadYaml.__new__(ReadYaml)
+        r.input = {"flexure": block}
+        r._readFlex()
+        return r
+
+    assert parse({"method": "fem"}).flex_solver == "mumps"
+    assert parse({"method": "fem", "solver": "SuperLU_dist"}).flex_solver == "superlu_dist"
+    with pytest.raises(ValueError, match="solver"):
+        parse({"method": "fem", "solver": "lu"})

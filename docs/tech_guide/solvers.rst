@@ -57,15 +57,29 @@ The implicit flow accumulation ``(I - W^T) q = b`` (water, sediment, solutes).
    * - Solver
      - Default
      - Alternatives and settings
+   * - drainage-order solve (``flowdag_``)
+     - ``fgmres`` + a shell preconditioner that inverts each rank's block
+       exactly by one pass in drainage order (no factorisation); used first
+       for every routing solve and the SPL matrix when no block has a cycle
+     - ``GOSPL_FLOW_DAG=0`` switches it off. 500k-node square, one rank,
+       s/step: dissected 0.954 (LU rescue) -> 0.823, noisy flat 4.08 -> 1.35;
+       routing solves equal to the iterative ones within ``rtol``; 1
+       iteration serially, ~1 per partition crossing in parallel.
    * - main routing (``flowacc_``)
-     - ``fgmres`` + ``bjacobi`` (ILU)
+     - ``fgmres`` + ``bjacobi`` (ILU), for blocks with a cycle
      - ``GOSPL_FLOW_KSP=richardson`` and ``GOSPL_FLOW_PC`` (environment
        variables) select the Krylov method and preconditioner; ``fgmres`` is
        the default because Richardson diverged partition-dependently on long
        drainage chains.
    * - exact rescue (``flowaccx_``)
      - block-Jacobi with exact LU blocks, used when the main solve fails
-       (sticky)
+       (sticky). Since November 2026 a routing solve whose residual has
+       fallen by less than 10 % over 120 iterations is stopped and handed to
+       the rescue at once, instead of after the main solve's 5000-iteration
+       budget: on long single-file drainage chains (a nearly flat, pre-filled
+       surface) ``fgmres`` with ILU stalls, and on a 500,000-node square the
+       first discharge solve took 63 s to hours before the rescue, against
+       about 1.5 s now.
      - ``GOSPL_FLOW_IDA_EXACT=1`` uses it from the start.
    * - bounded fallback (``flowaccfb_``)
      - ``richardson``, no preconditioner
@@ -148,10 +162,17 @@ Marine and lake deposition
      - Default
      - Alternatives and settings
    * - marine and lake diffusion (``marpicard_``)
-     - ``marineSolver: picard``: lagged-diffusivity backward Euler,
-       ``picardSub: 20`` sub-steps, ``picardIts: 2`` Picard iterations, each
-       a linear Richardson + ``bjacobi`` solve
-     - ``marineSolver: ts``: adaptive non-linear TS ``rosw`` (the default until
+     - ``marineSolver: picard``: lagged-diffusivity backward Euler, at most
+       ``picardSub: 20`` sub-steps (``ceil(D / picardDiff)``, ``picardDiff``
+       0.1, ``D`` the step's largest diffusion number), ``picardIts: 2``
+       Picard iterations, each linear system solved matrix-free by Jacobi
+       sweeps when diagonally dominant enough (contraction ``q < 0.5``; stop
+       when the error bound ``q/(1-q) max|dx|`` is below 1e-7 m), else
+       Richardson + ``bjacobi`` on the assembled matrix
+     - ``marineSolver: linear``: one sub-step and one iteration (a single
+       linear solve a step), about 3 % rms deposit error from one step on a
+       500k margin against 0.25 % with the default. ``marineSolver: ts``:
+       adaptive non-linear TS ``rosw`` (the default until
        November 2026). Tested on 189,497 nodes: ``picard`` with 20 sub-steps
        took 68 % of the ``ts`` step and its deposits were within 1.4 % rms of
        ``ts``; with 10 sub-steps 51 % and 9 %; 30 sub-steps and 3 iterations
@@ -159,12 +180,21 @@ Marine and lake deposition
        finer meshes scale ``picardSub`` by about ``(dx_old/dx_new)^2``. If
        ``ts`` gives up during a run, goSPL switches to ``picard``. ``picard``
        also limits each cell's export to its deposit, which ``ts`` does not.
+       Adaptive sub-steps (November 2026), 100k-node margin, one step against
+       40 sub-steps: ``picardDiff`` 0.05 (8 sub-steps) 0.08 % rms, 0.1 (4)
+       0.15 %, 0.2 (2) 0.25 %, 0.5 (1) 0.71 %; 20 fixed sub-steps 0.02 % at
+       about 2.7x the cost of the marine stage; 500k margin (D = 2): 0.1
+       0.07 % (20 sub-steps), 0.25 0.25 % (8, the default since 2026-11-28),
+       0.5 0.52 % (4), 1 0.91 % (2). ``picardDiff: 0`` restores the fixed
+       count. Jacobi vs the assembled KSP (November 2026, same
+       margin): Picard solver 0.34 -> 0.18 s a step, deposits within 4e-5 m
+       (the KSP's own tolerance), same partition differences.
    * - marine flow-direction smoothing (``marsmooth_``)
      - KSP Richardson + ``bjacobi``, cached
      - ``marsmooth_`` options.
    * - lithology and provenance columns in the marine diffusion
        (``provdiff_``)
-     - the operator of the bulk diffusion, ``picardSub`` backward-Euler
+     - the operator of the bulk diffusion, the same number of backward-Euler
        sub-steps, Richardson + ``bjacobi``
      - follows ``picardSub``.
    * - coupled marine deposition with ``Gmar > 0`` on a sphere
@@ -186,7 +216,15 @@ Flexure and orography
    * - flat flexure (``flexure: method: fem``, ``flexfem_``)
      - direct LU (serial) / MUMPS (parallel), factorised once
      - an iterative solver for meshes too large to factorise:
-       ``-flexfem_ksp_type gmres -flexfem_pc_type gamg``.
+       ``-flexfem_ksp_type gmres -flexfem_pc_type gamg``. MUMPS's parallel
+       factorisation is not reproducible from one run to the next (about
+       4e-9 m of deflection on 3 ranks, November 2026; a run with deposition
+       and thresholds can amplify that to metres within a few steps, as it
+       amplifies any round-off). For run-to-run reproducibility use
+       ``-flexfem_pc_factor_mat_solver_type superlu_dist`` (2e-13 m between
+       runs), at about 3x the flexure time and 1.3 GB more per rank on a
+       500k-node mesh on 4 ranks: ``flexure: solver: superlu_dist`` selects
+       it.
    * - global flexure (``method: global``)
      - spherical-harmonic solution on a regular grid (rank 0)
      -

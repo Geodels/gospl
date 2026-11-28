@@ -17,6 +17,7 @@ Class UnstMesh
    .. autosummary::
 
       ~UnstMesh.applyForces
+      ~UnstMesh.localToGlobal
       ~UnstMesh.applyTectonics
       ~UnstMesh.applyVerticalForcing
       ~UnstMesh.destroy_DMPlex
@@ -52,6 +53,7 @@ Public functions
 ---------------------
 
 .. automethod:: mesher.unstructuredmesh.UnstMesh.applyForces
+.. automethod:: mesher.unstructuredmesh.UnstMesh.localToGlobal
 .. automethod:: mesher.unstructuredmesh.UnstMesh.applyTectonics
 .. automethod:: mesher.unstructuredmesh.UnstMesh.applyVerticalForcing
 .. automethod:: mesher.unstructuredmesh.UnstMesh.destroy_DMPlex

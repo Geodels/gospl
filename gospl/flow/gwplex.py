@@ -109,7 +109,7 @@ class GWMesh(object):
                 self.hLocal.copy(result=self.headL)
             else:
                 self.headL.setArray(self.hLocal.getArray() - base)
-                self.dm.localToGlobal(self.headL, self.headG)
+                self.localToGlobal(self.headL, self.headG)
                 self.dm.globalToLocal(self.headG, self.headL)
             self.duriHL.set(0.0)
             self.duriHG.set(0.0)
@@ -428,9 +428,9 @@ class GWMesh(object):
                 rhs = hold + gwdt * R
                 rhs[seep] = z[seep]                               # pin h = z at seepage
                 self.headL.setArray(rhs)
-                self.dm.localToGlobal(self.headL, self.tmp)       # rhs (global)
+                self.localToGlobal(self.headL, self.tmp)       # rhs (global)
                 self.headL.setArray(hloc)
-                self.dm.localToGlobal(self.headL, self.headG)     # nonzero guess
+                self.localToGlobal(self.headL, self.headG)     # nonzero guess
                 ksp.setOperators(M, M)
                 ksp.solve(self.tmp, self.headG)
                 M.destroy()
@@ -466,7 +466,7 @@ class GWMesh(object):
             )
 
         self.headL.setArray(hloc)
-        self.dm.localToGlobal(self.headL, self.headG)
+        self.localToGlobal(self.headL, self.headG)
         # Water-table depth, BOUNDED by the aquifer thickness (z − z_bed): a water
         # table cannot sit below its aquifer base. Where the head drains below the
         # base (a dry aquifer — kept solvable by the `min_sat_thickness` floor on
@@ -499,7 +499,7 @@ class GWMesh(object):
         T = self.gwKsat * np.maximum(hloc - zbed, bmin)
         Lop = self._assembleDiffMatCSR(jacobiancoeff(hloc, T, zeroKp))  # pure L
         self.headL.setArray(hloc)
-        self.dm.localToGlobal(self.headL, self.headG)
+        self.localToGlobal(self.headL, self.headG)
         Lop.mult(self.headG, self.tmp)                     # tmp = L·h (global)
         Lop.destroy()
         self.dm.globalToLocal(self.tmp, self.headL)
@@ -507,7 +507,7 @@ class GWMesh(object):
         self.gwLakeFlux = -Lh * self.larea                 # >0 aquifer→surface
         # restore headG/headL to the head (tmp/headL were reused as scratch)
         self.headL.setArray(hloc)
-        self.dm.localToGlobal(self.headL, self.headG)
+        self.localToGlobal(self.headL, self.headG)
         return
 
     def _gwZbed(self, z):
@@ -564,7 +564,7 @@ class GWMesh(object):
         so this is a no-op there. Rank-local vectors; the round-trip is collective.
         """
         self.tmpL.setArray(np.ascontiguousarray(arr, dtype=np.float64))
-        self.dm.localToGlobal(self.tmpL, self.tmp)
+        self.localToGlobal(self.tmpL, self.tmp)
         self.dm.globalToLocal(self.tmp, self.tmpL)
         return self.tmpL.getArray().copy()
 
@@ -901,7 +901,7 @@ class GWMesh(object):
         duriH = np.clip(duriH, 0.0, Hmax)
 
         self.duriHL.setArray(duriH)
-        self.dm.localToGlobal(self.duriHL, self.duriHG)
+        self.localToGlobal(self.duriHL, self.duriHG)
         # Refresh the halo from the owners (localToGlobal INSERT took the owned
         # values; globalToLocal broadcasts them back) so the crust `duriH`, the
         # induration `duriF` and the armor `duriKarmor` are halo-consistent and the
@@ -1178,8 +1178,8 @@ class GWMesh(object):
         rhs = np.asarray(source, dtype=np.float64).copy()
         rhs[dmask] = dval[dmask]
         self.soluteL.setArray(rhs)
-        self.dm.localToGlobal(self.soluteL, self.tmp)     # rhs (global)
-        self.dm.localToGlobal(self.soluteL, self.soluteG)  # nonzero guess = rhs
+        self.localToGlobal(self.soluteL, self.tmp)     # rhs (global)
+        self.localToGlobal(self.soluteL, self.soluteG)  # nonzero guess = rhs
         self._soluteKSPSolve(M, self.tmp, self.soluteG)
         M.destroy()
         self.dm.globalToLocal(self.soluteG, self.soluteL)
@@ -1194,9 +1194,9 @@ class GWMesh(object):
         Collective (KSP).
         """
         self.soluteL.setArray(rhs)
-        self.dm.localToGlobal(self.soluteL, self.tmp)          # rhs (global)
+        self.localToGlobal(self.soluteL, self.tmp)          # rhs (global)
         self.soluteL.setArray(guess)
-        self.dm.localToGlobal(self.soluteL, self.soluteG)      # nonzero guess
+        self.localToGlobal(self.soluteL, self.soluteG)      # nonzero guess
         self._soluteKSPSolve(M, self.tmp, self.soluteG)
         self.dm.globalToLocal(self.soluteG, self.soluteL)
         return np.maximum(self.soluteL.getArray().copy(), 0.0)
@@ -1387,7 +1387,7 @@ class GWMesh(object):
 
         duriH = np.clip(duriH, 0.0, Hmax)
         self.duriHL.setArray(duriH)
-        self.dm.localToGlobal(self.duriHL, self.duriHG)
+        self.localToGlobal(self.duriHL, self.duriHG)
         # Refresh the halo from the owners so the crust / induration / armor are
         # halo-consistent (no partition seam in the outputs); see _updateDuricrust.
         self.dm.globalToLocal(self.duriHG, self.duriHL)
@@ -1475,15 +1475,15 @@ class GWMesh(object):
             if k == getattr(self, "_karstSp", None) and getattr(self, "_karstSolute", None) is not None:
                 src = src + self._karstSolute
             self.soluteL.setArray(src)
-            self.dm.localToGlobal(self.soluteL, self.tmp)
+            self.localToGlobal(self.soluteL, self.tmp)
             kappa = float(self.gwGeoRiverDecay[k])
             if kappa > 0.0:                           # in-transit first-order loss
                 M = self.fMati.copy()
                 M.shift(kappa)                        # (I − Wᵀ) + κ I
-                self._solve_KSP(False, M, self.tmp, self.riverSoluteG)
+                self._solve_KSP(False, M, self.tmp, self.riverSoluteG, dag=True)
                 M.destroy()
             else:                                     # conservative accumulation
-                self._solve_KSP(False, self.fMati, self.tmp, self.riverSoluteG)
+                self._solve_KSP(False, self.fMati, self.tmp, self.riverSoluteG, dag=True)
             self.dm.globalToLocal(self.riverSoluteG, self.riverSoluteL)
             Lk = np.maximum(self.riverSoluteL.getArray().copy(), 0.0)
             self.riverSoluteSp[:, k] = Lk

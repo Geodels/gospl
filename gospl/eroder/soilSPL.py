@@ -106,7 +106,7 @@ class soilSPL(object):
             loadData = np.load(self.soilFile)
             soilH = loadData[self.soilData]
             self.Lsoil.setArray(soilH[self.locIDs])
-            self.dm.localToGlobal(self.Lsoil, self.Gsoil)
+            self.localToGlobal(self.Lsoil, self.Gsoil)
         else:
             # Create an uniform soil thickness distribution
             self.Gsoil.set(self.cstSoilH)
@@ -164,7 +164,7 @@ class soilSPL(object):
             self.tmp.waxpy(-1.0, h, self.hOld)
             self.tmp1.pointwiseMult(self.tmp, self.areaGlobal)
             self.tmp1.scale(1. / self.dt)
-            self._solve_KSP(True, self.fMati, self.tmp1, self.tmp)
+            self._solve_KSP(True, self.fMati, self.tmp1, self.tmp, dag=True)
             self.dm.globalToLocal(self.tmp, self.tmpL)
             Qt = self.tmpL.getArray()
             Qt[Qt < 0.] = 0.
@@ -507,7 +507,7 @@ class soilSPL(object):
         ice = self._iceFrozenMask(self.hOldArray)
         nHsoil[ice] = self.Lsoil.getArray()[ice]
         self.Lsoil.setArray(nHsoil)
-        self.dm.localToGlobal(self.Lsoil, self.Gsoil)
+        self.localToGlobal(self.Lsoil, self.Gsoil)
 
         safe_garbage_cleanup()
 
@@ -546,7 +546,7 @@ class soilSPL(object):
             E[self.outletIDs] = 0.0
         E[self.lsink] = 0.0
         self.EbLocal.setArray(E)
-        self.dm.localToGlobal(self.EbLocal, self.Eb)
+        self.localToGlobal(self.EbLocal, self.Eb)
 
         if MPIrank == 0 and self.verbose:
             print(
@@ -647,7 +647,7 @@ class soilSPL(object):
         nHsoil[ice] = prevL[ice]
 
         self.Lsoil.setArray(nHsoil)
-        self.dm.localToGlobal(self.Lsoil, self.Gsoil)
+        self.localToGlobal(self.Lsoil, self.Gsoil)
 
         return
 
@@ -690,8 +690,10 @@ class soilSPL(object):
         add_rate = self.tmpL.getArray() / self.dt
         self.EbLocal.setArray(add_rate)
 
-        # Destroy flow matrices
-        self.fMati.destroy()
+        # Destroy flow matrices (with `domain: reuseflow` the sediment
+        # routing still needs fMati: `_getSedFlux` destroys it)
+        if self.nodep or not getattr(self, "reuseFlow", False):
+            self.fMati.destroy()
         self.fMat.destroy()
 
         if MPIrank == 0 and self.verbose:
@@ -861,19 +863,19 @@ class soilSPL(object):
                 gvol = lost * area / A
         h1[ids] -= lvol / area
         self.hl.setArray(h1)
-        self.dm.localToGlobal(self.hl, x)
+        self.localToGlobal(self.hl, x)
         self.hillDelivered += float(gvol.sum())
         if self.nodep:
             return
         rate = np.zeros(self.lpoints)
         rate[ids] = gvol / area / self.dt
         self.tmpL.setArray(rate)
-        self.dm.localToGlobal(self.tmpL, self.tmp1)
+        self.localToGlobal(self.tmpL, self.tmp1)
         self._hillDelivG.axpy(1.0, self.tmp1)
         if self._hillDelivFine is not None:
             # donors' surface fine fraction, weighted by their slope into c
             self.tmpL.setArray(1.0 - self._surfaceComposition())
-            self.dm.localToGlobal(self.tmpL, self.tmp1)
+            self.localToGlobal(self.tmpL, self.tmp1)
             self.dm.globalToLocal(self.tmp1, self.tmpL)
             ff = self.tmpL.getArray().copy()
             ngb = self.FVmesh_ngbID[ids, : self.maxnb]
@@ -926,7 +928,7 @@ class soilSPL(object):
 
         # Remove the soil thickness from the elevation
         self.hLocal.copy(result=self.hl)
-        self.dm.localToGlobal(self.hl, self.h)
+        self.localToGlobal(self.hl, self.h)
         self.gHbed.waxpy(-1.0, self.Gsoil, self.hGlobal)
         self.lHbed.waxpy(-1.0, self.Lsoil, self.hLocal)
 
@@ -1014,7 +1016,7 @@ class soilSPL(object):
         self.dm.globalToLocal(self.dh, self.tmpL)
         chgSoil = self.tmpL.getArray().copy()
         self.tmpL.setArray(chgSoil)
-        self.dm.localToGlobal(self.tmpL, self.tmp)
+        self.localToGlobal(self.tmpL, self.tmp)
 
         safe_garbage_cleanup()
 

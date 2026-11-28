@@ -105,7 +105,7 @@ class nlSPL(object):
         self.tmp.waxpy(-1.0, h, self.hOld)
         self.tmp1.pointwiseMult(self.tmp, self.areaGlobal)
         self.tmp1.scale(1. / self.dt)
-        self._solve_KSP(True, self.fMati, self.tmp1, self.tmp)
+        self._solve_KSP(True, self.fMati, self.tmp1, self.tmp, dag=True)
         self.dm.globalToLocal(self.tmp, self.tmpL)
         Qt = self.tmpL.getArray()
         Qt[Qt < 0.] = 0.
@@ -453,7 +453,7 @@ class nlSPL(object):
             E[self.outletIDs] = 0.0
         E[self.lsink] = 0.0
         self.EbLocal.setArray(E)
-        self.dm.localToGlobal(self.EbLocal, self.Eb)
+        self.localToGlobal(self.EbLocal, self.Eb)
 
         if MPIrank == 0 and self.verbose:
             print(
@@ -502,8 +502,10 @@ class nlSPL(object):
         add_rate = self.tmpL.getArray() / self.dt
         self.EbLocal.setArray(add_rate)
 
-        # Destroy flow matrices
-        self.fMati.destroy()
+        # Destroy flow matrices (with `domain: reuseflow` the sediment
+        # routing still needs fMati: `_getSedFlux` destroys it)
+        if self.nodep or not getattr(self, "reuseFlow", False):
+            self.fMati.destroy()
         self.fMat.destroy()
 
         if MPIrank == 0 and self.verbose:

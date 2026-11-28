@@ -26,6 +26,8 @@ Class FAMesh
 
       ~FAMesh._matrix_build
       ~FAMesh._matrix_build_diag
+      ~FAMesh._receiverMatrix
+      ~FAMesh._kspStallTest
       ~FAMesh._make_reasons
       ~FAMesh._solve_KSP2
       ~FAMesh._solve_KSP
@@ -59,6 +61,8 @@ Private functions
 
 .. automethod:: flow.flowplex.FAMesh._matrix_build
 .. automethod:: flow.flowplex.FAMesh._matrix_build_diag
+.. automethod:: flow.flowplex.FAMesh._receiverMatrix
+.. automethod:: flow.flowplex.FAMesh._kspStallTest
 .. automethod:: flow.flowplex.FAMesh._make_reasons
 .. automethod:: flow.flowplex.FAMesh._solve_KSP2
 .. automethod:: flow.flowplex.FAMesh._solve_KSP

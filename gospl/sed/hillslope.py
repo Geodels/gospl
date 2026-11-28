@@ -9,15 +9,28 @@ import numpy as np
 from mpi4py import MPI
 from time import process_time
 
-from gospl.tools.constants import MARINE_SMOOTH_N_LAND, MARINE_SMOOTH_N_SEA
+from gospl.tools.constants import JACOBI_ATOL, JACOBI_MAXIT, JACOBI_QMAX, MARINE_SMOOTH_N_LAND, MARINE_SMOOTH_N_SEA
 
 if "READTHEDOCS" not in os.environ:
     from gospl._fortran import sethillslopecoeff
     from gospl._fortran import hillslp_nl
     from gospl._fortran import cellslope
     from gospl._fortran import jacobiancoeff
+    from gospl._fortran import jacobidiff
+    from gospl._fortran import donordiff
 
 MPIrank = petsc4py.PETSc.COMM_WORLD.Get_rank()
+
+
+def _rowsum(a):
+    """Sum of each row of a 2-D array, the columns added in order. Unlike
+    ``a.sum(axis=1)`` the rounding does not depend on the number of rows
+    (NumPy picks its reduction order from the array shape), so a row gives
+    the same sum on any partition and in any subset of rows."""
+    s = a[:, 0].copy()
+    for k in range(1, a.shape[1]):
+        s += a[:, k]
+    return s
 
 
 class hillSLP(object):
@@ -152,7 +165,7 @@ class hillSLP(object):
             else:
                 S[:, l] = surf
             self.tmpL.setArray(S[:, l])
-            self.dm.localToGlobal(self.tmpL, self.tmp1)
+            self.localToGlobal(self.tmpL, self.tmp1)
             self.dm.globalToLocal(self.tmp1, self.tmpL)
             S[:, l] = self.tmpL.getArray()
         return S
@@ -398,7 +411,7 @@ class hillSLP(object):
         gain = np.maximum(d, 0.0)
         h[ids] += loss
         self.hLocal.setArray(h)
-        self.dm.localToGlobal(self.hLocal, self.hGlobal)
+        self.localToGlobal(self.hLocal, self.hGlobal)
         self.dm.globalToLocal(self.hGlobal, self.hLocal)
         self.hillDelivered += float((gain * self.larea[ids]).sum())
         self._chanIds = ids
@@ -409,7 +422,7 @@ class hillSLP(object):
             rate = np.zeros(self.lpoints)
             rate[ids] = self._chanRate
             self.tmpL.setArray(rate)
-            self.dm.localToGlobal(self.tmpL, self.tmp)
+            self.localToGlobal(self.tmpL, self.tmp)
             self._hillDelivG.axpy(1.0, self.tmp)
         return
 
@@ -444,7 +457,7 @@ class hillSLP(object):
 
         def sync(arr):
             self.tmpL.setArray(arr)
-            self.dm.localToGlobal(self.tmpL, self.tmp1)
+            self.localToGlobal(self.tmpL, self.tmp1)
             self.dm.globalToLocal(self.tmp1, self.tmpL)
             return self.tmpL.getArray().copy()
 
@@ -482,7 +495,7 @@ class hillSLP(object):
         full = np.zeros(self.lpoints)
         full[ids] = srate
         self.tmpL.setArray(full)
-        self.dm.localToGlobal(self.tmpL, self.tmp1)
+        self.localToGlobal(self.tmpL, self.tmp1)
         self._hillDelivG.axpy(1.0, self.tmp1)
         if dual:
             own_f = 1.0 - self._surfaceComposition()[ids]
@@ -549,28 +562,19 @@ class hillSLP(object):
         :return: the assembled PETSc matrix (caller owns / destroys it).
         """
 
-        diffMat = self._matrix_build_diag(coeffs[:, 0])
-        indptr = np.arange(0, self.lpoints + 1, dtype=petsc4py.PETSc.IntType)
+        # One CSR pass (FAMesh._receiverMatrix) instead of one matrix per
+        # neighbour summed with Mat.axpy: entries are summed in the same order
+        # (diagonal, then neighbour 1, 2, ...), zero entries redirected to the
+        # diagonal as before, so the matrix is identical (the 12 axpy's were
+        # 0.12 s a step on a 100k margin, rebuilt whenever the coast moves).
+        cols = self.FVmesh_ngbID[:, : self.maxnb].astype(np.int64).copy()
+        data = coeffs[:, 1 : 1 + self.maxnb]
+        zero = data == 0.0
+        cols[zero] = np.broadcast_to(
+            np.arange(self.lpoints)[:, None], cols.shape)[zero]
+        return self._receiverMatrix(coeffs[:, 0], cols, data)
 
-        for k in range(0, self.maxnb):
-            tmpMat = self._matrix_build()
-            indices = self.FVmesh_ngbID[:, k].copy()
-            data = coeffs[:, k + 1]
-            ids = np.nonzero(data == 0.0)
-            indices[ids] = ids
-            tmpMat.assemblyBegin()
-            tmpMat.setValuesLocalCSR(
-                indptr,
-                indices.astype(petsc4py.PETSc.IntType),
-                data,
-            )
-            tmpMat.assemblyEnd()
-            diffMat.axpy(1.0, tmpMat)
-            tmpMat.destroy()
-
-        return diffMat
-
-    def _donorDiffCoeffs(self, h, Cd, Cp=None, limit=None):
+    def _donorDiffCoeffs(self, h, Cd, Cp=None, limit=None, need_res=True):
         r"""
         Finite-volume operator of the deposit diffusion
         :math:`\nabla\cdot(C_d\nabla h)` with an **upslope (donor) face
@@ -602,22 +606,40 @@ class hillSLP(object):
             ``>= 0`` clip creates volume (rescale ~0.4-0.5 on a 10 km global
             run). Collective when given.
 
+        :arg need_res: compute the residual. Without it (and without ``Cp``)
+            the coefficients come from the Fortran ``donordiff``: the same
+            operations in the same order, so identical coefficients, ~2.5x
+            faster (the Picard solver builds up to 40 operators a step). Its
+            residual would differ by an ulp (the compiler fuses ``v*dz`` into
+            the sum), so it is not computed there (``None`` is returned).
+
         :return: ``coeffs`` (lpoints, 1+K) of ``L`` (col 0 diagonal, cols
             ``1..K`` the ``FVmesh_ngbID`` neighbours) and the residual
-            ``L h`` (lpoints).
+            ``L h`` (lpoints, or None without ``need_res``).
         """
 
         ngb = self.FVmesh_ngbID
         if self._fvFaceW is None:
             g = jacobiancoeff(h, np.ones(self.lpoints), np.zeros(self.lpoints))
             self._fvFaceW = -g[:, 1 : 1 + ngb.shape[1]]
-        W = self._fvFaceW
+        if Cp is None and not need_res:
+            return self._donorDiffCoeffsF(h, Cd, limit), None
+
+        # Rows with Cd == 0 have every face closed (`gate`), so their
+        # coefficients and residual are exact zeros: build the (rows, K)
+        # arrays on the rows with Cd > 0 only (the marine/lake cells). Row
+        # sums add the K columns in order (`_rowsum`): NumPy's `sum(axis=1)`
+        # changes its order with the array size, so the old sums depended on
+        # the number of local nodes (1-ulp, partition-dependent).
+        act = np.where(Cd > 0.0)[0]
+        W = self._fvFaceW[act]
+        ngb = ngb[act]
         valid = (W > 0.0) & (ngb >= 0)
         nn = np.where(valid, ngb, 0)
 
-        hk = h[:, None]
+        hk = h[act, None]
         hn = h[nn]
-        ck = Cd[:, None]
+        ck = Cd[act, None]
         cn = Cd[nn]
         gate = valid & (ck > 0.0) & (cn > 0.0)
         donor_k = (hk > hn) | ((hk == hn) & (ck >= cn))
@@ -626,7 +648,8 @@ class hillSLP(object):
         dz = hk - hn
         if limit is not None:
             avail, dtl = limit
-            out = dtl * np.where(donor_k, v * np.maximum(dz, 0.0), 0.0).sum(axis=1)
+            out = np.zeros(self.lpoints)
+            out[act] = dtl * _rowsum(np.where(donor_k, v * np.maximum(dz, 0.0), 0.0))
             R = np.ones(self.lpoints)
             over = out > avail
             R[over] = np.maximum(avail[over], 0.0) / out[over]
@@ -634,24 +657,65 @@ class hillSLP(object):
                 self._limL = self.hLocal.duplicate()
                 self._limG = self.hGlobal.duplicate()
             self._limL.setArray(R)
-            self.dm.localToGlobal(self._limL, self._limG)
+            self.localToGlobal(self._limL, self._limG)
             self.dm.globalToLocal(self._limG, self._limL)
             R = self._limL.getArray().copy()
-            v = v * np.where(donor_k, R[:, None], R[nn])
+            v = v * np.where(donor_k, R[act, None], R[nn])
 
         coeffs = np.zeros((self.lpoints, 1 + ngb.shape[1]))
-        coeffs[:, 0] = v.sum(axis=1)
-        coeffs[:, 1:] = -v
+        coeffs[act, 0] = _rowsum(v)
+        coeffs[act, 1:] = -v
         if Cp is not None:
             # d/dh of the donor's Cd(h) term: W * Cp_donor * (h_k - h_n).
             dflux = np.where(gate, W * dz, 0.0)
-            pk = Cp[:, None]
+            pk = Cp[act, None]
             pn = Cp[nn]
-            coeffs[:, 0] += np.where(donor_k, pk * dflux, 0.0).sum(axis=1)
-            coeffs[:, 1:] += np.where(donor_k, 0.0, pn * dflux)
-        res = (v * dz).sum(axis=1)
+            coeffs[act, 0] += _rowsum(np.where(donor_k, pk * dflux, 0.0))
+            coeffs[act, 1:] += np.where(donor_k, 0.0, pn * dflux)
+        res = np.zeros(self.lpoints)
+        res[act] = _rowsum(v * dz)
 
         return coeffs, res
+
+    def _donorDiffCoeffsF(self, h, Cd, limit=None):
+        """
+        Coefficients of ``_donorDiffCoeffs`` (no Jacobian term, no residual)
+        from the Fortran ``donordiff``: identical values. With ``limit`` the
+        first call gives each row's outflow, the limiter ``R`` is synced from
+        the owners to the ghosts as in the NumPy path (collective), and a
+        second call applies it.
+
+        :arg h: local surface (lpoints), halo-synced
+        :arg Cd: local diffusivity (lpoints)
+        :arg limit: optional ``(avail, dt)`` supply limiter
+        :return: ``coeffs`` (lpoints, 1+K)
+        """
+        if self._fvFaceW is None:
+            g = jacobiancoeff(h, np.ones(self.lpoints), np.zeros(self.lpoints))
+            self._fvFaceW = -g[:, 1 : 1 + self.FVmesh_ngbID.shape[1]]
+        if getattr(self, "_fvNgbT", None) is None:
+            # (faces, nodes) Fortran views of the row-major (nodes, faces)
+            # arrays: no copy, a node's faces are contiguous.
+            self._fvNgbT = np.ascontiguousarray(self.FVmesh_ngbID, dtype=np.int32).T
+            self._fvFaceWT = np.ascontiguousarray(self._fvFaceW).T
+        ones = np.ones(self.lpoints)
+        if limit is None:
+            coeffs, _ = donordiff(h, Cd, self._fvFaceWT, self._fvNgbT, ones, 0.0, 0)
+            return coeffs.T
+        avail, dtl = limit
+        _, out = donordiff(h, Cd, self._fvFaceWT, self._fvNgbT, ones, dtl, 0)
+        R = np.ones(self.lpoints)
+        over = out > avail
+        R[over] = np.maximum(avail[over], 0.0) / out[over]
+        if self._limG is None:
+            self._limL = self.hLocal.duplicate()
+            self._limG = self.hGlobal.duplicate()
+        self._limL.setArray(R)
+        self.localToGlobal(self._limL, self._limG)
+        self.dm.globalToLocal(self._limG, self._limL)
+        R = self._limL.getArray().copy()
+        coeffs, _ = donordiff(h, Cd, self._fvFaceWT, self._fvNgbT, R, dtl, 1)
+        return coeffs.T
 
     def _assembleDiffMatCSR(self, coeffs):
         """
@@ -664,9 +728,10 @@ class hillSLP(object):
         loop, used in the Picard hot loop (`_diffuseImplicitPicard`), which
         rebuilds the operator every iteration.
 
-        ``_buildDiffMat`` deliberately keeps the 12-axpy ``_assembleDiffMat`` so
-        the bit-faithful cached smoother / linear-hillslope operators (#457 /
-        #459) are not perturbed by a different floating-point summation order.
+        ``_assembleDiffMat`` (the cached smoother / linear-hillslope operators,
+        #457 / #459) is not this function: it sums each entry in the order of
+        the former per-neighbour axpy's (``FAMesh._receiverMatrix``), so those
+        operators stay bit-identical; this one uses ADD_VALUES.
 
         :arg coeffs: ``(lpoints, 1+maxnb)`` diagonal + neighbour coefficients.
 
@@ -960,7 +1025,7 @@ class hillSLP(object):
         else:
             ff = surf.copy()
         self._ffL.setArray(ff)
-        self.dm.localToGlobal(self._ffL, self._ffG)
+        self.localToGlobal(self._ffL, self._ffG)
         self.dm.globalToLocal(self._ffG, self._ffL)
         ff = self._ffL.getArray().copy()
 
@@ -1038,7 +1103,7 @@ class hillSLP(object):
         )
         for c in range(nC):
             self.tmpL.setArray(comp[:, c])
-            self.dm.localToGlobal(self.tmpL, self.tmp1)
+            self.localToGlobal(self.tmpL, self.tmp1)
             self.dm.globalToLocal(self.tmp1, self.tmpL)
             comp[:, c] = self.tmpL.getArray()
 
@@ -1302,7 +1367,7 @@ class hillSLP(object):
                 provThick = provThick * scale
 
         self.tmpL.setArray(ndepo)
-        self.dm.localToGlobal(self.tmpL, self.tmp)
+        self.localToGlobal(self.tmpL, self.tmp)
 
         if provThick is not None:
             self._diffuseProvTracers(ndepo, provThick)
@@ -1354,7 +1419,7 @@ class hillSLP(object):
 
         mask = self.seaID
         nC = provThick.shape[1]
-        nsub = int(getattr(self, "picardSub", 20))
+        nsub = self._picardSubsteps(mask, self.nlK)
         dt_sub = self.dt / nsub
 
         # Converged marine diffusivity at the post-diffusion deposit state,
@@ -1383,7 +1448,7 @@ class hillSLP(object):
         q = np.zeros((self.lpoints, nC), dtype=np.float64)
         for c in range(nC):
             self.tmpL.setArray(provThick[:, c])
-            self.dm.localToGlobal(self.tmpL, sol)        # h^start (sub-step RHS)
+            self.localToGlobal(self.tmpL, sol)        # h^start (sub-step RHS)
             for _ in range(nsub):
                 sol.copy(result=rhs)                     # BE: M sol = sol_prev
                 ksp.solve(rhs, sol)
@@ -1422,7 +1487,7 @@ class hillSLP(object):
 
         # Opt-in: lagged-diffusivity (Picard) linear solver instead of the
         # adaptive non-linear TS (see _diffuseImplicitPicard). Default 'ts'.
-        if getattr(self, "marineSolver", "ts") == "picard":
+        if getattr(self, "marineSolver", "ts") in ("picard", "linear"):
             return self._diffuseImplicitPicard(dh, mask, Cd_val, label=label)
 
         t0 = process_time()
@@ -1437,7 +1502,7 @@ class hillSLP(object):
 
         self.hl.setArray(dh)
         self.hl.axpy(1.0, self.hLocal)
-        self.dm.localToGlobal(self.hl, self.h)
+        self.localToGlobal(self.hl, self.h)
 
         # Cached TS (rosw IMEX) shared across all _diffuseImplicit callers.
         if self._ts_marine is None:
@@ -1493,7 +1558,7 @@ class hillSLP(object):
         # node margin, ~16 % more time. Guard:
         # benchmarks/test_marine_diffusion.py (depth invariance).
         self.tmpL.setArray(5.0e-3 + 1.0e-4 * np.abs(dh))
-        self.dm.localToGlobal(self.tmpL, self._ts_marine_atol)
+        self.localToGlobal(self.tmpL, self._ts_marine_atol)
         ts.setTolerances(rtol=0.0, atol=self._ts_marine_atol)
         ts.setTime(0.0)
         # Reset the step COUNTER too (setTime only resets the clock). The TS is
@@ -1566,6 +1631,102 @@ class hillSLP(object):
 
         return ndepo
 
+    def _diffuseJacobi(self, coeffs, bG, xG, xL):
+        """
+        Matrix-free solve of ``M x = b`` for a diagonally dominant
+        finite-volume diffusion operator given row by row (``coeffs``: column
+        0 the diagonal, ``1..K`` the ``FVmesh_ngbID`` neighbours), by Jacobi
+        sweeps (Fortran ``jacobidiff``) instead of an assembled PETSc matrix
+        and KSP (the Picard marine diffusion solves up to 40 such systems a
+        step).
+
+        Jacobi contracts the error by ``q = max_i sum_j |M_ij| / M_ii`` per
+        sweep (max norm), so after a sweep that changed ``x`` by at most
+        ``d`` the error is at most ``q/(1-q) d``: the sweeps stop when that
+        bound is below ``JACOBI_ATOL`` (metres; the KSP it replaces stopped at
+        a relative residual of 1e-8, ~3e-6 m a node on a 100k margin). Used
+        only when ``q < JACOBI_QMAX``; ``q`` and ``d`` are reduced over the
+        ranks, so every rank takes the same path and the same number of
+        sweeps. Rows without off-diagonal entries (land) are solved once;
+        the sweeps update the owned diffusing rows and sync the ghosts, so
+        the iterates do not depend on the partition. Collective.
+
+        :arg coeffs: ``(lpoints, 1+K)`` rows of ``M``
+        :arg bG: right-hand side (global Vec)
+        :arg xG: initial guess and solution (global Vec)
+        :arg xL: local work Vec of ``xG`` (overwritten)
+        :return: True if solved, False if ``q >= JACOBI_QMAX`` (nothing done)
+        """
+        diag = coeffs[:, 0]
+        own = self.inIDs == 1
+        off = np.abs(coeffs[:, 1:]).sum(axis=1)
+        ok = own & (diag != 0.0)
+        qloc = float((off[ok] / np.abs(diag[ok])).max()) if ok.any() else 0.0
+        q = MPI.COMM_WORLD.allreduce(qloc, op=MPI.MAX)
+        if q >= JACOBI_QMAX:
+            return False
+        if getattr(self, "_jacNgb", None) is None:
+            self._jacNgb = np.ascontiguousarray(self.FVmesh_ngbID, dtype=np.int32).T
+        cT = np.ascontiguousarray(coeffs).T
+        b = np.zeros(self.lpoints)
+        b[self.glIDs] = bG.getArray()
+        self.dm.globalToLocal(xG, xL)
+        x = xL.getArray().copy()
+        alone = ok & (off == 0.0)                   # identity-like rows: exact
+        x[alone] = b[alone] / diag[alone]
+        rows = np.where(ok & (off > 0.0))[0].astype(np.int32)
+        fac = q / (1.0 - q) if q > 0.0 else 0.0
+        nsw = 0
+        while True:
+            x, dloc = jacobidiff(cT, self._jacNgb, b, x, rows)
+            xG.setArray(x[self.glIDs])
+            self.dm.globalToLocal(xG, xL)
+            x = xL.getArray().copy()
+            nsw += 1
+            d = MPI.COMM_WORLD.allreduce(float(dloc), op=MPI.MAX)
+            if fac * d <= JACOBI_ATOL or nsw >= JACOBI_MAXIT:
+                break
+        self._jacobiSweeps = getattr(self, "_jacobiSweeps", 0) + nsw
+        return True
+
+    def _picardSubsteps(self, mask, Cd_val):
+        """
+        Number of backward-Euler sub-steps of the Picard marine/lake diffusion
+        (and of the provenance tracers that follow it) for this step.
+
+        With ``diffusion: picardDiff`` (a target diffusion number per
+        sub-step), the step's largest diffusion number over the diffusing
+        cells, ``D = (Cd_val + minDiff) * dt * max_i sum_j W_ij`` (``W`` the
+        finite-volume face weights, ``Cd_val + minDiff`` the largest possible
+        diffusivity), sets ``ceil(D / picardDiff)`` sub-steps, never more than
+        ``picardSub`` and at least 1. The maximum is reduced over the ranks
+        (collective), so every rank takes the same number. Without
+        ``picardDiff`` the count is ``picardSub``.
+
+        :arg mask: cells where the diffusion acts (indices or booleans)
+        :arg Cd_val: diffusion coefficient (m2/yr)
+        :return: number of sub-steps
+        """
+        if getattr(self, "marineSolver", "picard") == "linear":
+            return 1
+        nmax = max(1, int(getattr(self, "picardSub", 20)))
+        target = getattr(self, "picardDiff", None)
+        if not target:
+            return nmax
+        if self._fvFaceW is None:
+            g = jacobiancoeff(self.hLocal.getArray(), np.ones(self.lpoints),
+                              np.zeros(self.lpoints))
+            self._fvFaceW = -g[:, 1 : 1 + self.FVmesh_ngbID.shape[1]]
+        W = self._fvFaceW
+        S = np.where((W > 0.0) & (self.FVmesh_ngbID >= 0), W, 0.0).sum(axis=1)
+        m = np.zeros(self.lpoints, dtype=bool)
+        m[mask] = True
+        m &= self.inIDs == 1
+        local = float(S[m].max()) if m.any() else 0.0
+        smax = MPI.COMM_WORLD.allreduce(local, op=MPI.MAX)
+        D = (float(Cd_val) + self.minDiff) * smax * self.dt
+        return int(min(nmax, max(1, int(np.ceil(D / float(target))))))
+
     def _diffuseImplicitPicard(self, dh, mask, Cd_val, label="diffusion"):
         r"""
         Lagged-diffusivity (Picard) alternative to ``_diffuseImplicit`` for the
@@ -1597,8 +1758,15 @@ class hillSLP(object):
         """
 
         t0 = process_time()
-        nsub = int(getattr(self, "picardSub", 20))
+        nsub = self._picardSubsteps(mask, Cd_val)
+        self._picardNsub = nsub
         npic = int(getattr(self, "picardIts", 2))
+        if getattr(self, "marineSolver", "picard") == "linear":
+            # One backward-Euler step with the diffusivity frozen at the routed
+            # deposit: a single linear solve per goSPL step (FastScape-like
+            # cost); ~3 % rms deposit error from one step at a diffusion
+            # number of 2, against ~0.25 % with the default Picard.
+            nsub, npic = 1, 1
         dt_sub = self.dt / nsub
 
         Cd0 = np.zeros(self.lpoints)
@@ -1610,7 +1778,7 @@ class hillSLP(object):
         # Deposited surface h = bed + dh (global self.h, local self.hl).
         self.hl.setArray(dh)
         self.hl.axpy(1.0, self.hLocal)
-        self.dm.localToGlobal(self.hl, self.h)
+        self.localToGlobal(self.hl, self.h)
 
         if self._ksp_picard is None:
             self._ksp_picard = self._makeDiffusionKSP("marpicard_")
@@ -1634,14 +1802,16 @@ class hillSLP(object):
                 # Supply limit: no cell exports more than the deposit it
                 # held at the start of the sub-step.
                 nlC, _ = self._donorDiffCoeffs(
-                    hloc, Cd, limit=(np.maximum(hstart - zb, 0.0), dt_sub)
+                    hloc, Cd, limit=(np.maximum(hstart - zb, 0.0), dt_sub),
+                    need_res=False,
                 )
                 coeffs = dt_sub * nlC
                 coeffs[:, 0] += 1.0                # M = I + dt_sub * L
-                M = self._assembleDiffMatCSR(coeffs)
-                ksp.setOperators(M, M)
-                ksp.solve(self.tmp1, self.h)
-                M.destroy()
+                if not self._diffuseJacobi(coeffs, self.tmp1, self.h, self.hl):
+                    M = self._assembleDiffMatCSR(coeffs)
+                    ksp.setOperators(M, M)
+                    ksp.solve(self.tmp1, self.h)
+                    M.destroy()
                 nsolve += 1
 
         # Deposit thickness relative to the pre-deposition elevation.

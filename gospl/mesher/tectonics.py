@@ -81,7 +81,7 @@ class Tectonics(object):
             flag = np.zeros(self.lpoints)
             flag[self.advectBorders] = 1.0
             self.tmpL.setArray(flag)
-            self.dm.localToGlobal(self.tmpL, self.tmp1)
+            self.localToGlobal(self.tmpL, self.tmp1)
             self.dm.globalToLocal(self.tmp1, self.tmpL)
             self._advEdgeHalo = np.where(self.tmpL.getArray() > 0.5)[0]
             self.tmpL.set(0.0)
@@ -354,7 +354,7 @@ class Tectonics(object):
         # overshoot (excess == 0). Clobbering it here would leave the field as
         # the all-zero `diff` and zero the elevation on every no-overshoot step.
         self.tmpL.setArray(diff)
-        self.dm.localToGlobal(self.tmpL, self.tmp1)
+        self.localToGlobal(self.tmpL, self.tmp1)
         excess = self.tmp1.sum()
 
         if excess > 0.:
@@ -380,7 +380,7 @@ class Tectonics(object):
         synced copy); callers must not have live data in them.
         """
         self.tmpL.setArray(arr)
-        self.dm.localToGlobal(self.tmpL, self.tmp1)
+        self.localToGlobal(self.tmpL, self.tmp1)
         self.dm.globalToLocal(self.tmp1, self.tmpL)
         return self.tmpL.getArray().copy()
 
@@ -442,7 +442,7 @@ class Tectonics(object):
             u2 = np.clip(u2 - D * w / W, lo, hi)
 
         self.tmpL.setArray(u2)
-        self.dm.localToGlobal(self.tmpL, self.tmp)
+        self.localToGlobal(self.tmpL, self.tmp)
 
         return
 
@@ -524,7 +524,7 @@ class Tectonics(object):
         # Flexural isostasy (carried in the numpy `localFlex`; no edge reset).
         if self.flexOn:
             self.tmpL.setArray(self.localFlex)
-            self.dm.localToGlobal(self.tmpL, self.fiso)
+            self.localToGlobal(self.tmpL, self.fiso)
             self._advectField(self.fiso, iioe, nbOut)
             self.dm.globalToLocal(self.fiso, self.tmpL)
             self.localFlex = self.tmpL.getArray().copy()
@@ -536,7 +536,7 @@ class Tectonics(object):
             lsoil = self.Lsoil.getArray().copy()
             np.clip(lsoil, 0.0, self.soil_transition, out=lsoil)
             self.Lsoil.setArray(lsoil)
-            self.dm.localToGlobal(self.Lsoil, self.Gsoil)
+            self.localToGlobal(self.Lsoil, self.Gsoil)
 
         # Stratigraphic record (moved semi-Lagrangian, after the surface).
         # stratNb/stratStep are identical on every rank: collective-safe.
@@ -617,7 +617,7 @@ class Tectonics(object):
         arr[self._advEdgeHalo] = sentinel
         arr = fitedges(arr)
         lvec.setArray(arr)
-        self.dm.localToGlobal(lvec, gvec)
+        self.localToGlobal(lvec, gvec)
         # `fitedges` also re-extrapolated the GHOST edge nodes, each from its
         # truncated local neighbourhood (partition-dependent values). The
         # global Vec took only the owned values; bring them back to the ghosts
@@ -1111,7 +1111,7 @@ class Tectonics(object):
 
         # Fit simulated elevations to paleoelevation ones
         self.hLocal.setArray(hl)
-        self.dm.localToGlobal(self.hLocal, self.hGlobal)
+        self.localToGlobal(self.hLocal, self.hGlobal)
 
         if MPIrank == 0 and self.verbose:
             print(

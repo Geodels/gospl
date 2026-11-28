@@ -322,6 +322,11 @@ class ReadYaml(object):
                 pass
 
         self.nodep = domainDict.get("nodep", False)
+        # Route the sediment with the flow directions, depressions and
+        # discharge of the flow accumulation done before the incision,
+        # instead of a second flow accumulation on the eroded surface (opt-in,
+        # FastScape-like; 2026-11-28).
+        self.reuseFlow = bool(domainDict.get("reuseflow", False))
 
         npstrata = domainDict.get("npstrata")
         if npstrata is None:
@@ -616,18 +621,32 @@ class ReadYaml(object):
             # on a 190k-node margin picard with 20 sub-steps took 68 % of the
             # ts step and its deposits were within 1.4 % rms of ts (9 % with 10
             # sub-steps); its cost grows more slowly with the mesh, and it limits
-            # each cell's export to its deposit (ts does not).
+            # each cell's export to its deposit (ts does not). 'linear' (2026-11-28)
+            # = one backward-Euler solve a step, diffusivity frozen at the routed
+            # deposit (picard with 1 sub-step and 1 iteration; ~3 % rms).
             self.marineSolver = str(hillDict.get("marineSolver", "picard")).lower()
             self.picardSub = int(hillDict.get("picardSub", 20))
             self.picardIts = int(hillDict.get("picardIts", 2))
+            # Target diffusion number per Picard sub-step: the step's largest
+            # diffusion number over the diffusing cells sets the number of
+            # sub-steps (at most picardSub); 0 = always picardSub. Default 0.25
+            # (one-step deposit error ~0.25 % rms, 1 m max on 100 m deposits,
+            # on a 500k-node margin at a diffusion number of 2: 8 sub-steps
+            # instead of 20; 0.1 gave 0.07 %, 2026-11-28).
+            self.picardDiff = hillDict.get("picardDiff", 0.25)
             # Optional channel threshold (m3/yr): land cells whose discharge
             # reaches it are rivers, held fixed in the hillslope diffusion; the
             # material hillslopes deliver to them joins the routed river load
             # (hillslope._channelDiffusion). None: diffusion everywhere, as
             # before. With rain P, channelQ / P is a drainage area.
             self.hillChannelQ = hillDict.get("channelQ")
+            # Marine routing operator (smoothed, eps-filled seafloor, coast
+            # distance) rebuilt every N steps and reused in between (opt-in;
+            # 1 = every step, the default).
+            self.marineRouteEvery = hillDict.get("marineRouteEvery", 1)
         except KeyError:
             self.hillChannelQ = None
+            self.marineRouteEvery = 1
             self.nlK = 10.0
             self.clinSlp = 1.0e-6
             self.Gmar = 0.
@@ -640,13 +659,26 @@ class ReadYaml(object):
             self.marineSolver = "picard"
             self.picardSub = 20
             self.picardIts = 2
+            self.picardDiff = 0.25
 
         self.clinSlp = max(1.0e-6, self.clinSlp)
         self.nl_pit_inlet_bias = min(1.0, max(0.0, self.nl_pit_inlet_bias))
-        if self.marineSolver not in ("ts", "picard"):
+        if self.marineSolver not in ("ts", "picard", "linear"):
             self.marineSolver = "picard"
         self.picardSub = max(1, self.picardSub)
         self.picardIts = max(1, self.picardIts)
+        if self.picardDiff is not None:
+            self.picardDiff = float(self.picardDiff)
+            if self.picardDiff < 0.0:
+                raise ValueError("diffusion: picardDiff must be >= 0 (a diffusion "
+                                 "number per sub-step, e.g. 0.1; 0 = always picardSub).")
+            if self.picardDiff == 0.0:
+                self.picardDiff = None
+        if int(self.marineRouteEvery) != self.marineRouteEvery or self.marineRouteEvery < 1:
+            raise ValueError(
+                "diffusion: marineRouteEvery must be a whole number of steps >= 1"
+            )
+        self.marineRouteEvery = int(self.marineRouteEvery)
         if self.hillChannelQ is not None:
             self.hillChannelQ = float(self.hillChannelQ)
             if self.hillChannelQ <= 0.0:
@@ -2559,11 +2591,21 @@ class ReadYaml(object):
             self.flex_eet = flexDict.get("thick", 10000.0)
             self.flex_rhos = flexDict.get("rhoc", 2300.0)
             self.young = flexDict.get("young", 65e9)
+            # Parallel direct solver of the 'fem' flexure (several ranks):
+            # 'mumps' (default) or 'superlu_dist', reproducible from one run to
+            # the next (2e-13 m vs 4e-9 m of deflection on 3 ranks) at ~3x the
+            # flexure time and ~1.3 GB more per rank on 500k nodes (2026-11-28).
+            self.flex_solver = str(flexDict.get("solver", "mumps")).lower()
+            if self.flex_solver not in ("mumps", "superlu_dist"):
+                raise ValueError(
+                    "flexure: solver must be 'mumps' or 'superlu_dist' (got %r)."
+                    % self.flex_solver)
 
         except KeyError:
             self.flexOn = False
             self.flex_method = 'fem'
             self.flexMethodSet = False
+            self.flex_solver = "mumps"
 
         self._extraFlex()
 

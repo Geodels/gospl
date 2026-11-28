@@ -1,6 +1,6 @@
 # River incision / SPL eroders (gospl/eroder/)
 
-Read before editing `SPL.py`, `nlSPL.py` or `soilSPL.py`. All three must use the `i`-suffix drainage arrays (`rcvIDi`, `wghtVali`, `fMati`, ...) and keep `Eb` in the thickness-rate convention (root `AGENTS.md`).
+Read before editing `SPL.py`, `nlSPL.py` or `soilSPL.py`. All three must use the `i`-suffix drainage arrays (`rcvIDi`, `wghtVali`, `fMati`, ...) and keep `Eb` in the thickness-rate convention (root `AGENTS.md`). Each destroys `fMati` at its end, except with `domain: reuseflow` and deposition on: there is no second flow accumulation, so `sedplex._getSedFlux` reads it and destroys it (a destroyed `fMati` segfaulted in the DAG preconditioner).
 
 This file is part of the goSPL agent guide. Read the root `AGENTS.md` first; it holds
 the rules that apply everywhere (MPI contract, solver lifecycles, scratch Vecs,

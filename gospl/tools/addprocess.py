@@ -549,7 +549,7 @@ class GridProcess(object):
         if len(self._flexDirNodes) > 0:
             qloc[self._flexDirNodes] = 0.0
         self.tmpL.setArray(qloc)
-        self.dm.localToGlobal(self.tmpL, self.tmp)       # self.tmp = q (global)
+        self.localToGlobal(self.tmpL, self.tmp)       # self.tmp = q (global)
 
         sol = self.hGlobal.duplicate()
         self._flexKSP.solve(self.tmp, sol)
@@ -592,7 +592,7 @@ class GridProcess(object):
         # A = Lm·diag(D)·Lm + Δρg·I (biharmonic + elastic foundation).
         Dvec = self.hGlobal.duplicate()
         self.tmpL.setArray(D)
-        self.dm.localToGlobal(self.tmpL, Dvec)
+        self.localToGlobal(self.tmpL, Dvec)
         LmD = Lm.copy()
         LmD.diagonalScale(R=Dvec)                        # Lm·diag(D)
         A = LmD.matMult(Lm)                              # Lm·diag(D)·Lm
@@ -651,7 +651,9 @@ class GridProcess(object):
         pc = ksp.getPC()
         pc.setType("lu")
         if MPIsize > 1:
-            pc.setFactorSolverType("mumps")              # parallel direct solve
+            # parallel direct solve: MUMPS (default) or SuperLU_dist (flexure:
+            # solver), the latter reproducible from one run to the next
+            pc.setFactorSolverType(getattr(self, "flex_solver", "mumps"))
         ksp.setFromOptions()
         ksp.setUp()
         pc.setReusePreconditioner(True)                  # keep the factor across steps
@@ -692,7 +694,7 @@ class GridProcess(object):
             tmpFlex = self._cmptFlexFEM(local_dZ)
             self.localFlex += tmpFlex
             self.hLocal.setArray(hl + tmpFlex)
-            self.dm.localToGlobal(self.hLocal, self.hGlobal)
+            self.localToGlobal(self.hLocal, self.hGlobal)
             if MPIrank == 0 and self.verbose:
                 print(
                     "Compute Flexural Isostasy [fem] (%0.02f seconds)"
@@ -727,7 +729,7 @@ class GridProcess(object):
 
         # Update elevation
         self.hLocal.setArray(hl + tmpFlex)
-        self.dm.localToGlobal(self.hLocal, self.hGlobal)
+        self.localToGlobal(self.hLocal, self.hGlobal)
 
         if MPIrank == 0 and self.verbose:
             print(
@@ -962,7 +964,7 @@ class GridProcess(object):
         src *= self.oro_cw
         src[self._oroInflow] = 0.0
         self.tmpL.setArray(src)
-        self.dm.localToGlobal(self.tmpL, self.tmp)
+        self.localToGlobal(self.tmpL, self.tmp)
 
         # Cloud water: Ac q_c = S
         self._oroSolve(self._oroAc, self.tmp, self._oroQc)
@@ -974,7 +976,7 @@ class GridProcess(object):
         arr = self.tmpL.getArray()
         arr[self._oroInflow] = 0.0
         self.tmpL.setArray(arr)
-        self.dm.localToGlobal(self.tmpL, self.tmp1)
+        self.localToGlobal(self.tmpL, self.tmp1)
         self._oroSolve(self._oroAf, self.tmp1, self._oroQs)
 
         # Precipitation P = q_s/τf; convert to the goSPL rainfall units (mirrors

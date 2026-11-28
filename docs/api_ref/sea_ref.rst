@@ -18,6 +18,7 @@ Class SEAMesh
    .. autosummary::
 
       ~SEAMesh.seaChange
+      ~SEAMesh._marineInput
 
    .. rubric:: Private Methods
 
@@ -28,6 +29,7 @@ Class SEAMesh
       ~SEAMesh._matOcean
       ~SEAMesh._depMarineSystem
       ~SEAMesh._distOcean
+      ~SEAMesh._distOceanSweep
       ~SEAMesh._marineFineFraction
       ~SEAMesh._marineProvFraction
       ~SEAMesh._gravFloodFraction
@@ -57,6 +59,7 @@ Public functions
 ---------------------
 
 .. automethod:: sed.seaplex.SEAMesh.seaChange
+.. automethod:: sed.seaplex.SEAMesh._marineInput
 
 
 Private functions
@@ -67,6 +70,7 @@ Private functions
 .. automethod:: sed.seaplex.SEAMesh._matOcean
 .. automethod:: sed.seaplex.SEAMesh._depMarineSystem
 .. automethod:: sed.seaplex.SEAMesh._distOcean
+.. automethod:: sed.seaplex.SEAMesh._distOceanSweep
 .. automethod:: sed.seaplex.SEAMesh._marineFineFraction
 .. automethod:: sed.seaplex.SEAMesh._marineProvFraction
 .. automethod:: sed.seaplex.SEAMesh._gravFloodFraction

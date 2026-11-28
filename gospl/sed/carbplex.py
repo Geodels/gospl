@@ -192,7 +192,7 @@ class CarbMesh(object):
             self._ksp_plume = ksp
         self._ksp_plume.setOperators(self._plumeMat, self._plumeMat)
         self.tmpL.setArray(q)
-        self.dm.localToGlobal(self.tmpL, self.tmp)
+        self.localToGlobal(self.tmpL, self.tmp)
         self.tmp1.set(0.0)
         self._ksp_plume.solve(self.tmp, self.tmp1)
         self.dm.globalToLocal(self.tmp1, self.tmpL)
@@ -362,7 +362,7 @@ class CarbMesh(object):
             self._ksp_clay = ksp
         self._ksp_clay.setOperators(self._clayMat, self._clayMat)
         self.tmpL.setArray(np.where(land, 1.0, 0.0))
-        self.dm.localToGlobal(self.tmpL, self.tmp)
+        self.localToGlobal(self.tmpL, self.tmp)
         self.tmp1.set(0.0)
         self._ksp_clay.solve(self.tmp, self.tmp1)
         if self._ksp_clay.getConvergedReason() < 0 and MPIrank == 0:
@@ -487,7 +487,7 @@ class CarbMesh(object):
         self.pelDep = depo / self.dt
 
         self.tmpL.setArray(depo)
-        self.dm.localToGlobal(self.tmpL, self.tmp)
+        self.localToGlobal(self.tmpL, self.tmp)
         self.cumED.axpy(1.0, self.tmp)
         self.hGlobal.axpy(1.0, self.tmp)
         self.dm.globalToLocal(self.cumED, self.cumEDLocal)
@@ -507,7 +507,7 @@ class CarbMesh(object):
                 self.litShare[0] = np.divide(k, depo, out=np.zeros_like(depo),
                                              where=depo > 0.0)
             self.tmpL.setArray(depo)
-            self.dm.localToGlobal(self.tmpL, self.tmp)
+            self.localToGlobal(self.tmpL, self.tmp)
             self._deposeMarineProv()
             self.depoFineFrac = ff
             if sh is not None:
@@ -553,7 +553,7 @@ class CarbMesh(object):
         """
         self._carbBuildOp()
         self.tmpL.setArray(rhs)
-        self.dm.localToGlobal(self.tmpL, self.tmp)
+        self.localToGlobal(self.tmpL, self.tmp)
         self.tmp1.set(0.0)
         self._ksp_carb.solve(self.tmp, self.tmp1)
         if self._ksp_carb.getConvergedReason() < 0 and MPIrank == 0:
@@ -574,7 +574,7 @@ class CarbMesh(object):
         """
         self._carbBuildOp()
         self.tmpL.setArray(h)
-        self.dm.localToGlobal(self.tmpL, self.tmp)
+        self.localToGlobal(self.tmpL, self.tmp)
         self._carbMat.mult(self.tmp, self.tmp1)
         self.tmp1.axpy(-1.0, self.tmp)                        # A h - h
         self.dm.globalToLocal(self.tmp1, self.tmpL)
@@ -739,7 +739,7 @@ class CarbMesh(object):
         # Framework: built in place, recorded as `reef`.
         if "reef" in self.carbLit:
             self.tmpL.setArray(frame)
-            self.dm.localToGlobal(self.tmpL, self.tmp)
+            self.localToGlobal(self.tmpL, self.tmp)
             self.cumED.axpy(1.0, self.tmp)
             self.hGlobal.axpy(1.0, self.tmp)
             self.dm.globalToLocal(self.cumED, self.cumEDLocal)
@@ -751,7 +751,7 @@ class CarbMesh(object):
             self.litShare[:] = 0.0
             self.litShare[self.carbLit["reef"]][:] = 1.0
             self.tmpL.setArray(frame)
-            self.dm.localToGlobal(self.tmpL, self.tmp)
+            self.localToGlobal(self.tmpL, self.tmp)
             self._deposeMarineProv()
             self.depoFineFrac, self.litShare = ff, sh
 
@@ -856,13 +856,13 @@ class CarbMesh(object):
         d = np.clip(self._karstRate() * self.dt, 0.0, k["max"])
         # halo: the owners' demand on the ghosts
         self.tmpL.setArray(d)
-        self.dm.localToGlobal(self.tmpL, self.tmp)
+        self.localToGlobal(self.tmpL, self.tmp)
         self.dm.globalToLocal(self.tmp, self.tmpL)
         d = self.tmpL.getArray().copy()
         removed, solid = self.dissolveStrat(d, k["lit"], k["cover"])
 
         self.tmpL.setArray(-removed)
-        self.dm.localToGlobal(self.tmpL, self.tmp)
+        self.localToGlobal(self.tmpL, self.tmp)
         self.cumED.axpy(1.0, self.tmp)
         self.hGlobal.axpy(1.0, self.tmp)
         self.dm.globalToLocal(self.cumED, self.cumEDLocal)

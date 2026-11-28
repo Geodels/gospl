@@ -776,7 +776,7 @@ def _fresh_flow_ksps(m):
     """The cached flow KSPs were set up on the model's mesh-sized matrix; a
     standalone system of another size needs fresh ones (destroy_DMPlex skips
     the None attributes at teardown)."""
-    for name in ("_ksp_main", "_ksp_fallback", "_ksp_exact"):
+    for name in ("_ksp_main", "_ksp_fallback", "_ksp_exact", "_ksp_dag"):
         k = getattr(m, name, None)
         if k is not None:
             k.destroy()
@@ -796,6 +796,7 @@ def test_long_chain_routing_solve_rescued_exactly(minimal_model):
     if MPI.COMM_WORLD.Get_size() > 1:
         pytest.skip("serial standalone matrix")
     m = minimal_model
+    m._dag_on = False          # the ILU primary + rescue path (cyclic blocks)
     assert m._ida_exact is False, "fresh model must start on the primary solver"
     _fresh_flow_ksps(m)
     A, b, x, exact = _chain_flow_system(3000)
@@ -810,9 +811,127 @@ def test_long_chain_routing_solve_rescued_exactly(minimal_model):
         b.copy(result=x)
         m._solve_KSP(True, A, b, x, fatal=False, seed=True)
         assert np.allclose(x.getArray(), exact, rtol=1e-6)
-        assert m._ksp_exact.getIterationNumber() <= 2
+        assert m._ksp_exact_last.getIterationNumber() <= 2
     finally:
         A.destroy(); b.destroy(); x.destroy()
+
+
+def test_stalled_primary_hands_over_to_exact_rescue(minimal_model):
+    """
+    Protects: flowplex._kspStallTest. On a long drainage chain fgmres(30) +
+    ILU in mesh order stalls; the fatal discharge solve kept grinding its whole
+    5000-iteration budget before the exact rescue (hours on a pre-filled
+    500k-node surface, 2026-11-28). The stall test must stop the primary
+    within about STALL_WINDOW iterations, and the rescue must solve it.
+    """
+    from mpi4py import MPI
+    from gospl.tools.constants import STALL_WINDOW
+
+    if MPI.COMM_WORLD.Get_size() > 1:
+        pytest.skip("serial standalone matrix")
+    m = minimal_model
+    m._dag_on = False          # the ILU primary + rescue path (cyclic blocks)
+    m._ida_exact = False
+    _fresh_flow_ksps(m)
+    A, b, x, exact = _chain_flow_system(20000)
+    try:
+        m._solve_KSP(True, A, b, x, fatal=True, seed=True)
+        its = m._ksp_main.getIterationNumber()
+        assert its <= STALL_WINDOW + 30, (
+            "the stalled primary ran %d iterations before the rescue" % its)
+        assert m._ida_exact is True, "the stall must hand over to the exact rescue"
+        assert np.allclose(x.getArray(), exact, rtol=1e-6)
+    finally:
+        A.destroy(); b.destroy(); x.destroy()
+
+
+def test_drainage_order_primary_solves_long_chain(minimal_model):
+    """
+    Protects: flowplex._DAGBlockPC (docs/DESIGN_DAG_SOLVER.md, D2). With the
+    drainage-order solve as the primary, a long permuted chain (which the ILU
+    primary stalls on) is solved exactly in one or two iterations, without the
+    ILU primary and without turning on the sticky LU rescue.
+    """
+    from mpi4py import MPI
+
+    if MPI.COMM_WORLD.Get_size() > 1:
+        pytest.skip("serial standalone matrix")
+    m = minimal_model
+    m._dag_on = True
+    m._ida_exact = False
+    _fresh_flow_ksps(m)
+    A, b, x, exact = _chain_flow_system(20000)
+    try:
+        m._solve_KSP(True, A, b, x, fatal=True, seed=True)
+        assert np.allclose(x.getArray(), exact, rtol=1e-10)
+        assert m._ksp_dag is not None and m._ksp_dag.getIterationNumber() <= 2
+        assert m._ksp_main is None or m._ksp_main.getIterationNumber() == 0
+        assert m._ida_exact is False
+    finally:
+        A.destroy(); b.destroy(); x.destroy()
+
+
+def test_drainage_order_detects_a_cycle():
+    """
+    Protects: fortran dagorder/dagsweep. A drainage tree is ordered completely
+    and swept exactly; a 2-cycle leaves rows unordered (the caller then keeps
+    the LU / ILU path).
+    """
+    import scipy.sparse as sp
+    from gospl._fortran import dagorder, dagsweep
+
+    n = 2000
+    rng = np.random.default_rng(3)
+    rcv = np.minimum(np.arange(n) + 1 + rng.integers(0, 5, n), n - 1)
+    rcv[-1] = n - 1
+    W = sp.csr_matrix((np.where(rcv != np.arange(n), 0.5 + 0.5 * rng.random(n), 0.0),
+                       (np.arange(n), rcv)), shape=(n, n))
+    perm = rng.permutation(n)
+    A = (sp.identity(n, format="csr") - W.T).tocsr()[perm][:, perm]
+    A.sort_indices()
+    b = rng.random(n)
+    ia, ja = A.indptr.astype(np.int32), A.indices.astype(np.int32)
+    order, nord = dagorder(ia, ja, A.data)
+    assert nord == n
+    x = dagsweep(ia, ja, A.data, order, nord, b)
+    assert np.allclose(A @ x, b, rtol=1e-12, atol=1e-12)
+    C = A.tolil()
+    C[0, 1] = -0.5
+    C[1, 0] = -0.5
+    C = C.tocsr()
+    C.sort_indices()
+    _, nord2 = dagorder(C.indptr.astype(np.int32), C.indices.astype(np.int32), C.data)
+    assert nord2 < n
+
+
+def test_stall_test_only_stops_stagnating_routing_solves(minimal_model):
+    """
+    Protects: flowplex._kspStallTest. A converging residual is never stopped,
+    a stagnating one is stopped once STALL_WINDOW iterations show less than a
+    (1 - STALL_FACTOR) reduction, and nothing is stopped when the test is off
+    (non-routing solves).
+    """
+    from gospl.tools.constants import STALL_WINDOW
+    from gospl.flow.flowplex import STALL_REASON
+
+    m = minimal_model
+
+    def run(res, on=True):
+        m._stall_on, m._stall_hist, m._stalled = on, {}, False
+        for its, r in enumerate(res):
+            reason = m._kspStallTest(None, its, r)
+            if reason:
+                m._stall_on = False
+                return its, reason
+        m._stall_on = False
+        return None, 0
+
+    conv = [1.0e6 * 0.98 ** k for k in range(3 * STALL_WINDOW)]
+    assert run(conv) == (None, 0)
+    flat = [1.0e6 * (1.0 - 1.0e-4 * k) for k in range(3 * STALL_WINDOW)]
+    assert run(flat) == (STALL_WINDOW, STALL_REASON)
+    assert m._stalled is True
+    assert run(flat, on=False) == (None, 0)
 
 
 def test_sediment_routing_solve_rescued_not_zeroed(minimal_model):

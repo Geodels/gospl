@@ -873,23 +873,23 @@ class WriteMesh(object):
             raise ValueError("Restart file is missing...")
         with h5py.File(h5file, "r") as hf:
             self.hLocal.setArray(np.array(hf["/elev"])[:, 0])
-            self.dm.localToGlobal(self.hLocal, self.hGlobal)
+            self.localToGlobal(self.hLocal, self.hGlobal)
             self.cumEDLocal.setArray(np.array(hf["/erodep"])[:, 0])
-            self.dm.localToGlobal(self.cumEDLocal, self.cumED)
+            self.localToGlobal(self.cumEDLocal, self.cumED)
             self.vSedLocal.setArray(np.array(hf["/sedLoad"])[:, 0])
-            self.dm.localToGlobal(self.vSedLocal, self.vSed)
+            self.localToGlobal(self.vSedLocal, self.vSed)
             # Restart-safe restore of the fine sediment load (dual lithology).
             # Older single-fraction outputs have no /sedLoadF; the field is
             # recomputed each step in _getSedFlux anyway, so a missing dataset
             # just leaves the init zeros.
             if self.stratLith and "/sedLoadF" in hf:
                 self.vSedFLocal.setArray(np.array(hf["/sedLoadF"])[:, 0])
-                self.dm.localToGlobal(self.vSedFLocal, self.vSedF)
+                self.localToGlobal(self.vSedFLocal, self.vSedF)
             self.EbLocal.setArray(np.array(hf["/EDrate"])[:, 0])
-            self.dm.localToGlobal(self.EbLocal, self.Eb)
+            self.localToGlobal(self.EbLocal, self.Eb)
             self.FAL.setArray(np.array(hf["/FA"])[:, 0])
             self.fillFAL.setArray(np.array(hf["/fillFA"])[:, 0])
-            self.dm.localToGlobal(self.FAL, self.FAG)
+            self.localToGlobal(self.FAL, self.FAG)
             self.elems = MPIcomm.gather(len(self.lcells[:, 0]), root=0)
             self.nodes = MPIcomm.gather(len(self.lcoords[:, 0]), root=0)
 
@@ -931,7 +931,7 @@ class WriteMesh(object):
                     self.Lsoil.setArray(np.array(hf["/soilH"])[:, 0])
                 else:
                     self.Lsoil.set(0.)
-                self.dm.localToGlobal(self.Lsoil, self.Gsoil)
+                self.localToGlobal(self.Lsoil, self.Gsoil)
 
             # Groundwater / duricrust state is model memory (the water table and
             # the crust integrate over My), so restore it like cumED/soilH. A run
@@ -942,7 +942,7 @@ class WriteMesh(object):
                     self.marineSolute[:] = np.array(hf["/marineSolute"], dtype=np.float64)
                 if "/wtable" in hf:
                     self.headL.setArray(np.array(hf["/wtable"])[:, 0])
-                    self.dm.localToGlobal(self.headL, self.headG)
+                    self.localToGlobal(self.headL, self.headG)
                     z = self.hLocal.getArray()
                     # Bounded by the aquifer thickness (see _solveHead).
                     self.wtDepth = np.clip(
@@ -951,7 +951,7 @@ class WriteMesh(object):
                     )
                 if getattr(self, "duriOn", False) and "/duricrust" in hf:
                     self.duriHL.setArray(np.array(hf["/duricrust"])[:, 0])
-                    self.dm.localToGlobal(self.duriHL, self.duriHG)
+                    self.localToGlobal(self.duriHL, self.duriHG)
                     # Rebuild the induration / armor multiplier from duriH.
                     self.duriF = self.duriHL.getArray() / float(self.duriMaxThick)
                     self.duriKarmor = 1.0 - self.duriArmorMax * self.duriF

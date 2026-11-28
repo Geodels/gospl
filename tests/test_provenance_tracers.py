@@ -382,6 +382,8 @@ def test_provenance_compaction_rescale():
     m.z0s = 2000.0
     m.dm = _StubDM()
     m.hLocal = _StubVec(np.zeros(n))          # surface at z = 0
+    # Model.localToGlobal lives on UnstMesh, which this stub does not mix in
+    m.localToGlobal = lambda lv, gv, addv=None: m.dm.localToGlobal(lv, gv)
     m.hGlobal = _StubVec(np.zeros(n))
 
     # Thick layers (2000 m each) => deep burial => strong compaction.

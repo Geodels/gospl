@@ -69,14 +69,15 @@ class SPL(object):
         Kbr *= self.dt * (PA ** self.spl_m)
         Kbr[self.seaID] = 0.0
 
-        # Initialise matrices...
-        eMat = self.iMat.copy()
+        # Erosion matrix: diagonal 1 + sum_k c_k, off-diagonal -c_k in the
+        # column of receiver k, with c_k = Kbr * limiter_k / dist_k * w_k.
+        # Assembled in one CSR pass (FAMesh._receiverMatrix); the diagonal
+        # is summed in the order of the former per-direction axpy's.
         wght = self.wghtVali.copy()
-        indptr = np.arange(0, self.lpoints + 1, dtype=petsc4py.PETSc.IntType)
-        nodes = indptr[:-1]
+        nodes = np.arange(self.lpoints)
         wght[self.seaID, :] = 0.0
-
-        # Define erosion coefficients
+        diag = np.ones(self.lpoints)
+        offv = np.zeros((self.lpoints, self.flowDir))
         for k in range(0, self.flowDir):
 
             # Define erosion limiter to prevent formation of flat
@@ -90,22 +91,11 @@ class SPL(object):
                 out=np.zeros_like(PA),
                 where=self.distRcvi[:, k] != 0,
             )
-
-            tmpMat = self._matrix_build()
             data = np.multiply(data, -wght[:, k])
-            data[self.rcvIDi[:, k].astype(petsc4py.PETSc.IntType) == nodes] = 0.0
-            tmpMat.assemblyBegin()
-            tmpMat.setValuesLocalCSR(
-                indptr,
-                self.rcvIDi[:, k].astype(petsc4py.PETSc.IntType),
-                data,
-            )
-            tmpMat.assemblyEnd()
-            eMat.axpy(1.0, tmpMat)
-            tmpMat.destroy()
-            tmpMat = self._matrix_build_diag(data)
-            eMat.axpy(-1.0, tmpMat)
-            tmpMat.destroy()
+            data[self.rcvIDi[:, k].astype(np.int64) == nodes] = 0.0
+            offv[:, k] = data
+            diag = diag - data
+        eMat = self._receiverMatrix(diag, self.rcvIDi[:, : self.flowDir], offv)
 
         if self.memclear:
             del dh, limiter, wght, data
@@ -167,7 +157,7 @@ class SPL(object):
 
         # Create nested vectors
         self.tmpL.setArray(1. - self.fDep)
-        self.dm.localToGlobal(self.tmpL, self.tmp)
+        self.localToGlobal(self.tmpL, self.tmp)
         self.tmp.pointwiseMult(self.tmp, self.hOld)
         self.tmp1.pointwiseMult(self.hOld, self.areaGlobal)
         self.tmp1.scale(1. / self.dt)
@@ -319,7 +309,7 @@ class SPL(object):
             eMat.mult(self.hOld, self.tmp1)
             self.tmp1.aypx(-1.0, self.hOld)
             self.tmp.set(0.0)
-            self._solve_KSP(False, eMat, self.tmp1, self.tmp)
+            self._solve_KSP(False, eMat, self.tmp1, self.tmp, dag=True)
             self.hOld.copy(result=self.stepED)
             self.stepED.axpy(1.0, self.tmp)
             eMat.destroy()
@@ -399,7 +389,7 @@ class SPL(object):
             E[self.outletIDs] = 0.0
         E[self.lsink] = 0.0
         self.EbLocal.setArray(E)
-        self.dm.localToGlobal(self.EbLocal, self.Eb)
+        self.localToGlobal(self.EbLocal, self.Eb)
 
         if self.memclear:
             del PA, hOldArray, E
@@ -442,7 +432,7 @@ class SPL(object):
         abr = abr + self._glacialLateralErosion()
         abr[self.seaID] = 0.0
         self.tmpL.setArray(-abr)                 # incision (negative), local
-        self.dm.localToGlobal(self.tmpL, self.tmp)
+        self.localToGlobal(self.tmpL, self.tmp)
         self.Eb.axpy(1.0, self.tmp)              # Eb += (-abrasion)
         self.dm.globalToLocal(self.Eb, self.EbLocal)
         return
@@ -488,8 +478,10 @@ class SPL(object):
         add_rate = self.tmpL.getArray() / self.dt
         self.EbLocal.setArray(add_rate)
 
-        # Destroy flow matrices
-        self.fMati.destroy()
+        # Destroy flow matrices (with `domain: reuseflow` the sediment
+        # routing still needs fMati: `_getSedFlux` destroys it)
+        if self.nodep or not getattr(self, "reuseFlow", False):
+            self.fMati.destroy()
         self.fMat.destroy()
 
         if MPIrank == 0 and self.verbose:

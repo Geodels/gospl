@@ -14,7 +14,7 @@ module meshparams
   integer, dimension(:), allocatable :: FVnNb           ! Number of vertex neighbors
   integer, dimension(:), allocatable :: FVgnNb           ! Number of global vertex neighbors
   integer, dimension(:,:), allocatable :: FVnID          ! Index of vertex neighbors
-  integer, dimension(:,:), allocatable :: FVgnID          ! Index of global vertex neighbors
+  integer, dimension(:,:), allocatable :: FVgnID          ! Index of global vertex neighbors (neighbour, vertex)
   integer, dimension(:,:), allocatable :: FVnIDfNb         ! Index of vertex neighbors connected face nb  
   double precision, dimension(:), allocatable :: FVarea    ! Voronoi area
   double precision, dimension(:,:), allocatable :: FVeLgt   ! Length btw vertex
@@ -99,6 +99,12 @@ module meshparams
     procedure :: wpush
   end type
   type (wgraph) :: graph
+  ! Hash index of the watershed graph: slot -> position in graph%buf (0 =
+  ! empty), keyed on the pair (w1, w2); open addressing, linear probing,
+  ! power-of-two size. Rebuilt from graph%buf when invalid (after a wpop).
+  integer, dimension(:), allocatable :: whash
+  integer :: whsize = 0
+  logical :: whvalid = .false.
 
   ! Definition of priority queue functions
   ! The priority is based on the mesh elevation
@@ -188,29 +194,84 @@ module meshparams
       res = this%buf(1)
       this%buf(1) = this%buf(this%n)
       this%n = this%n - 1
+      whvalid = .false.
     end function wpop
+
+    ! Hash slot of a watershed pair (power-of-two table).
+    integer function whslot(w1, w2)
+      integer, intent(in) :: w1, w2
+      integer(kind=8) :: key
+      key = int(w1, 8) * 2654435761_8 + int(w2, 8) * 40503_8
+      whslot = int(iand(key, int(whsize - 1, 8))) + 1
+    end function whslot
+
+    ! Position of the pair (w1, w2) in graph%buf, 0 if absent.
+    integer function wfind(this, w1, w2)
+      class(wgraph), intent(in) :: this
+      integer, intent(in) :: w1, w2
+      integer :: h, k
+      wfind = 0
+      h = whslot(w1, w2)
+      do
+        k = whash(h)
+        if(k == 0) return
+        if(this%buf(k)%w1 == w1 .and. this%buf(k)%w2 == w2)then
+          wfind = k
+          return
+        endif
+        h = h + 1
+        if(h > whsize) h = 1
+      enddo
+    end function wfind
+
+    ! Rebuild the hash index of graph%buf(1:n) with at least `req` slots.
+    subroutine wrehash(this, req)
+      class(wgraph), intent(in) :: this
+      integer, intent(in) :: req
+      integer :: k, h
+      whsize = 1024
+      do while(whsize < req)
+        whsize = 2 * whsize
+      enddo
+      if(allocated(whash)) deallocate(whash)
+      allocate(whash(whsize))
+      whash = 0
+      do k = 1, this%n
+        h = whslot(this%buf(k)%w1, this%buf(k)%w2)
+        do while(whash(h) /= 0)
+          h = h + 1
+          if(h > whsize) h = 1
+        enddo
+        whash(h) = k
+      enddo
+      whvalid = .true.
+    end subroutine wrehash
     ! Pushes new values in the  watershed graph
     subroutine wpush(this, w1, w2, Z, id)
+      ! A pair already in the graph keeps its position and takes the new
+      ! (Z, id) only for a strictly lower Z; a new pair is appended. The
+      ! pair is found through the hash index (`whash`) instead of a scan of
+      ! the whole graph (quadratic in the number of watershed pairs: most of
+      ! fill_tile's time on a dissected 500k mesh). Same result and order.
       class(wgraph), intent(inout) :: this
       double precision :: Z
-      integer  :: w1, w2, id, k
+      integer  :: w1, w2, id, k, h
       type(wnode)  :: x
       type(wnode), allocatable  :: tmp(:)
       logical :: add
       if (.not.allocated(this%buf)) allocate(this%buf(1))
+      if (.not. whvalid) call wrehash(this, 4 * max(this%n, 1))
       add = .True.
-      lp: do k = 1, this%n
+      k = wfind(this, w1, w2)
+      if(k > 0)then
         x = this%buf(k)
-        if(w1 == x%w1 .and. w2 == x%w2)then
-          if(Z < x%Z)then
-            x%Z = Z
-            x%id = id
-            this%buf(k) = x
-          endif
-          add = .False.
-          exit lp
+        if(Z < x%Z)then
+          x%Z = Z
+          x%id = id
+          this%buf(k) = x
         endif
-      enddo lp
+        add = .False.
+      endif
       if(add .or. this%n == 0)then
         x%Z = Z
         x%id = id
@@ -223,6 +284,16 @@ module meshparams
           call move_alloc(tmp, this%buf)
         end if
         this%buf(this%n) = x
+        if(2 * this%n > whsize)then
+          call wrehash(this, 4 * this%n)
+        else
+          h = whslot(w1, w2)
+          do while(whash(h) /= 0)
+            h = h + 1
+            if(h > whsize) h = 1
+          enddo
+          whash(h) = this%n
+        endif
       endif
     end subroutine wpush
 
@@ -1654,10 +1725,11 @@ subroutine mfdreceivers(nRcv, exp, elev, sl, gid, rcv, dist, wgt, nb)
   double precision, intent(out) :: dist(nb,nRcv)
   double precision, intent(out) :: wgt(nb,nRcv)
 
-  integer :: k, n, p, kk
+  integer :: k, n, p, kk, pb, cnt
   double precision :: slp(12),dst(12),val,slope(12)
-  double precision :: e, fexp
+  double precision :: e, fexp, lv, b1, b2, dz
   integer :: id(12), pos(12)
+  logical :: done
 
   rcv = -1
   dist = 0.
@@ -1682,6 +1754,52 @@ subroutine mfdreceivers(nRcv, exp, elev, sl, gid, rcv, dist, wgt, nb)
         fexp = 1.0
       endif
       ! fexp = exp
+      ! Single flow direction: the receiver is the neighbour with the largest
+      ! dz**fexp / L and its weight is exactly 1. Rank on the logarithm
+      ! fexp*log(dz) - log(L) (one log instead of a pow per neighbour). When
+      ! the two best are within 1e-9 (relative) of each other, or dz**fexp
+      ! could underflow, the exact path below decides, with its gid
+      ! tie-break, so the receivers are the same bit for bit.
+      done = .false.
+      if(nRcv == 1)then
+        cnt = 0
+        pb = 0
+        b1 = -huge(1.d0)
+        b2 = -huge(1.d0)
+        done = .true.
+        do p = 1, FVnNb(k)
+          n = FVnID(k,p)+1
+          if(n>0 .and. FVeLgt(k,p)>0.)then
+            dz = elev(k) - elev(n)
+            if(dz>0.)then
+              lv = fexp * log(dz)
+              if(lv < -700.d0)then
+                done = .false.
+              endif
+              lv = lv - log(FVeLgt(k,p))
+              cnt = cnt + 1
+              if(lv > b1)then
+                b2 = b1
+                b1 = lv
+                pb = p
+              elseif(lv > b2)then
+                b2 = lv
+              endif
+            endif
+          endif
+        enddo
+        if(cnt >= 2 .and. b1 - b2 < 1.d-9) done = .false.
+        if(done)then
+          if(cnt == 0)then
+            rcv(k,1) = k-1
+          else
+            rcv(k,1) = FVnID(k,pb)
+            dist(k,1) = FVeLgt(k,pb)
+            wgt(k,1) = 1.d0
+          endif
+        endif
+      endif
+      if(done) cycle
       slp = 0.
       id = 0
       val = 0.
@@ -2626,6 +2744,8 @@ end subroutine sort_ids
 subroutine globalngbhs(nt, cells, nover, n)
 !*****************************************************************************
 ! Build the global vertex-neighbour table (FVgnNb/FVgnID) walked by epsfill.
+! FVgnID is stored (neighbour, vertex) so a vertex's neighbours are contiguous
+! (epsfill walks them in its inner loop; 2026-11-28).
 !
 ! The table is fixed at maxngbhs slots per vertex, so a vertex of higher degree
 ! cannot be stored. The excess connections are DROPPED (never written past the
@@ -2653,7 +2773,7 @@ subroutine globalngbhs(nt, cells, nover, n)
   ! Define mesh parameters
   if(allocated(FVgnID)) deallocate(FVgnID)
   if(allocated(FVgnNb)) deallocate(FVgnNb)
-  allocate(FVgnID(nt,maxngbhs))
+  allocate(FVgnID(maxngbhs,nt))
   allocate(FVgnNb(nt))
 
   FVgnID = -1
@@ -2675,7 +2795,7 @@ subroutine globalngbhs(nt, cells, nover, n)
 
         newngb = .True.
         do k = 1, min(FVgnNb(nid), maxngbhs)
-          if(FVgnID(nid,k) == ngb) newngb = .False.
+          if(FVgnID(k,nid) == ngb) newngb = .False.
         enddo
 
         if(newngb)then
@@ -2683,7 +2803,7 @@ subroutine globalngbhs(nt, cells, nover, n)
           FVgnNb(nid) = nb
           ! Out of slots: drop the connection rather than writing past the end
           ! of FVgnID. The count still grows so the overflow can be reported.
-          if(nb <= maxngbhs) FVgnID(nid, nb) = ngb
+          if(nb <= maxngbhs) FVgnID(nb, nid) = ngb
         endif
 
       enddo
@@ -2726,7 +2846,7 @@ subroutine epsfill(sl, elev, fillz, nb)
     if(fillz(i)<sl)then
       flag(i) = .True.
       lp: do k = 1, FVgnNb(i)
-        c = FVgnID(i,k)
+        c = FVgnID(k,i)
         if(c>0)then
           if(fillz(c)>=sl)then
             call priorityqueue%PQpush(fillz(i), i)
@@ -2742,7 +2862,7 @@ subroutine epsfill(sl, elev, fillz, nb)
     ptID = priorityqueue%PQpop()
     i = ptID%id
     do k = 1, FVgnNb(i)
-      c = FVgnID(i,k)
+      c = FVgnID(k,i)
       if(c>0)then
         if(.not.flag(c))then
           flag(c) = .True.
@@ -3083,3 +3203,387 @@ subroutine filllabel(sl, elev, ngbid, fillz, labels, nb)
   return
 
 end subroutine filllabel
+
+subroutine dagorder(ia, ja, aa, order, nord, n, nnz)
+!*****************************************************************************
+! Drainage order of a sparse matrix whose off-diagonal graph is acyclic
+! (docs/DESIGN_DAG_SOLVER.md): row r can be solved once every row j of its
+! non-zero off-diagonal entries a(r,j) is (Kahn's algorithm). The matrix is in
+! CSR form with 0-based row pointers `ia` and column indices `ja` (as SciPy and
+! PETSc give them). Zero-valued entries are not dependencies.
+!
+! order: 0-based row ids in solving order (first `nord` entries, -1 after).
+! nord:  number of rows ordered; nord < n means a cycle (rows left out).
+
+  implicit none
+
+  integer :: n
+  integer :: nnz
+  integer,intent(in) :: ia(n+1)
+  integer,intent(in) :: ja(nnz)
+  double precision,intent(in) :: aa(nnz)
+  integer,intent(out) :: order(n)
+  integer,intent(out) :: nord
+
+  integer :: r, j, k, p, head, tail
+  integer, dimension(:), allocatable :: deg, tptr, tfill, tlist
+
+  allocate(deg(n), tptr(n+1), tfill(n), tlist(max(nnz,1)))
+  deg = 0
+  tfill = 0
+  ! Dependencies of each row, and how many rows wait for each column.
+  do r = 1, n
+    do k = ia(r)+1, ia(r+1)
+      j = ja(k) + 1
+      if(j /= r .and. j >= 1 .and. j <= n .and. aa(k) /= 0.d0)then
+        deg(r) = deg(r) + 1
+        tfill(j) = tfill(j) + 1
+      endif
+    enddo
+  enddo
+  ! Counting sort: tlist(tptr(j):tptr(j+1)-1) = rows waiting for row j.
+  tptr(1) = 1
+  do j = 1, n
+    tptr(j+1) = tptr(j) + tfill(j)
+  enddo
+  tfill = 0
+  do r = 1, n
+    do k = ia(r)+1, ia(r+1)
+      j = ja(k) + 1
+      if(j /= r .and. j >= 1 .and. j <= n .and. aa(k) /= 0.d0)then
+        tlist(tptr(j)+tfill(j)) = r
+        tfill(j) = tfill(j) + 1
+      endif
+    enddo
+  enddo
+  ! FIFO queue held in `order`.
+  order = -1
+  tail = 0
+  do r = 1, n
+    if(deg(r) == 0)then
+      tail = tail + 1
+      order(tail) = r
+    endif
+  enddo
+  head = 1
+  do while(head <= tail)
+    j = order(head)
+    head = head + 1
+    do p = tptr(j), tptr(j+1)-1
+      r = tlist(p)
+      deg(r) = deg(r) - 1
+      if(deg(r) == 0)then
+        tail = tail + 1
+        order(tail) = r
+      endif
+    enddo
+  enddo
+  nord = tail
+  do p = 1, nord
+    order(p) = order(p) - 1
+  enddo
+  deallocate(deg, tptr, tfill, tlist)
+
+  return
+
+end subroutine dagorder
+
+subroutine dagsweep(ia, ja, aa, order, nord, b, x, n, nnz)
+!*****************************************************************************
+! Solve A x = b in one pass along `order` (from dagorder): row r gives
+! x(r) = (b(r) - sum_{j /= r} a(r,j) x(j)) / sum a(r,r). Exact when the
+! off-diagonal graph is acyclic (nord = n). Rows left out by a cycle get
+! b(r) / a(r,r) (the caller does not use this path on a cyclic block).
+
+  implicit none
+
+  integer :: n
+  integer :: nnz
+  integer :: nord
+  integer,intent(in) :: ia(n+1)
+  integer,intent(in) :: ja(nnz)
+  double precision,intent(in) :: aa(nnz)
+  integer,intent(in) :: order(n)
+  double precision,intent(in) :: b(n)
+  double precision,intent(out) :: x(n)
+
+  integer :: r, j, k, p
+  double precision :: s, d
+  logical, dimension(:), allocatable :: done
+
+  allocate(done(n))
+  done = .false.
+  x = 0.d0
+  do p = 1, min(nord, n)
+    r = order(p) + 1
+    s = b(r)
+    d = 0.d0
+    do k = ia(r)+1, ia(r+1)
+      j = ja(k) + 1
+      if(j == r)then
+        d = d + aa(k)
+      elseif(j >= 1 .and. j <= n)then
+        s = s - aa(k) * x(j)
+      endif
+    enddo
+    if(d /= 0.d0)then
+      x(r) = s / d
+    endif
+    done(r) = .true.
+  enddo
+  do r = 1, n
+    if(.not. done(r))then
+      d = 0.d0
+      do k = ia(r)+1, ia(r+1)
+        if(ja(k)+1 == r) d = d + aa(k)
+      enddo
+      if(d /= 0.d0) x(r) = b(r) / d
+    endif
+  enddo
+  deallocate(done)
+
+  return
+
+end subroutine dagsweep
+
+subroutine jacobidiff(c, ngb, b, x, rows, xn, dmax, n, k, m)
+!*****************************************************************************
+! One Jacobi sweep of M x = b for a finite-volume stencil matrix given row by
+! row (hillslope._diffuseJacobi): c(1,i) the diagonal, c(1+j,i) the entry of
+! neighbour ngb(j,i) (0-based, -1 padding). Arrays are (faces, nodes), the
+! NumPy (nodes, faces) row-major layout. Only the listed rows (0-based owned
+! rows with off-diagonal entries) are updated,
+!   xn(i) = (b(i) - sum_j c(1+j,i) x(ngb(j,i))) / c(1,i),
+! the faces added in order; the others keep x. dmax = max |xn - x| over them.
+
+  implicit none
+
+  integer :: n, k, m
+  double precision, intent(in) :: c(k+1,n), b(n), x(n)
+  integer, intent(in) :: ngb(k,n), rows(m)
+  double precision, intent(out) :: xn(n), dmax
+
+  integer :: p, i, j, nb
+  double precision :: s
+
+  xn = x
+  dmax = 0.d0
+  do p = 1, m
+    i = rows(p) + 1
+    s = b(i)
+    do j = 1, k
+      nb = ngb(j,i)
+      if(nb >= 0 .and. c(1+j,i) /= 0.d0)then
+        s = s - c(1+j,i) * x(nb+1)
+      endif
+    enddo
+    xn(i) = s / c(1,i)
+    dmax = max(dmax, abs(xn(i) - x(i)))
+  enddo
+
+  return
+
+end subroutine jacobidiff
+
+subroutine donordiff(h, cd, w, ngb, rlim, dtl, uselim, coeffs, outf, n, k)
+!*****************************************************************************
+! Coefficients of the deposit diffusion with an upslope (donor) face
+! diffusivity (hillslope._donorDiffCoeffs without the Jacobian term and the
+! residual): the same operations, in the same order, as the NumPy code, so
+! the coefficients are identical. Rows with cd <= 0 (or NaN) are zero.
+! Arrays are (faces, nodes), the NumPy (nodes, faces) row-major layout.
+!
+! For row i and face j: valid = w(j,i) > 0 and ngb(j,i) >= 0; the neighbour
+! is ngb(j,i) when valid, else node 0 (NumPy `np.where(valid, ngb, 0)`);
+! gate = valid, cd(i) > 0, cd(nb) > 0; donor = h(i) > h(nb) or (h(i) == h(nb)
+! and cd(i) >= cd(nb)); v = gate ? (donor ? cd(i) : cd(nb)) * w : 0.
+! outf(i) = dtl * sum_j (donor ? v * max(dz, 0) : 0), the supply limiter's
+! outflow. With uselim, v is scaled by rlim(i) (donor) or rlim(nb).
+! coeffs(1,i) = sum_j v, coeffs(1+j,i) = -v; sums add the faces in order.
+
+  implicit none
+
+  integer :: n, k
+  double precision, intent(in) :: h(n), cd(n), w(k,n), rlim(n)
+  integer, intent(in) :: ngb(k,n)
+  double precision, intent(in) :: dtl
+  integer, intent(in) :: uselim
+  double precision, intent(out) :: coeffs(k+1,n), outf(n)
+
+  integer :: i, j, nb(k)
+  logical :: valid, gate, donor(k)
+  double precision :: v(k), dz, s, so, t
+
+  coeffs = 0.d0
+  outf = 0.d0
+  do i = 1, n
+    if(.not. (cd(i) > 0.d0)) cycle
+    so = 0.d0
+    do j = 1, k
+      valid = (w(j,i) > 0.d0) .and. (ngb(j,i) >= 0)
+      if(valid)then
+        nb(j) = ngb(j,i) + 1
+      else
+        nb(j) = 1
+      endif
+      gate = valid .and. (cd(i) > 0.d0) .and. (cd(nb(j)) > 0.d0)
+      donor(j) = (h(i) > h(nb(j))) .or. ((h(i) == h(nb(j))) .and. (cd(i) >= cd(nb(j))))
+      if(gate)then
+        if(donor(j))then
+          v(j) = cd(i) * w(j,i)
+        else
+          v(j) = cd(nb(j)) * w(j,i)
+        endif
+      else
+        v(j) = 0.d0
+      endif
+      dz = h(i) - h(nb(j))
+      if(donor(j))then
+        t = v(j) * max(dz, 0.d0)
+      else
+        t = 0.d0
+      endif
+      if(j == 1)then
+        so = t
+      else
+        so = so + t
+      endif
+    enddo
+    outf(i) = dtl * so
+    if(uselim == 1)then
+      do j = 1, k
+        if(donor(j))then
+          v(j) = v(j) * rlim(i)
+        else
+          v(j) = v(j) * rlim(nb(j))
+        endif
+      enddo
+    endif
+    s = v(1)
+    do j = 2, k
+      s = s + v(j)
+    enddo
+    coeffs(1,i) = s
+    do j = 1, k
+      coeffs(1+j,i) = -v(j)
+    enddo
+  enddo
+
+  return
+
+end subroutine donordiff
+
+subroutine oceansweep(ia, ja, aa, order, nord, init, cap, ext, issink, isout, dep, out, n, nnz)
+!*****************************************************************************
+! Marine sediment cascade in one pass along the drainage order
+! (seaplex._distOceanSweep): the converged result of the iterative cascade of
+! seaplex._distOcean. The cascade matrix (rows = receivers, entries a(r,j) =
+! the share of donor j's outflow reaching r) is given as the rank's diagonal
+! block in CSR form (0-based ia/ja), `order` from dagorder (donors first).
+! For row r, the arrival is ext(r) (from donors on other ranks) plus
+! sum_j a(r,j) out(j); then
+!   outlet: dep = 0, out = 0 (leaves the domain);
+!   terminal sink: dep = init + arrival, out = 0;
+!   other: dep = min(arrival, cap), out = init + arrival - dep.
+
+  implicit none
+
+  integer :: n, nnz, nord
+  integer, intent(in) :: ia(n+1), ja(nnz), order(n), issink(n), isout(n)
+  double precision, intent(in) :: aa(nnz), init(n), cap(n), ext(n)
+  double precision, intent(out) :: dep(n), out(n)
+
+  integer :: p, r, k, j
+  double precision :: arr
+
+  dep = 0.d0
+  out = 0.d0
+  do p = 1, min(nord, n)
+    r = order(p) + 1
+    arr = ext(r)
+    do k = ia(r)+1, ia(r+1)
+      j = ja(k) + 1
+      if(j /= r .and. j >= 1 .and. j <= n) arr = arr + aa(k) * out(j)
+    enddo
+    if(isout(r) == 1)then
+      dep(r) = 0.d0
+      out(r) = 0.d0
+    elseif(issink(r) == 1)then
+      dep(r) = init(r) + arr
+      out(r) = 0.d0
+    else
+      dep(r) = min(arr, cap(r))
+      out(r) = init(r) + arr - dep(r)
+    endif
+  enddo
+
+  return
+
+end subroutine oceansweep
+
+subroutine sedsweep(ia, ja, aa, order, nord, ext, extf, fst, fstf, cap, arr, arrf, &
+                    dep, depf, out, outf, n, nnz)
+!*****************************************************************************
+! Continental sediment cascade through depressions in one pass along the
+! drainage order (sedplex._distributeSedimentSweep). Rows are the rank's
+! owned nodes followed by one capacity node per depression; the matrix
+! (CSR, 0-based) holds a(r,j) = share of j's outflow reaching r, `order`
+! from dagorder (donors first). For row r the arrival is
+!   arr(r) = ext(r) + sum_j a(r,j) out(j)
+! (and the same for the fine part arrf with outf). A row keeps
+! dep = min(arr, cap) (cap = 0 except on the depression nodes) and passes
+! out = arr - dep. Within what it keeps, the fine part settles last (coarse
+! first), first for the part fst/fstf of ext (the load of the depression's
+! own catchment), then for the rest, as the rounds of the iterative cascade.
+
+  implicit none
+
+  integer :: n, nnz, nord
+  integer, intent(in) :: ia(n+1), ja(nnz), order(n)
+  double precision, intent(in) :: aa(nnz), ext(n), extf(n), fst(n), fstf(n), cap(n)
+  double precision, intent(out) :: arr(n), arrf(n), dep(n), depf(n)
+  double precision, intent(out) :: out(n), outf(n)
+
+  integer :: p, r, k, j
+  double precision :: a, af, b, bf, d1, d2, c1, c2
+
+  arr = 0.d0
+  arrf = 0.d0
+  dep = 0.d0
+  depf = 0.d0
+  out = 0.d0
+  outf = 0.d0
+  do p = 1, min(nord, n)
+    r = order(p) + 1
+    a = ext(r)
+    af = extf(r)
+    do k = ia(r)+1, ia(r+1)
+      j = ja(k) + 1
+      if(j /= r .and. j >= 1 .and. j <= n)then
+        a = a + aa(k) * out(j)
+        af = af + aa(k) * outf(j)
+      endif
+    enddo
+    af = min(max(af, 0.d0), a)
+    arr(r) = a
+    arrf(r) = af
+    if(cap(r) > 0.d0)then
+      b = min(max(fst(r), 0.d0), a)
+      bf = min(max(fstf(r), 0.d0), b, af)
+      d1 = min(b, cap(r))
+      c1 = min(b - bf, d1)
+      d2 = min(a - b, cap(r) - d1)
+      c2 = min((a - b) - (af - bf), d2)
+      dep(r) = d1 + d2
+      depf(r) = (d1 - c1) + (d2 - c2)
+      out(r) = a - dep(r)
+      outf(r) = af - depf(r)
+    else
+      out(r) = a
+      outf(r) = af
+    endif
+  enddo
+
+  return
+
+end subroutine sedsweep

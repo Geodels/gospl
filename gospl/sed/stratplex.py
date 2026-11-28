@@ -1492,7 +1492,7 @@ class STRAMesh(object):
         dz = totH - np.sum(newH, axis=1)
         dz[dz <= 0] = 0.0
         self.hLocal.setArray(topZ.flatten() - dz.flatten())
-        self.dm.localToGlobal(self.hLocal, self.hGlobal)
+        self.localToGlobal(self.hLocal, self.hGlobal)
 
         # Update each layer thicknesses
         self.stratH[:, : self.stratStep + 1] = newH

@@ -24,7 +24,8 @@ up to solver round-off):
 * ``ksp``: per-class flow-KSP counters (``fatal`` = main discharge solve,
   ``cascade`` = downstream cascade solves, ``other`` = every other caller of
   ``_solve_KSP``): number of solves, total and max iterations, primary
-  failures;
+  failures; a ``_dag`` suffix counts the routing solves done by the
+  drainage-order solver, ``_exact`` those done by the LU rescue;
 * ``events``: notable solver outcomes (fallback failures with the un-drained
   cell count and whether they ponded or aborted, ``flow_ksp_exact_rescue``
   when the exact block solver recovered a routing solve,

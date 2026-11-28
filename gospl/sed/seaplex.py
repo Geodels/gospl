@@ -10,6 +10,7 @@ import petsc4py
 from gospl.tools.petscgc import safe_garbage_cleanup
 from gospl.tools.zprobe import reportVolume
 import numpy as np
+import scipy.sparse
 from scipy import spatial
 from scipy.special import ndtr
 
@@ -29,6 +30,8 @@ if "READTHEDOCS" not in os.environ:
     from gospl._fortran import mfdrcvrs
     from gospl._fortran import epsfill
     from gospl._fortran import cellslope
+    from gospl._fortran import dagorder
+    from gospl._fortran import oceansweep
 
 MPIrank = petsc4py.PETSc.COMM_WORLD.Get_rank()
 MPIcomm = petsc4py.PETSc.COMM_WORLD
@@ -70,6 +73,12 @@ class SEAMesh(object):
                         "roughens the toe of the slope." % (dx, GRAVITY_EROSION_MAX_CELL),
                         flush=True,
                     )
+        # Marine routing operator reuse (`diffusion: marineRouteEvery`):
+        # steps since the last build (None = no operator) and the drainage
+        # order of the reused operator.
+        self.dMat1 = None
+        self._oceanAge = None
+        self._oceanCSR = None
 
         return
 
@@ -347,7 +356,7 @@ class SEAMesh(object):
         """Owner -> ghost copy of a local array (collective; scratch
         ``self.tmpL``, ``self.tmp1``)."""
         self.tmpL.setArray(arr)
-        self.dm.localToGlobal(self.tmpL, self.tmp1)
+        self.localToGlobal(self.tmpL, self.tmp1)
         self.dm.globalToLocal(self.tmp1, self.tmpL)
         return self.tmpL.getArray().copy()
 
@@ -449,13 +458,13 @@ class SEAMesh(object):
             return np.zeros(self.lpoints, dtype=np.float64), None
         exact = getattr(self, "_ida_exact", None)
         self.tmpL.setArray(factor)
-        self.dm.localToGlobal(self.tmpL, self.tmp1)
+        self.localToGlobal(self.tmpL, self.tmp1)
         M = self._gW.copy()
         M.diagonalScale(R=self.tmp1)
         M.scale(-1.0)
         M.shift(1.0)
         self.tmpL.setArray(col)
-        self.dm.localToGlobal(self.tmpL, self.tmp)
+        self.localToGlobal(self.tmpL, self.tmp)
         self._solve_KSP(False, M, self.tmp, self.tmp1, route=True)
         M.destroy()
         if exact is not None:
@@ -862,6 +871,7 @@ class SEAMesh(object):
         self.dMat1.transpose()
         if not self.flatModel and self.Gmar > 0.:
             self.dMat2.transpose()
+        self._oceanCSR = None
 
         return
 
@@ -919,11 +929,11 @@ class SEAMesh(object):
 
         # Create nested vectors
         self.tmpL.setArray(1. - fDepm)
-        self.dm.localToGlobal(self.tmpL, self.tmp)
+        self.localToGlobal(self.tmpL, self.tmp)
         self.tmp.pointwiseMult(self.tmp, self.hGlobal)
 
         self.tmpL.setArray(sedflux / self.dt)
-        self.dm.localToGlobal(self.tmpL, self.tmp1)
+        self.localToGlobal(self.tmpL, self.tmp1)
         self.h.pointwiseMult(self.hGlobal, self.areaGlobal)
         self.h.scale(1. / self.dt)
         self.tmp1.axpy(1., self.h)
@@ -1069,6 +1079,11 @@ class SEAMesh(object):
 
         :return: vdep (the deposited volume of the distributed sediments)
         """
+
+        if provFlux is None and getattr(self, "_oceanSweepOn", True):
+            vdep = self._distOceanSweep(sedflux)
+            if vdep is not None:
+                return vdep
 
         marVol = self.maxDepQs.copy()
         sinkVol = sedflux.copy()
@@ -1486,6 +1501,88 @@ class SEAMesh(object):
         ) / tot[grav, None]
         return
 
+    def _distOceanSweep(self, sedflux):
+        """
+        Marine sediment cascade of ``_distOcean`` in one pass along the
+        drainage order (Fortran ``oceansweep``) instead of one ``dMat1``
+        product per hop (~200 passes a step on a 500k-node margin).
+
+        A cell keeps ``min(arrival, capacity)`` and passes the rest with its
+        own incoming flux; outlets keep nothing; terminal sinks keep
+        everything. What a cell keeps depends only on its total arrival, not on
+        the order the flux arrives in, so on an acyclic network one pass in
+        drainage order (``dagorder`` on the rank's diagonal block of
+        ``dMat1``) gives the converged result of the iterative cascade
+        (without its residual threshold). In parallel each rank sweeps its
+        block with the arrivals from donors on other ranks taken from the
+        previous pass (``dMat1`` product minus the block's own part), and the
+        passes repeat until no outflow changes: about one pass per partition
+        boundary a sediment path crosses. Collective.
+
+        Not used with provenance tracers (``_distOcean`` routes them in
+        lockstep with the iterative cascade).
+
+        :arg sedflux: incoming marine sediment volumes (local)
+        :return: deposited volumes (local, ghosts synced), or None when a
+            rank's block has a cycle (the caller runs the iterative cascade)
+        """
+        if self._oceanCSR is None:
+            D = self.dMat1.getDiagonalBlock()
+            ia, ja, aa = D.getValuesCSR()
+            ia = ia.astype(np.int32)
+            ja = ja.astype(np.int32)
+            aa = np.asarray(aa, dtype=np.float64)
+            order, nord = dagorder(ia, ja, aa)
+            # kept while the operator is reused (marineRouteEvery > 1)
+            self._oceanCSR = (ia, ja, aa, order, nord)
+        ia, ja, aa, order, nord = self._oceanCSR
+        nown = len(ia) - 1
+        if not MPI.COMM_WORLD.allreduce(bool(nord == nown), op=MPI.LAND):
+            return None
+        own = self.glIDs
+        pos = -np.ones(self.lpoints, dtype=np.int64)
+        pos[own] = np.arange(nown)
+        init = np.asarray(sedflux, dtype=np.float64)[own].copy()
+        cap = np.asarray(self.maxDepQs, dtype=np.float64)[own].copy()
+        issink = self.is_sink_local[own].astype(np.int32)
+        isout = np.zeros(nown, dtype=np.int32)
+        po = pos[self.outletIDs]
+        isout[po[po >= 0]] = 1
+        ext = np.zeros(nown)
+        dep, out = oceansweep(ia, ja, aa, order, nord, init, cap, ext, issink, isout)
+        npass = 1
+        if MPI.COMM_WORLD.Get_size() > 1:
+            Dd = scipy.sparse.csr_matrix((aa, ja, ia), shape=(nown, nown))
+            while True:
+                self.tmp.setArray(out)
+                self.dMat1.mult(self.tmp, self.tmp1)
+                full = self.tmp1.getArray()
+                ext = full - Dd @ out
+                # round-off of the difference where all donors are local
+                ext[np.abs(ext) <= 1.0e-12 * np.abs(full)] = 0.0
+                ext = np.maximum(ext, 0.0)
+                dep, out2 = oceansweep(ia, ja, aa, order, nord, init, cap, ext,
+                                       issink, isout)
+                npass += 1
+                ch = MPI.COMM_WORLD.allreduce(float(np.abs(out2 - out).max(initial=0.0)),
+                                              op=MPI.MAX)
+                sc = MPI.COMM_WORLD.allreduce(float(np.abs(out2).max(initial=0.0)),
+                                              op=MPI.MAX)
+                out = out2
+                if ch <= 1.0e-12 * max(sc, 1.0) or npass > 200:
+                    break
+        self._oceanPasses = npass
+        self.tmp.setArray(dep)
+        self.dm.globalToLocal(self.tmp, self.tmpL)
+        vdep = self.tmpL.getArray().copy()
+        vdep[self.outletIDs] = 0.0
+        self.tmp.set(0.0)
+        self.tmp1.set(0.0)
+        reportVolume(self, "marine sink force-dep",
+                     np.where(self.is_sink_local, vdep, 0.0) / self.larea,
+                     note="(%d terminal sink cells)" % int(self.is_sink_local.sum()))
+        return vdep
+
     def _marineFineFraction(self, hl, sedFlux, fineFlux, mdep=None):
         """
         Dual-lithology (3c): set the per-node fine fraction of the marine
@@ -1664,6 +1761,32 @@ class SEAMesh(object):
                 self.depoProvFrac[fallback, :] = ffmar
         return
 
+    def _marineInput(self):
+        """
+        River sediment volume (m3) entering the sea over the step: the load
+        (``vSedLocal``) on the sea cells (``sinkIDs``), which are terminal in
+        the routing. With ``domain: reuseflow`` the river load was routed
+        before the incision, so a cell eroded below sea level since then still
+        passed its load on to the next sea cell, where it is counted again:
+        that part of the load (``_loadInit``, before the depressions' spill-
+        over, which is routed on the eroded surface) is removed from the
+        passing cells. Rank-local.
+
+        Scratch Vecs: ``self.QsL`` (overwritten).
+
+        :return: sedFlux (local, m3) and the mask of the passing cells (None
+            without ``reuseflow``)
+        """
+        self.vSedLocal.copy(result=self.QsL)
+        sedFlux = self.QsL.getArray().copy() * self.dt
+        sedFlux[np.invert(self.sinkIDs)] = 0.0
+        passL = None
+        if getattr(self, "reuseFlow", False):
+            passL = self.sinkIDs & (self.wghtVali.sum(axis=1) > 0.0)
+            sedFlux[passL] -= self._loadInit[passL] * self.dt
+        sedFlux[sedFlux < 0] = 0.0
+        return sedFlux, passL
+
     def seaChange(self):
         """
         This function is the main entry point to perform marine river-induced deposition. It calls the private functions:
@@ -1678,12 +1801,21 @@ class SEAMesh(object):
         # Set all nodes below sea-level as sinks
         self.sinkIDs = self.lFill <= self.sealevel
 
+        # Marine routing operator and coast distance: rebuilt every step, or
+        # every `marineRouteEvery` steps and reused in between (not with the
+        # coupled deposition, Gmar > 0 on a sphere, which consumes dMat2).
+        every = getattr(self, "marineRouteEvery", 1)
+        if not self.flatModel and self.Gmar > 0.:
+            every = 1
+        rebuild = every <= 1 or self._oceanAge is None or self._oceanAge >= every
+
         # Define coastal distance for marine points
         hl = self.hLocal.getArray().copy()
         if self.clinSlp > 0.0:
-            with warnings.catch_warnings():
-                warnings.filterwarnings("ignore")
-                self._distanceCoasts(hl)
+            if rebuild:
+                with warnings.catch_warnings():
+                    warnings.filterwarnings("ignore")
+                    self._distanceCoasts(hl)
             # From the distance to coastline define the upper limit of the shelf to ensure a maximum slope angle
             self.clinoH = self.sealevel - 1.0e-3 - self.coastDist * self.clinSlp  # TODO-REFACTOR: value 1e-3 (the former DEPOSIT_FLOOR) but distinct role (clinoH 1mm offset below sealevel); do not replace
         else:
@@ -1693,10 +1825,7 @@ class SEAMesh(object):
         self.maxDepQs = (self.clinoH - hl) * self.larea
 
         # Get the volumetric marine sediment (m3) to distribute during the time step.
-        self.vSedLocal.copy(result=self.QsL)
-        sedFlux = self.QsL.getArray().copy() * self.dt
-        sedFlux[np.invert(self.sinkIDs)] = 0.0
-        sedFlux[sedFlux < 0] = 0.0
+        sedFlux, passL = self._marineInput()
 
         # Several lithologies: each one's volume reaching the sea (same mask
         # as sedFlux), threaded through the marine routing below.
@@ -1761,7 +1890,12 @@ class SEAMesh(object):
             gravL = np.minimum(gravL, litM)
 
         # Downstream direction matrix for ocean distribution
-        self._matOcean()
+        if rebuild:
+            if self.dMat1 is not None:
+                self.dMat1.destroy()
+            self._matOcean()
+            self._oceanAge = 0
+        self._oceanAge += 1
         # In-model provenance (B2b-marine): the per-class incoming marine flux
         # is `provFrac · sedFlux` (Σ_c == sedFlux, nonzero only at the river-fed
         # marine nodes), routed in lockstep with the total through _distOcean so
@@ -1861,7 +1995,7 @@ class SEAMesh(object):
                              for k in ("thCoarse", "thFine", "provEro", "thL")
                              if getattr(self, k, None) is not None}
                     self.tmpL.setArray(-eroBulk / self.larea)
-                    self.dm.localToGlobal(self.tmpL, self.tmp)
+                    self.localToGlobal(self.tmpL, self.tmp)
                     self.erodeStrat()
                     eroC = self.thCoarse * self.dt * self.larea
                     if self.stratLith:
@@ -1953,7 +2087,10 @@ class SEAMesh(object):
                     selF = [l for l in range(self.litNb) if self.litFine[l]]
                     gravLitDep[:, selF] += dF[:, 1 + npc :]
             self._gravRelease()
-        self.dMat1.destroy()
+        if every <= 1:
+            self.dMat1.destroy()
+            self.dMat1 = None
+            self._oceanAge = None
 
         # Diffuse downstream
         dh = np.divide(marDep, self.larea, out=np.zeros_like(self.larea), where=self.larea != 0)
@@ -1961,7 +2098,7 @@ class SEAMesh(object):
         # round-off thicknesses across many timesteps.
         dh[dh < DEPOSIT_FLOOR] = 0.
         self.tmpL.setArray(dh)
-        self.dm.localToGlobal(self.tmpL, self.tmp)
+        self.localToGlobal(self.tmpL, self.tmp)
         self.dm.globalToLocal(self.tmp, self.tmpL)
         dh = self.tmpL.getArray().copy()
 
@@ -2036,7 +2173,7 @@ class SEAMesh(object):
             # and erosion/deposition rates get the net change.
             self._gravDepoOnly = gravCasc + gC + gF
             self.tmpL.setArray(gravCasc + gC + gF - eTh)
-            self.dm.localToGlobal(self.tmpL, self.tmp)
+            self.localToGlobal(self.tmpL, self.tmp)
             # net gravity change: deposit (+) or slope erosion (-)
             self.gravDep += gC + gF - eTh
             reportVolume(self, "gravity-current deposit", gC + gF)
@@ -2089,12 +2226,14 @@ class SEAMesh(object):
                 # deposits only: the gravity slope erosion is already out of
                 # the stratigraphy (erodeStrat in the gravity step)
                 self.tmpL.setArray(self._gravDepoOnly)
-                self.dm.localToGlobal(self.tmpL, self.tmp)
+                self.localToGlobal(self.tmpL, self.tmp)
             if self.stratLith:
                 # Post-cascade fine reaching the sea (same sink mask as
                 # sedFlux), carried by the continental fine-enriched overspill.
                 fineFlux = self.vSedFLocal.getArray().copy() * self.dt
                 fineFlux[np.invert(self.sinkIDs)] = 0.0
+                if passL is not None:
+                    fineFlux[passL] -= self._loadInitF[passL] * self.dt
                 fineFlux[fineFlux < 0] = 0.0
                 if carbMud is not None:
                     fineFlux = fineFlux + carbMud

@@ -193,3 +193,21 @@ LITH_PRIOR_REL_FLOOR = 1.0e-2
 # constant depth, 2026-11-25). Far below any recharge: well-posed rows are
 # unchanged.
 SOLUTE_DISCHARGE_FLOOR = 1.0e-6
+
+# Stall test of the primary (I - W^T) routing solve (flowplex._kspStallTest):
+# the solve is stopped (and rescued with exact block factors) when its
+# residual is still above STALL_FACTOR times its value STALL_WINDOW iterations
+# earlier. fgmres(30) + ILU stalls on long single-file drainage chains (a
+# nearly flat, pre-filled surface); a converging solve gains far more.
+STALL_WINDOW = 120
+STALL_FACTOR = 0.9
+
+# Matrix-free Jacobi solve of the Picard marine/lake diffusion systems
+# (hillslope._diffuseJacobi): used when the Jacobi contraction factor
+# q = max_i sum_j |M_ij| / M_ii is below JACOBI_QMAX; the sweeps stop when the
+# error bound q/(1-q) max|dx| is below JACOBI_ATOL metres (the KSP it replaces
+# stopped at a relative residual of 1e-8, ~3e-6 m a node on a 100k margin), or
+# after JACOBI_MAXIT sweeps (the bound guarantees convergence long before).
+JACOBI_QMAX = 0.5
+JACOBI_ATOL = 1.0e-7
+JACOBI_MAXIT = 500

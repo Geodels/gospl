@@ -143,7 +143,7 @@ with
   \end{array}
 
 
-The above system is **implicit** and the matrix is **sparse**. The `SciPy <https://docs.scipy.org/doc/scipy/reference/generated/scipy.sparse.csr_matrix.html>`_ compressed sparse row matrix functionality is used here again to build  :math:`\mathrm{\boldsymbol\Gamma}` on each local domain. The SciPy matrix format (*e.g.* csr_matrix) is efficiently loaded as a `PETSc <https://www.mcs.anl.gov/petsc/>`_ Python matrix and the system is then solved using *Richardson solver* with block Jacobi preconditioning (*bjacobi*) using an initial guess for the solution set to vertices elevation.
+The above system is **implicit** and the matrix is **sparse**. The `SciPy <https://docs.scipy.org/doc/scipy/reference/generated/scipy.sparse.csr_matrix.html>`_ compressed sparse row matrix functionality is used here again to build  :math:`\mathrm{\boldsymbol\Gamma}` on each local domain. The SciPy matrix format (*e.g.* csr_matrix) is efficiently loaded as a `PETSc <https://www.mcs.anl.gov/petsc/>`_ Python matrix and the system is then solved in drainage order: each row depends only on the rows of its receivers, so one pass from the outlets upstream solves each processor's block exactly, used as the preconditioner of a ``fgmres`` solver (one iteration on one processor; since November 2026, see the drainage-order solve in :ref:`flow`). A block with a cycle falls back to ``fgmres`` with block Jacobi (ILU) preconditioning, with the vertices' elevation as initial guess.
 
 .. figure:: ../images/ero.png
    :scale: 50 %

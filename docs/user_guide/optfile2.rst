@@ -133,6 +133,7 @@ goSPL provides two solvers, selected by ``method``:
               bcE: "0Slope0Shear"
               bcS: "Mirror"
               bcW: "0Slope0Shear"
+              solver: mumps        # optional: 'mumps' (default) | 'superlu_dist'
 
         where:
 
@@ -143,6 +144,7 @@ goSPL provides two solvers, selected by ``method``:
         e. ``young``  Young's Modulus in Pa,
         f. ``nu`` Poisson ratio,
         g. ``bcN``, ``bcE``, ``bcS``, ``bcW`` North, East, South and West boundary conditions (``'fem'`` only — see the boundary-condition note below).
+        h. ``solver`` (``'fem'`` on several processors only): the parallel direct solver of the plate equation, ``mumps`` (default) or ``superlu_dist``. MUMPS schedules its work dynamically, so two identical runs on several processors differ by about 4e-9 m of deflection; a run with deposition can amplify that to visible differences after a few steps, as it amplifies any round-off. ``superlu_dist`` reproduces the same run to about 2e-13 m, at about 3 times the flexure time and 1.3 GB more memory per processor (500,000-node mesh on 4 processors). One processor is always reproducible.
 
         The following keys apply to **both** methods:
 

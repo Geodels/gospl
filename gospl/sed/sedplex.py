@@ -6,12 +6,15 @@ from gospl.tools.petscgc import safe_garbage_cleanup
 from gospl.tools.zprobe import probeZ, reportVolume
 import numpy as np
 import numpy_indexed as npi
+import scipy.sparse
 
 from mpi4py import MPI
 from time import process_time
 
 if "READTHEDOCS" not in os.environ:
     from gospl._fortran import setmaxnb
+    from gospl._fortran import dagorder
+    from gospl._fortran import sedsweep
 
 MPIrank = petsc4py.PETSc.COMM_WORLD.Get_rank()
 
@@ -36,6 +39,13 @@ class SEDMesh(object):
 
         self.vSed = self.hGlobal.duplicate()
         self.vSedLocal = self.hLocal.duplicate()
+
+        # Continental cascade through depressions in one drainage-order sweep
+        # (`_distributeSedimentSweep`); GOSPL_SED_SWEEP=0 keeps the iterative
+        # cascade (one routing solve per spill-over round).
+        self._sedSweepOn = os.environ.get("GOSPL_SED_SWEEP", "1") != "0"
+        self._sedSweepPasses = 0
+        self._sedSweepGens = 0
 
         # Does the domain have a drainable outlet (any open / fixed edge)? Global
         # flag (reduced across ranks; fixed for the run). It decides what happens
@@ -153,7 +163,7 @@ class SEDMesh(object):
                 self.tmpL.setArray(self.thCoarse + self.thFine)
             else:
                 self.tmpL.setArray(self.thCoarse)
-            self.dm.localToGlobal(self.tmpL, self.tmp)
+            self.localToGlobal(self.tmpL, self.tmp)
         else:
             # Eb is in the thickness-rate convention (positive deposition,
             # negative incision); the upstream-integration solve below
@@ -190,7 +200,7 @@ class SEDMesh(object):
                 fine = fine + self._hillDelivFine
                 self._hillDelivFine[:] = 0.0
             self.tmpL.setArray(fine)
-            self.dm.localToGlobal(self.tmpL, self.tmp)
+            self.localToGlobal(self.tmpL, self.tmp)
             self.tmp.pointwiseMult(self.tmp, self.areaGlobal)
             self._solve_KSP(False, self.fMati, self.tmp, self.vSedF, route=True)
             self.dm.globalToLocal(self.vSed, self.vSedLocal)
@@ -222,7 +232,7 @@ class SEDMesh(object):
                     self.tmpL.setArray(self.provEro[:, c] + hprov[:, c])
                 else:
                     self.tmpL.setArray(self.provEro[:, c])
-                self.dm.localToGlobal(self.tmpL, self.tmp)
+                self.localToGlobal(self.tmpL, self.tmp)
                 self.tmp.pointwiseMult(self.tmp, self.areaGlobal)
                 self._solve_KSP(False, self.fMati, self.tmp, self.vSedP[c], route=True)
                 self.dm.globalToLocal(self.vSedP[c], self.vSedPLocal)
@@ -265,7 +275,7 @@ class SEDMesh(object):
         for l in range(self.litNb):
             src = self.thL[l] if hdl is None else self.thL[l] + hdl[:, l]
             self.tmpL.setArray(src)
-            self.dm.localToGlobal(self.tmpL, self.tmp)
+            self.localToGlobal(self.tmpL, self.tmp)
             self.tmp.pointwiseMult(self.tmp, self.areaGlobal)
             self._solve_KSP(False, self.fMati, self.tmp, self.vSedLG, route=True)
             self.dm.globalToLocal(self.vSedLG, self.vSedLL)
@@ -296,34 +306,26 @@ class SEDMesh(object):
                 vol[:, l], den, out=np.zeros_like(den), where=den > 0.0
             )
 
-    def _moveDownstream(self, vSed, vSedF, step, vSedP=None, vSedL=None):
+    def _pitInflow(self, vSed, vSedF, vSedP=None, vSedL=None, keep=True):
         """
-        In cases where river sediment fluxes drain into depressions, they might fill the sink completely and overspill or be deposited in it. This function computes the excess of sediment (if any) able to flow dowstream.
+        Sediment volume reaching each depression through its sink nodes
+        (``self.lsink``), summed over ranks, after removing the volume that
+        reaches a flow-terminal node which is not a labelled depression (kept
+        in ``_closedDepo`` on a closed domain, lost on an open one). Shared by
+        the iterative cascade (``_moveDownstream``) and its first pass in
+        ``_distributeSedimentSweep``. Collective (``Allreduce``).
 
-        .. important::
+        :arg vSed: sediment volume at each node (m3, total)
+        :arg vSedF: fine part (ignored without dual lithology)
+        :arg vSedP: per-class provenance volumes (ignored without tracers)
+        :arg vSedL: per-lithology volumes (ignored with one lithology)
+        :arg keep: add the stray-sink volume to ``_closedDepo`` (False: only
+            compute the inflows)
 
-            The excess sediment volume is then added to the downstream sediment flux (`vSed`).
-
-        Dual lithology: the fine sub-volume ``vSedF`` is threaded in lockstep so
-        overspill is **fine-enriched** — coarse settles first (retained up to the
-        pit capacity), so a filled pit keeps a coarse-enriched deposit and the
-        excess that overspills carries the remaining fine. The fine overspill is
-        routed through the same flow matrix as the total (linear); the per-pit
-        retained fine is accumulated in ``self._pitRetFine`` (used by
-        ``_pitFineFraction``) and the routed-downstream fine is returned in
-        ``self._routedFine``.
-
-        :arg vSed: excess sediment volume array (total)
-        :arg vSedF: excess fine sediment volume array (ignored when single)
-        :arg step: downstream distribution step
-
-        :return: (excess, sedFilled_changed) where excess is True when sediment
-            still needs to be redistributed, and sedFilled_changed is True when
-            at least one pit saturated this iteration (signalling that the
-            flow direction matrix should be rebuilt next call).
+        :return: vSed, vSedF, vSedP, vSedL (owned nodes, stray sinks zeroed)
+            and the per-depression inflows inV, inVf, inVp, inVl (None with
+            one lithology)
         """
-        excess = False
-        sedFilled_changed = False
         dual = self.stratLith
         prov = getattr(self, "provOn", False)
         lit = vSedL is not None
@@ -352,7 +354,7 @@ class SEDMesh(object):
         if closed is not None:
             csink = self.lsink & (self.pitIDs < 0)
             if csink.any():
-                if not self._domainHasOutlet:
+                if keep and not self._domainHasOutlet:
                     self._closedDepo[csink] += vSed[csink]
                 vSed = vSed.copy()
                 vSed[csink] = 0.0
@@ -391,6 +393,7 @@ class SEDMesh(object):
                 inVp[uID[ids], c] = volp[ids]
             MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, inVp, op=MPI.SUM)
 
+        inVl = None
         # Each lithology entering each pit; it follows its size group (the
         # pit keeps the same fraction of it as of its group).
         if lit:
@@ -399,6 +402,44 @@ class SEDMesh(object):
                 _, voll = grp.sum(vSedL[self.lsink, l])
                 inVl[uID[ids], l] = voll[ids]
             MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, inVl, op=MPI.SUM)
+
+        return vSed, vSedF, vSedP, vSedL, inV, inVf, inVp, inVl
+
+    def _moveDownstream(self, vSed, vSedF, step, vSedP=None, vSedL=None):
+        """
+        In cases where river sediment fluxes drain into depressions, they might fill the sink completely and overspill or be deposited in it. This function computes the excess of sediment (if any) able to flow dowstream.
+
+        .. important::
+
+            The excess sediment volume is then added to the downstream sediment flux (`vSed`).
+
+        Dual lithology: the fine sub-volume ``vSedF`` is threaded in lockstep so
+        overspill is **fine-enriched** — coarse settles first (retained up to the
+        pit capacity), so a filled pit keeps a coarse-enriched deposit and the
+        excess that overspills carries the remaining fine. The fine overspill is
+        routed through the same flow matrix as the total (linear); the per-pit
+        retained fine is accumulated in ``self._pitRetFine`` (used by
+        ``_pitFineFraction``) and the routed-downstream fine is returned in
+        ``self._routedFine``.
+
+        :arg vSed: excess sediment volume array (total)
+        :arg vSedF: excess fine sediment volume array (ignored when single)
+        :arg step: downstream distribution step
+
+        :return: (excess, sedFilled_changed) where excess is True when sediment
+            still needs to be redistributed, and sedFilled_changed is True when
+            at least one pit saturated this iteration (signalling that the
+            flow direction matrix should be rebuilt next call).
+        """
+        excess = False
+        sedFilled_changed = False
+        dual = self.stratLith
+        prov = getattr(self, "provOn", False)
+        lit = vSedL is not None
+
+        vSed, vSedF, vSedP, vSedL, inV, inVf, inVp, inVl = self._pitInflow(
+            vSed, vSedF, vSedP, vSedL)
+        if lit:
             nvSedL = np.zeros((self.lpoints, self.litNb), dtype=np.float64)
 
         nvSed = np.zeros(self.lpoints, dtype=np.float64)
@@ -479,7 +520,7 @@ class SEDMesh(object):
                 else:
                     self._buildFlowDirection(self.sedFilled)
             self.tmpL.setArray(nvSed)
-            self.dm.localToGlobal(self.tmpL, self.tmp)
+            self.localToGlobal(self.tmpL, self.tmp)
             if self.tmp.sum() > 0.5 * self.maxarea[0]:
                 excess = True
                 # seed=True: the sediment cascade solves the SAME substochastic
@@ -494,7 +535,7 @@ class SEDMesh(object):
                 if dual:
                     # Route the fine overspill through the SAME matrix (linear).
                     self.nQs.setArray(nvSedF)
-                    self.dm.localToGlobal(self.nQs, self.tmp)
+                    self.localToGlobal(self.nQs, self.tmp)
                     self._solve_KSP(True, self.fMat, self.tmp, self.tmp1, seed=True)
                     self.dm.globalToLocal(self.tmp1, self.nQs)
                     self._routedFine = self.nQs.getArray().copy()
@@ -502,7 +543,7 @@ class SEDMesh(object):
                     # Route each class's overspill through the SAME matrix.
                     for c in range(self.provNb):
                         self.nQs.setArray(nvSedP[:, c])
-                        self.dm.localToGlobal(self.nQs, self.tmp)
+                        self.localToGlobal(self.nQs, self.tmp)
                         self._solve_KSP(True, self.fMat, self.tmp, self.tmp1, seed=True)
                         self.dm.globalToLocal(self.tmp1, self.nQs)
                         self._routedProv[:, c] = self.nQs.getArray().copy()
@@ -510,7 +551,7 @@ class SEDMesh(object):
                     # Route each lithology's overspill through the SAME matrix.
                     for l in range(self.litNb):
                         self.nQs.setArray(nvSedL[:, l])
-                        self.dm.localToGlobal(self.nQs, self.tmp)
+                        self.localToGlobal(self.nQs, self.tmp)
                         self._solve_KSP(True, self.fMat, self.tmp, self.tmp1, seed=True)
                         self.dm.globalToLocal(self.tmp1, self.nQs)
                         self._routedL[:, l] = self.nQs.getArray().copy()
@@ -518,6 +559,321 @@ class SEDMesh(object):
             # destroy/rebuild on every iteration when the topography is stable.
 
         return excess, sedFilled_changed
+
+    def _distributeSedimentSweep(self, hl, vSed, vSedF):
+        """
+        Continental sediment cascade through depressions in one pass along
+        the drainage order, instead of one flow-direction build and routing
+        solve per spill-over round (``_moveDownstream``).
+
+        The river load reaching each depression is taken as in the first
+        round (``_pitInflow`` on the sinks of the initial routing); if no
+        depression overflows, nothing is routed (False is returned and the
+        first round of the iterative cascade finishes the job). Otherwise
+        each depression above sea level becomes one capacity node, fed by its
+        sink cells, that keeps ``min(arrival, volume)`` and sends the rest on
+        from its spill node: along the spill node's receivers on the
+        depression-filled surface ``lFill`` (cells of its own depression
+        excluded), or to the spill node itself when that lies outside it.
+        Cells outside depressions route on ``lFill``; cells inside one route
+        on the initial receivers (``rcvIDi``) down to its sinks. With dual
+        lithology the fine part settles last (coarse first), first within the
+        depression's own catchment load, then within what reaches it from
+        upstream, as in the rounds. What a depression keeps depends only on
+        its total arrival, so on the acyclic network one sweep (Fortran
+        ``dagorder`` + ``sedsweep``) gives what the rounds converge to. In
+        parallel a depression's node lives on the rank of its spill node;
+        each rank sweeps its owned nodes with the arrivals from other ranks of
+        the previous pass (to its cells through the halo, to its depressions
+        through a reduced per-depression array), and the passes repeat until
+        these arrivals stop changing.
+
+        Differences with the rounds (``GOSPL_SED_SWEEP=0``): the volumes kept
+        are the same, except that the rounds drop an overspill below half a
+        cell area and the sweep delivers it; ``sedLoad`` on the cells of a
+        filled depression at its fill level shows the load on its way to the
+        bottom rather than along the flat surface to the spill node; with
+        dual lithology a depression that receives spill-over in several rounds
+        settles them together. Not used with provenance tracers or several
+        lithologies (``_litMulti``).
+
+        Scratch Vecs: ``self.tmp``, ``self.tmp1``, ``self.tmpL``,
+        ``self.nQs`` (left at zero). Collective.
+
+        :arg hl: local elevation before deposition
+        :arg vSed: sediment volume at each node (m3, from the load solve)
+        :arg vSedF: fine part (None without dual lithology)
+
+        :return: True when done; False when no depression overflows or a
+            rank's network has a cycle (nothing is changed and the caller runs
+            the iterative cascade)
+        """
+
+        dual = self.stratLith
+        # No depression overflows with the initial load: nothing is routed
+        # (the iterative cascade stops after its first round).
+        _, _, _, _, inV0, inVf0, _, _ = self._pitInflow(vSed, vSedF, keep=False)
+        if not (inV0 - self.pitParams[:, 0] > 1.0e-3).any():  # TODO-REFACTOR: value 1e-3 (the former DEPOSIT_FLOOR) but distinct role (sediment-routing convergence threshold, as in _moveDownstream); do not replace  # mpi-lint: ok inV0 Allreduced, pitParams global
+            return False
+        lsink0 = self.lsink.copy()
+        own = self.glIDs
+        nown = len(own)
+        npit = len(self.pitParams)
+        cap0 = self.pitParams[:, 0].copy()
+        # Only depressions above sea level are capacity nodes: the cells of a
+        # submarine one are sea nodes, which the cascade never routes into.
+        top = np.full(npit, -np.inf)
+        ip = self.pitIDs >= 0
+        np.maximum.at(top, self.pitIDs[ip], self.lFill[ip])
+        MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, top, op=MPI.MAX)
+        land = top > self.sealevel
+        pid = np.where(ip, self.pitIDs, -1)
+        pid[ip] = np.where(land[self.pitIDs[ip]], self.pitIDs[ip], -1)
+
+        # Routing surface of the cells outside depressions: the surface of
+        # the second round, with the depressions that overflow with their own
+        # catchment load filled and the others still open.
+        nd = self.flowDir
+        known = land & (inV0 - cap0 > 0.0)
+        S = hl.copy()
+        f0 = (pid >= 0) & known[np.maximum(pid, 0)]
+        S[f0] = self.lFill[f0]
+        self._buildFlowDirection(S, matrix=False)
+        rcv = self.rcvID[:, :nd].astype(np.int64)
+        wgt = self.wghtVal[:, :nd].copy()
+        lsinkS = self.lsink.copy()
+        pos = -np.ones(self.lpoints, dtype=np.int64)
+        pos[own] = np.arange(nown)
+        locpit = np.where((self.pitInfo[:, 1] == MPIrank) & land)[0]
+        pnode = -np.ones(npit, dtype=np.int64)
+        pnode[locpit] = nown + np.arange(len(locpit))
+        N = nown + len(locpit)
+
+        # Fixed flow edges (source node, receiver local id, weight): cells
+        # outside depressions on that surface, cells of a depression on the
+        # initial receivers (unfilled surface) down to its sinks; sinks feed
+        # the depression's node (local, or remote on the spill node's rank).
+        rcvi = self.rcvIDi[:, :nd].astype(np.int64)
+        wgti = self.wghtVali[:, :nd]
+        inpit = own[pid[own] >= 0]
+        sink = inpit[lsink0[inpit]]
+        flow = inpit[~lsink0[inpit]]
+        donor = own[pid[own] < 0]
+        fs = np.concatenate((np.repeat(pos[donor], nd), np.repeat(pos[flow], nd)))
+        fd = np.concatenate((rcv[donor].ravel(), rcvi[flow].ravel()))
+        fw = np.concatenate((wgt[donor].ravel(), wgti[flow].ravel()))
+        ok = (fd >= 0) & (fw > 0.0)
+        fs, fd, fw = fs[ok], fd[ok], fw[ok]
+        ok = fd != own[fs]
+        fs, fd, fw = fs[ok], fd[ok], fw[ok]
+        ps = pid[sink]
+        pt = pnode[ps]
+        rsrc, rpit = pos[sink][pt < 0], ps[pt < 0]
+        rw = np.ones(len(rsrc))
+
+        # Overflow edges of a depression's node, set once the depression is
+        # known to overflow (an open depression's spill node drains into it):
+        # its spill node's receivers on the surface where it is filled (its
+        # own cells excluded), or the spill node when that lies outside it.
+        spill = self.pitInfo[locpit, 0].astype(np.int64)
+        inside = pid[spill] == locpit
+        sprcv = -np.ones((len(locpit), nd), dtype=np.int64)
+        spw = np.zeros((len(locpit), nd))
+
+        def setSpill(sel, rcvA, wgtA):
+            k = np.where(sel & inside)[0]
+            sprcv[k] = rcvA[spill[k]]
+            spw[k] = np.where(pid[np.maximum(sprcv[k], 0)] == locpit[k][:, None],
+                              0.0, wgtA[spill[k]])
+            k = np.where(sel & ~inside)[0]
+            sprcv[k, 0] = spill[k]
+            spw[k, 0] = 1.0
+
+        setSpill(known[locpit], rcv, wgt)
+
+        def graph():
+            hs = np.repeat(pnode[locpit], nd)
+            hd = sprcv.ravel()
+            hw = spw.ravel()
+            ok = (hd >= 0) & (hw > 0.0)
+            cs = np.concatenate((fs, hs[ok]))
+            cd = np.concatenate((fd, hd[ok]))
+            cw = np.concatenate((fw, hw[ok]))
+            src = np.concatenate((cs, pos[sink][pt >= 0]))
+            tgt = np.concatenate((pos[cd], pt[pt >= 0]))
+            w = np.concatenate((cw, np.ones(int((pt >= 0).sum()))))
+            loc = tgt >= 0
+            gh = ~loc[:len(cs)]
+            A = scipy.sparse.coo_matrix(
+                (w[loc], (tgt[loc], src[loc])), shape=(N, N)
+            ).tocsr()
+            A.sort_indices()
+            ia = A.indptr.astype(np.int32)
+            ja = A.indices.astype(np.int32)
+            aa = np.asarray(A.data, dtype=np.float64)
+            order, nord = dagorder(ia, ja, aa)
+            acyc = MPI.COMM_WORLD.allreduce(bool(nord == N), op=MPI.LAND)
+            return acyc, (ia, ja, aa, order, nord), (cs[gh], cd[gh], cw[gh])
+
+        # First round: the load the initial routing brings to each
+        # depression (and the stray sinks), as in `_moveDownstream`.
+        base = np.zeros(N)
+        basef = np.zeros(N)
+        base[pnode[locpit]] = inV0[locpit]
+        basef[pnode[locpit]] = inVf0[locpit]
+        cap = np.zeros(N)
+        cap[pnode[locpit]] = cap0[locpit]
+
+        def remote(out, outf):
+            pr = np.zeros(npit)
+            prf = np.zeros(npit)
+            if rsrc.size:
+                np.add.at(pr, rpit, rw * out[rsrc])
+                if dual:
+                    np.add.at(prf, rpit, rw * outf[rsrc])
+            MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, pr, op=MPI.SUM)
+            if dual:
+                MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, prf, op=MPI.SUM)
+            return pr, prf
+
+        def sweep(G, gh):
+            ia, ja, aa, order, nord = G
+            gsrc, gdst, gw = gh
+            ext = base.copy()
+            extf = basef.copy()
+            npass = 0
+            while True:
+                res = sedsweep(ia, ja, aa, order, nord, ext, extf, base, basef, cap)
+                arr, arrf, dep, depf, out, outf = res
+                npass += 1
+                if MPI.COMM_WORLD.Get_size() == 1 or npass > 500:
+                    break
+                send = np.zeros(self.lpoints)
+                np.add.at(send, gdst, gw * out[gsrc])
+                self.tmpL.setArray(send)
+                self.tmp.set(0.0)
+                self.localToGlobal(self.tmpL, self.tmp,
+                                   addv=petsc4py.PETSc.InsertMode.ADD_VALUES)
+                pr, prf = remote(out, outf)
+                ext2 = base.copy()
+                ext2[:nown] += self.tmp.getArray()
+                ext2[pnode[locpit]] += pr[locpit]
+                if dual:
+                    sendf = np.zeros(self.lpoints)
+                    np.add.at(sendf, gdst, gw * outf[gsrc])
+                    self.nQs.setArray(sendf)
+                    self.tmp1.set(0.0)
+                    self.localToGlobal(self.nQs, self.tmp1,
+                                       addv=petsc4py.PETSc.InsertMode.ADD_VALUES)
+                    extf2 = basef.copy()
+                    extf2[:nown] += self.tmp1.getArray()
+                    extf2[pnode[locpit]] += prf[locpit]
+                else:
+                    extf2 = extf
+                ch = MPI.COMM_WORLD.allreduce(
+                    float(np.abs(ext2 - ext).max(initial=0.0)), op=MPI.MAX)
+                sc = MPI.COMM_WORLD.allreduce(
+                    float(np.abs(ext2).max(initial=0.0)), op=MPI.MAX)
+                ext, extf = ext2, extf2
+                if ch <= 1.0e-12 * max(sc, 1.0):
+                    break
+            return res, npass
+
+        # Sweep. If a depression without overflow edges overflows, give
+        # every such depression its spill node's receivers on the surface with
+        # all depressions filled (no edge can then lead back into it) and
+        # sweep again: at most two sweeps and two flow-direction builds.
+        npass = 0
+        for gen in range(2):
+            acyc, G, gh = graph()
+            if not acyc:
+                self.lsink = lsink0
+                return False
+            (arr, arrf, dep, depf, out, outf), n_ = sweep(G, gh)
+            npass += n_
+            if gen == 1:
+                break
+            tot = np.zeros(npit)
+            tot[locpit] = arr[pnode[locpit]]
+            MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, tot, op=MPI.SUM)
+            new = land & (tot - cap0 > 0.0) & ~known
+            if not new.any():  # mpi-lint: ok tot Allreduced, cap0 and known global
+                break
+            S = hl.copy()
+            S[pid >= 0] = self.lFill[pid >= 0]
+            self._buildFlowDirection(S, matrix=False)
+            setSpill(~known[locpit], self.rcvID[:, :nd].astype(np.int64),
+                     self.wghtVal[:, :nd])
+        self.lsink = lsinkS
+        self._sedSweepPasses = npass
+        self._sedSweepGens = gen + 1
+        csink0 = lsink0 & (self.pitIDs < 0)
+        if not self._domainHasOutlet:
+            self._closedDepo[csink0] += np.multiply(vSed, self.inIDs)[csink0]
+
+        # Per-depression totals: kept, fine kept, full or not. A depression
+        # without a spill node (no rank) keeps up to its volume, the rest is
+        # lost as in the iterative cascade.
+        pr, prf = remote(out, outf)
+        tot = np.zeros(npit)
+        totf = np.zeros(npit)
+        kept = np.zeros(npit)
+        keptf = np.zeros(npit)
+        tot[locpit] = arr[pnode[locpit]]
+        totf[locpit] = arrf[pnode[locpit]]
+        kept[locpit] = dep[pnode[locpit]]
+        keptf[locpit] = depf[pnode[locpit]]
+        for v in (tot, totf, kept, keptf):
+            MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, v, op=MPI.SUM)
+        orphan = (self.pitInfo[:, 1] < 0) & land
+        if orphan.any():
+            o = np.where(orphan)[0]
+            tot[o] = inV0[o] + pr[o]
+            totf[o] = np.minimum(inVf0[o] + prf[o], tot[o])
+            d1 = np.minimum(inV0[o], cap0[o])
+            d2 = np.minimum(pr[o], cap0[o] - d1)
+            kept[o] = d1 + d2
+            keptf[o] = (d1 - np.minimum(inV0[o] - inVf0[o], d1)) + (
+                d2 - np.minimum(pr[o] - prf[o], d2))
+        full = tot - cap0 > 0.0
+        self.pitVol = cap0 - kept
+        self.pitVol[full] = 0.0
+        self.pitVol[self.pitVol < 0] = 0.0
+        if dual:
+            self._pitRetFine = keptf
+        if full.any():
+            self.sedFilled[np.isin(pid, np.where(full)[0])] = self.lFill[
+                np.isin(pid, np.where(full)[0])]
+
+        # Stray flow-terminal nodes of the second-round surface keep what
+        # reaches them on a closed domain (as the next round would).
+        csink = self.lsink & (pid < 0)
+        if not self._domainHasOutlet and csink.any():
+            self._closedDepo[own] += np.where(csink[own], arr[:nown], 0.0)
+
+        # Load carried by the spill-over (m3/yr) added to `sedLoad`: the
+        # arrival at each node outside depressions, the overflow at a spill
+        # node inside its depression; zero under a filled surface.
+        for whole, part in ((self.vSedLocal, arr), (self.vSedFLocal, arrf)):
+            if part is arrf and not dual:
+                continue
+            thr = np.zeros(self.lpoints)
+            thr[own] = part[:nown]
+            vo = out if part is arr else outf
+            sA = spill[inside]
+            ov = vo[pnode[locpit[inside]]]
+            thr[sA] = np.where(ov > 0.0, ov, thr[sA])
+            thr[hl < self.sedFilled] = 0.0
+            self.tmp.setArray(thr[own])
+            self.dm.globalToLocal(self.tmp, self.tmpL)
+            self.tmpL.scale(1.0 / self.dt)
+            whole.axpy(1.0, self.tmpL)
+
+        self.tmp.set(0.0)
+        self.tmp1.set(0.0)
+        self.tmpL.set(0.0)
+        self.nQs.set(0.0)
+        return True
 
     def _distributeSediment(self, hl):
         """
@@ -530,7 +886,7 @@ class SEDMesh(object):
 
         # Define the volume to distribute
         self.vSedLocal.copy(result=self.QsL)
-        self.dm.localToGlobal(self.QsL, self.Qs)
+        self.localToGlobal(self.QsL, self.Qs)
 
         # Get the volumetric sediment rate (m3/yr) to distribute during the time step and convert it in volume (m3)
         vSed = self.QsL.getArray().copy() * self.dt
@@ -570,7 +926,8 @@ class SEDMesh(object):
 
         # Drop any matrix from the prior context; _moveDownstream will rebuild
         # on iteration 0 and only rebuild thereafter when sedFilled changes.
-        self.fMat.destroy()
+        if self.fMat is not None:
+            self.fMat.destroy()
         self.fMat = None
 
         # Accumulator for sediment that reaches CLOSED terminal sinks (no pit, no
@@ -585,6 +942,8 @@ class SEDMesh(object):
 
         step = 0
         excess = True
+        if self._sedSweepOn and not self.provOn and not self._litMulti:
+            excess = not self._distributeSedimentSweep(hl, vSed, vSedF)
         max_iters = 5000
         while excess:
             if step >= max_iters:
@@ -680,9 +1039,9 @@ class SEDMesh(object):
         else:
             self._closedDelta = None
 
-        self.dm.localToGlobal(self.vSedLocal, self.vSed)
+        self.localToGlobal(self.vSedLocal, self.vSed)
         if self.stratLith:
-            self.dm.localToGlobal(self.vSedFLocal, self.vSedF)
+            self.localToGlobal(self.vSedFLocal, self.vSedF)
 
         if MPIrank == 0 and self.verbose:
             print(
@@ -858,7 +1217,7 @@ class SEDMesh(object):
         np.add.at(cnt, dst[inlet_edges], 1.0)
         self.tmp.set(0.0)
         self.tmpL.setArray(cnt)
-        self.dm.localToGlobal(self.tmpL, self.tmp, addv=petsc4py.PETSc.InsertMode.ADD_VALUES)
+        self.localToGlobal(self.tmpL, self.tmp, addv=petsc4py.PETSc.InsertMode.ADD_VALUES)
         self.dm.globalToLocal(self.tmp, self.tmpL)
         return self.tmpL.getArray() > 0.5
 
@@ -1281,7 +1640,7 @@ class SEDMesh(object):
         # Apply deposit
         reportVolume(self, "pit/lake infill", delta)
         self.tmpL.setArray(delta)
-        self.dm.localToGlobal(self.tmpL, self.tmp)
+        self.localToGlobal(self.tmpL, self.tmp)
         self.cumED.axpy(1.0, self.tmp)
         self.hGlobal.axpy(1.0, self.tmp)
         self.dm.globalToLocal(self.cumED, self.cumEDLocal)
@@ -1316,6 +1675,11 @@ class SEDMesh(object):
 
         # Find Continental Sediment Fluxes
         self._getSedFlux()
+        if self.reuseFlow:
+            # load routed before the incision (seaChange removes what passes
+            # through cells eroded below sea level since)
+            self._loadInit = self.vSedLocal.getArray().copy()
+            self._loadInitF = self.vSedFLocal.getArray().copy()
 
         # Compute depressions information as elevations changed due to erosion
         self.fillElevation(sed=True)

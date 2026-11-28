@@ -47,6 +47,9 @@ Class hillSLP
       ~hillSLP._diffuseImplicitPicard
       ~hillSLP._litNodeShares
       ~hillSLP._litMix
+      ~hillSLP._picardSubsteps
+      ~hillSLP._diffuseJacobi
+      ~hillSLP._donorDiffCoeffsF
       ~hillSLP._hillslopeProvFraction
       ~hillSLP._diffuseProvTracers
 
@@ -83,5 +86,8 @@ Private functions
 .. automethod:: sed.hillslope.hillSLP._diffuseImplicitPicard
 .. automethod:: sed.hillslope.hillSLP._litNodeShares
 .. automethod:: sed.hillslope.hillSLP._litMix
+.. automethod:: sed.hillslope.hillSLP._picardSubsteps
+.. automethod:: sed.hillslope.hillSLP._diffuseJacobi
+.. automethod:: sed.hillslope.hillSLP._donorDiffCoeffsF
 .. automethod:: sed.hillslope.hillSLP._hillslopeProvFraction
 .. automethod:: sed.hillslope.hillSLP._diffuseProvTracers
