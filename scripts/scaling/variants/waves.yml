@@ -1,0 +1,46 @@
+# Waves from the zonal wind belts and coastal erosion, on top of the carbonate
+# variant (use with carbonate.yml: the reef builders respond to the waves and
+# the eroded reef becomes carbonate sand).
+carbonate:
+    factories:
+      - name: reef
+        growth: 1000.
+        extinction: 0.1
+        saturation: 60.
+        framework: 0.5
+        sand: 0.7
+        response:
+          - {control: temperature, x: [18., 20., 28., 31.], f: [0., 1., 1., 0.]}
+          - {control: depth, x: [0., 20., 30.], f: [1., 1., 0.]}
+          - {control: wave, x: [0., 0.5], f: [0.3, 1.]}
+      - name: platform
+        growth: 600.
+        extinction: 0.05
+        saturation: 60.
+        framework: 0.
+        sand: 0.5
+        response:
+          - {control: temperature, x: [16., 18., 29., 32.], f: [0., 1., 1., 0.]}
+          - {control: depth, x: [0., 40., 60.], f: [1., 1., 0.]}
+      - name: oligophotic
+        growth: 150.
+        extinction: 0.01
+        saturation: 60.
+        framework: 0.
+        sand: 0.6
+        response:
+          - {control: temperature, x: [15., 17., 30., 33.], f: [0., 1., 1., 0.]}
+          - {control: depth, x: [0., 100., 150.], f: [1., 1., 0.]}
+waves:
+    climate:
+      - {from: zonal, weight: 1.}
+    fetch: 5.e5
+    decay: 1.e7
+    shoal_depth: 30.
+    shoal_length: 5.e4
+coastal_erosion:
+    rate: 1.e-4
+    depth_scale: 20.
+    cliff_height: 50.
+    max_erosion: 2.
+    rubble: carb_sand

@@ -1,0 +1,14 @@
+# Dual lithology plus gravity currents with the flood trigger, on the network
+# of the clinoform cascade (gravity_currents_global example settings).
+strata:
+    dual: True
+    coarse: {phi0: 0.49, z0: 3700.}
+    fine: {phi0: 0.63, z0: 1960., k_factor: 1.5}
+    bedrock_coarse_frac: 0.6
+    fine_diff_factor: 2.0
+gravity:
+    flood: {sigma: 1.2}
+    coarse_factor: 0.3
+    network: smoothed
+    runout: 1.e5
+    runout_fine: 4.e5

@@ -69,13 +69,38 @@ def _parse_scalar(text):
     return YAML(typ="safe").load(io.StringIO(text))
 
 
-def _write_job_yaml(src, dst, sets, outdir):
-    """Copy the input YAML to ``dst`` with the ``--yaml`` edits applied and the
-    output folder set to ``outdir`` (deleted and recreated by the model)."""
+def _merge(dst, src):
+    """Merge mapping ``src`` into ``dst`` (mappings recursively, the rest replaced)."""
+    for k, v in src.items():
+        if isinstance(v, dict) and isinstance(dst.get(k), dict):
+            _merge(dst[k], v)
+        else:
+            dst[k] = v
+
+
+def _subst(node, mesh_dir):
+    if isinstance(node, dict):
+        return {k: _subst(v, mesh_dir) for k, v in node.items()}
+    if isinstance(node, list):
+        return [_subst(v, mesh_dir) for v in node]
+    if isinstance(node, str):
+        return node.replace("@MESH@", mesh_dir)
+    return node
+
+
+def _write_job_yaml(src, dst, sets, outdir, overlays=()):
+    """Copy the input YAML to ``dst`` with the overlays and ``--yaml`` edits
+    applied and the output folder set to ``outdir`` (deleted and recreated by
+    the model)."""
     from ruamel.yaml import YAML
     yml = YAML()
     with open(src) as fh:
         cfg = yml.load(fh)
+    mesh_dir = os.path.dirname(str(cfg["domain"]["npdata"][0])) or "."
+    for path in overlays:
+        with open(path) as fh:
+            extra = YAML(typ="safe").load(fh) or {}
+        _merge(cfg, _subst(extra, mesh_dir))
     for item in sets:
         key, sep, value = item.partition("=")
         if not sep or "." not in key:
@@ -170,6 +195,17 @@ def main(argv=None):
         "e.g. --yaml domain.reuseflow=true --yaml diffusion.marineSolver=linear. "
         "Values are parsed as YAML scalars.",
     )
+    parser.add_argument(
+        "--overlay",
+        action="append",
+        default=[],
+        metavar="FILE.yml",
+        help="merge a YAML file into the input before the model is built "
+        "(repeatable, applied in order, before --yaml): mappings are merged, "
+        "other values (lists included) replaced. '@MESH@' in a string is "
+        "replaced by the folder of the input mesh (domain: npdata). "
+        "The feature variants are in variants/.",
+    )
     args = parser.parse_args(argv)
 
     comm = MPI.COMM_WORLD
@@ -183,7 +219,7 @@ def main(argv=None):
     if rank == 0:
         os.makedirs(outdir, exist_ok=True)
         _write_job_yaml(args.input, job_yaml, args.yaml,
-                        os.path.join(outdir, "out_%s" % tag))
+                        os.path.join(outdir, "out_%s" % tag), args.overlay)
         if os.path.exists(steps_file):
             os.remove(steps_file)
     comm.Barrier()
@@ -284,6 +320,7 @@ def main(argv=None):
             "nranks": size,
             "input": os.path.abspath(args.input),
             "yaml_set": args.yaml,
+            "overlays": [os.path.basename(o) for o in args.overlay],
             "gospl_version": _gospl_version(),
             "git_commit": _git_commit(),
             "mpoints": mpoints,

@@ -29,6 +29,8 @@
 #   YAMLSET ';'-separated SECTION.KEY=VALUE edits of the input (a model
 #           option, e.g. "domain.reuseflow=true"), passed to run_scaling.py
 #           as --yaml
+#   OVERLAYS ';'-separated YAML files merged into the input (feature
+#           variants, scripts/scaling/variants/), passed as --overlay
 #   GOSPL_ENV ';'-separated NAME=VALUE environment settings for the run
 #           (e.g. "GOSPL_FLOW_DAG=0" to time a fallback path)
 #
@@ -65,6 +67,7 @@ MODE="${MODE:-native}"
 OUTDIR="${OUTDIR:-$PWD/scaling_results}"
 DRIVER="${DRIVER:-${PBS_O_WORKDIR:-$PWD}/run_scaling.py}"
 YAMLSET="${YAMLSET:-}"
+OVERLAYS="${OVERLAYS:-}"
 GOSPL_ENV="${GOSPL_ENV:-}"
 
 if [ "$MODE" != "native" ]; then
@@ -81,6 +84,12 @@ if [ -n "$YAMLSET" ]; then
     IFS=';' read -r -a _sets <<< "$YAMLSET"
     for kv in "${_sets[@]}"; do
         [ -n "$kv" ] && YAML_ARGS+=(--yaml "$kv")
+    done
+fi
+if [ -n "$OVERLAYS" ]; then
+    IFS=';' read -r -a _ovs <<< "$OVERLAYS"
+    for f in "${_ovs[@]}"; do
+        [ -n "$f" ] && YAML_ARGS+=(--overlay "$f")
     done
 fi
 if [ -n "$GOSPL_ENV" ]; then
@@ -103,7 +112,7 @@ export PYTHONNOUSERSITE=1
 cd "$(dirname "$INPUT")"
 INPUT_BASE="$(basename "$INPUT")"
 
-echo "[gadi_scaling] MODE=$MODE RANKS=$RANKS STEPS=$STEPS IO=$IO INPUT=$INPUT YAMLSET=$YAMLSET GOSPL_ENV=$GOSPL_ENV"
+echo "[gadi_scaling] MODE=$MODE RANKS=$RANKS STEPS=$STEPS IO=$IO INPUT=$INPUT YAMLSET=$YAMLSET OVERLAYS=$OVERLAYS GOSPL_ENV=$GOSPL_ENV"
 
 # Native build: the module stack of a production run on Gadi.
 module load intel-mpi/2021.13.0 hdf5/1.12.1p petsc/3.21.3 \

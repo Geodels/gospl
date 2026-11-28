@@ -1,0 +1,48 @@
+# Carbonate factories limited by a sea-surface temperature map, pelagic
+# carbonate above the CCD and hemipelagic clay (the carbonate_global
+# example's reference run; features.npz from make_feature_maps.py). The
+# carbonate is recorded as its own lithologies, so the marine routing and
+# diffusion carry lithology columns.
+strata:
+    dual: True
+sst:
+    events:
+      - {start: 0., map: ['@MESH@/features', 'sst']}
+carbonate:
+    insolation: 400.
+    factories:
+      - name: reef
+        growth: 1000.
+        extinction: 0.1
+        saturation: 60.
+        framework: 0.5
+        sand: 0.7
+        response:
+          - {control: temperature, x: [18., 20., 28., 31.], f: [0., 1., 1., 0.]}
+          - {control: depth, x: [0., 20., 30.], f: [1., 1., 0.]}
+      - name: platform
+        growth: 600.
+        extinction: 0.05
+        saturation: 60.
+        framework: 0.
+        sand: 0.5
+        response:
+          - {control: temperature, x: [16., 18., 29., 32.], f: [0., 1., 1., 0.]}
+          - {control: depth, x: [0., 40., 60.], f: [1., 1., 0.]}
+      - name: oligophotic
+        growth: 150.
+        extinction: 0.01
+        saturation: 60.
+        framework: 0.
+        sand: 0.6
+        response:
+          - {control: temperature, x: [15., 17., 30., 33.], f: [0., 1., 1., 0.]}
+          - {control: depth, x: [0., 100., 150.], f: [1., 1., 0.]}
+pelagic:
+  - start: 0.
+    carbonate: ['@MESH@/features', 'prod']
+    lysocline: 3500.0
+    ccd: 4500.0
+    clay: 1.
+    clay_decay: 3.e5
+    temperature: {x: [5., 25.], f: [0.3, 1.]}

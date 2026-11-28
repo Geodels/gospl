@@ -11,6 +11,10 @@ enabled with `Model(..., profile=True)` or YAML `output: profile: true`).
 | `gadi.pbs` | PBS job for **one** rank count on NCI Gadi (native module build; project `do20` by default). Launches `RANKS` MPI ranks — deliberately **not** `NCPUS` (a reserved Gadi variable auto-set to the node core count, which silently shadowed any override above 48) — and sets `I_MPI_HYDRA_BRANCH_COUNT` so Intel-MPI spans multiple nodes (without it, >48-rank jobs all ran on one node and overwrote `scaling_p0048.json`). Runs the driver given by `DRIVER` (PBS runs a spooled copy of the job script, so it cannot find the driver next to itself); `YAMLSET` edits the input, `GOSPL_ENV` sets environment switches. |
 | `submit_sweep.sh` | qsub's `gadi.pbs` once per rank count, sizing each job's `ncpus`/`mem` (whole-node memory by default, `MEM_MODE=fullnode`), optionally chaining them (`DEPEND=1`); `VARIANT`/`YAMLSET`/`GOSPL_ENV` for a variant of the input; `DRYRUN=1` prints the qsub commands. |
 | `campaign.sh` | The three global meshes of the user guide (10, 8, 5 km) at the rank counts of the published sweeps, for one or more variants (`default`, `reuseflow`, `fast`, `nodag`). |
+| `make_feature_maps.py` | Builds `features.npz` next to a global mesh (provenance classes, sea-surface temperature, pelagic carbonate rain from the node coordinates) for the feature variants. |
+| `variants/*.yml` | Overlays merged into the input for the feature variants (`--overlay`). |
+| `inputs/input_<res>km.yml` | The inputs of the published sweeps, with absolute paths to `/scratch/do20/new_scaling`. |
+| `feature_cost.py` | Cost of each feature variant against the default at the same rank counts. |
 | `compare_published.py` | Compares a new sweep with the sweep published in the user guide (`docs/user_guide/scaling/scaling_<res>km.csv`): same number of steps, set-up step included, plus the new median step and memory of rank 0 and the other ranks. |
 | `analyze_scaling.py` | Reads all `scaling_p*.json`, computes speedup/efficiency, writes CSV + Markdown + plots to `results/scaling/`. |
 | `plot_scaling.py` | Plots speedup + efficiency from a `scaling_summary.csv` **alone** (when the per-run `scaling_p*.json` are no longer around). Baselines to the smallest rank count; overlays the Amdahl-absolute curve if present. |
@@ -78,25 +82,53 @@ code:
    python3 -c "import gospl; print(gospl.__version__, gospl.__file__)"
    ```
 
-2. **Use the inputs of the published sweeps** (same meshes, time step and
-   processes): `input_10km.yml`, `input_8km.yml`, `input_5km.yml` with the mesh
-   folders `vars_10/`, `vars_8/`, `vars_5/` (`mesh.npz`, 0.4 to 1.6 GB), in a
-   folder on `/scratch/do20`; `campaign.sh` picks them up from the current
-   folder. Each job writes its outputs to
-   `scaling_<res>_<variant>/out_p<N>` (a copy of the input with the output
-   folder changed), so jobs that run at the same time never share an output
-   folder, and nothing is written next to the input.
-
-3. **Check the submission, then submit** (from the input folder):
+2. **Put the data in `/scratch/do20/new_scaling`**: the inputs of the
+   published sweeps with absolute paths to that folder
+   (`scripts/scaling/inputs/input_10km.yml`, `input_8km.yml`, `input_5km.yml`;
+   the June 2026 originals are in the git history) and the mesh folders
+   `vars_10/`, `vars_8/`, `vars_5/` (`mesh.npz`, 0.4 to 1.6 GB). Then build the
+   maps of the feature variants next to each mesh (provenance classes,
+   sea-surface temperature, pelagic carbonate rain, all from the node
+   coordinates):
 
    ```bash
-   cd /scratch/do20/$USER/scaling
-   export GOSPL_VENV=$HOME/gospl-nov26/bin/activate
-   DRYRUN=1 ~/gospl-nov26-src/scripts/scaling/campaign.sh    # print the qsub commands
-   ~/gospl-nov26-src/scripts/scaling/campaign.sh             # the three meshes
-   # a variant on one mesh only, e.g. the fastest settings:
-   RESOLUTIONS=10km VARIANTS=fast ~/gospl-nov26-src/scripts/scaling/campaign.sh
+   cd /scratch/do20/new_scaling
+   cp ~/gospl-nov26-src/scripts/scaling/inputs/input_*km.yml .
+   python3 ~/gospl-nov26-src/scripts/scaling/make_feature_maps.py vars_*/mesh.npz
    ```
+
+   Each job writes its outputs to `scaling_<res>_<variant>/out_p<N>` (a copy of
+   the input with the output folder changed, and the variant's overlays
+   merged), so jobs that run at the same time never share an output folder.
+
+3. **Check the submission, then submit** (from the data folder):
+
+   ```bash
+   cd /scratch/do20/new_scaling
+   export GOSPL_VENV=$HOME/gospl-nov26/bin/activate
+   C=~/gospl-nov26-src/scripts/scaling/campaign.sh
+   DRYRUN=1 $C                  # print the qsub commands
+   $C                           # strong scaling of the three meshes + feature costs
+   PARTS=scaling $C             # only the strong scaling
+   PARTS=features $C            # only the feature costs
+   FEATURES="gravity carbonate" FEATURE_RANKS="96" PARTS=features $C
+   ```
+
+   - **Strong scaling** (`PARTS=scaling`): the three meshes at the rank counts
+     of the published sweeps (16 to 288 ranks at 10 km, 24 to 384 at 8 km, 96
+     to 528 at 5 km), variant `default` (`VARIANTS` adds others, e.g.
+     `reuseflow`, `fast`, `nodag`).
+   - **Feature costs** (`PARTS=features`): the 10 km mesh (`FEATURE_RES`) at 48,
+     96 and 192 ranks (`FEATURE_RANKS`), one sweep per variant: `dual`,
+     `provenance`, `gravity`, `carbonate`, `waves` (carbonate + waves + coastal
+     erosion), `groundwater`, `reuseflow`, `fast` (reuseflow +
+     `marineSolver: linear`). `soil` exists but is not in the default list: on
+     the 370k-node global test mesh its solver (`ngmres` + hypre) stalls at 500
+     iterations every step and the `qn` fallback with sub-steps takes up to
+     350 s a step (2.4 s without soil), November 2026. The feature variants are overlays merged into
+     the input (`variants/*.yml`, `--overlay` of `run_scaling.py`; `@MESH@`
+     stands for the mesh folder). The reference is the `default` sweep of the
+     scaling part at the same rank counts.
 
    Each run does 6 steps (`STEPS`): the first sets up the solvers and is left
    out of the median step time. Every job asks for the whole memory of its
@@ -113,24 +145,29 @@ code:
    done
    python $S/compare_published.py scaling_10km_default --res 10 --old-steps 3 \
        --png compare_10km.png
+   python $S/feature_cost.py . --res 10km --md feature_cost.md --png feature_cost.png
    ```
 
    `analyze_scaling.py --metric run` gives the metric of the published sweeps
-   (the whole timed run, set-up step included).
+   (the whole timed run, set-up step included). `feature_cost.py` gives, for
+   each variant, the median step and its ratio to `default` at each rank
+   count, its speedup from 48 to 192 ranks, the memory of rank 0 and of the
+   other ranks, and the phases that grew most.
 
 5. **Update the docs**: copy each `summary/scaling_summary.csv` to
    `docs/user_guide/scaling/scaling_<res>km.csv` (keep the old files, e.g. as
    `scaling_<res>km_2026-06.csv`, for the comparison), run
    `python docs/user_guide/scaling/make_scaling_figure.py`, and update the
    tables and text of `docs/user_guide/hpc_scaling.rst` and the paragraph of
-   `docs/tech_guide/benchmarks.rst` (Parallel scaling).
+   `docs/tech_guide/benchmarks.rst` (Parallel scaling); the feature costs go
+   to the same page.
 
 ### One sweep by hand
 
 ```bash
 PROJECT=do20 GOSPL_VENV=$HOME/gospl-nov26/bin/activate RES=10km STEPS=6 \
 WALLTIME_MAP="16=01:30:00,24=01:00:00" WALLTIME=00:30:00 \
-    ./submit_sweep.sh /scratch/do20/$USER/scaling/input_10km.yml 16 24 48 96 144
+    ./submit_sweep.sh /scratch/do20/new_scaling/input_10km.yml 16 24 48 96 144
 ```
 
 Counts above 48 must be whole nodes (96, 144, ...). `DEPEND=1` chains the jobs

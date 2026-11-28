@@ -1,0 +1,14 @@
+# Water table (implicit Dupuit head, hypre) with a capillary-fringe duricrust
+# (continental_geochem example settings, without the solutes).
+groundwater:
+    Ksat: 3.65e4
+    specific_yield: 0.1
+    aquifer_base: 50.0
+    infiltration: 0.005
+    conserve_baseflow: True
+    duricrust:
+        form_rate: 1.0e-4
+        max_thickness: 5.0
+        fringe_depth: 3.0
+        fringe_width: 2.0
+        armor_max: 0.9

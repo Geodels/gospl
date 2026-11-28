@@ -1,0 +1,10 @@
+# Soil production and transport (soil-aware stream power law and non-linear
+# soil diffusion; soil_generation example settings).
+soil:
+    soilK: 8.e-6
+    maxProd: 50.e-6
+    depthProd: 1.0
+    roughnessL: 1.0
+    decayDepth: 0.7
+    bedrockConv: 1.e-8
+    uniform: 0.5

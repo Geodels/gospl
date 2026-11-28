@@ -34,6 +34,8 @@
 #           OUTDIR and the job names, e.g. VARIANT=reuseflow
 #   YAMLSET ';'-separated SECTION.KEY=VALUE edits of the input for this
 #           variant, e.g. YAMLSET="domain.reuseflow=true"
+#   OVERLAYS ';'-separated YAML files merged into the input (absolute
+#           paths), e.g. OVERLAYS="$PWD/variants/gravity.yml"
 #   GOSPL_ENV ';'-separated NAME=VALUE environment settings, e.g.
 #           GOSPL_ENV="GOSPL_FLOW_DAG=0"
 #   MEM_MODE fullnode|percpu (default fullnode): fullnode requests the whole
@@ -90,6 +92,7 @@ MEM_PER_NODE_GB="${MEM_PER_NODE_GB:-190}"
 MEM_PER_CPU_GB="${MEM_PER_CPU_GB:-4}"
 PROJECT="${PROJECT:-do20}"
 YAMLSET="${YAMLSET:-}"
+OVERLAYS="${OVERLAYS:-}"
 GOSPL_ENV="${GOSPL_ENV:-}"
 WALLTIME="${WALLTIME:-01:00:00}"
 QUEUE="${QUEUE:-normal}"
@@ -129,9 +132,10 @@ INPUT_ABS="$(cd "$(dirname "$INPUT")" && pwd)/$(basename "$INPUT")"
 
 echo "Sweep: res=$RES_TAG variant=$VARIANT ranks=[${RANKS[*]}] steps=$STEPS io=$IO mem=$MEM_MODE -> $OUTDIR"
 [ -n "$YAMLSET" ] && echo "  input edits: $YAMLSET"
+[ -n "$OVERLAYS" ] && echo "  overlays: $OVERLAYS"
 [ -n "$GOSPL_ENV" ] && echo "  environment: $GOSPL_ENV"
-case "$YAMLSET$GOSPL_ENV" in
-    *,*) echo "ERROR: YAMLSET/GOSPL_ENV cannot contain commas (qsub -v separator); use ';'" >&2
+case "$YAMLSET$OVERLAYS$GOSPL_ENV" in
+    *,*) echo "ERROR: YAMLSET/OVERLAYS/GOSPL_ENV cannot contain commas (qsub -v separator); use ';'" >&2
          exit 1 ;;
 esac
 
@@ -151,6 +155,7 @@ for n in "${RANKS[@]}"; do
     # n > that. gadi.pbs reads RANKS to avoid the collision.
     vargs="RANKS=$n,INPUT=$INPUT_ABS,STEPS=$STEPS,IO=$IO,MODE=$MODE,OUTDIR=$OUTDIR,DRIVER=$HERE/run_scaling.py"
     [ -n "$YAMLSET" ] && vargs="$vargs,YAMLSET=$YAMLSET"
+    [ -n "$OVERLAYS" ] && vargs="$vargs,OVERLAYS=$OVERLAYS"
     [ -n "$GOSPL_ENV" ] && vargs="$vargs,GOSPL_ENV=$GOSPL_ENV"
     [ -n "${CONTAINER:-}" ] && vargs="$vargs,CONTAINER=$CONTAINER"
     [ -n "${GOSPL_VENV:-}" ] && vargs="$vargs,GOSPL_VENV=$GOSPL_VENV"

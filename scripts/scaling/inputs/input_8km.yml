@@ -1,7 +1,11 @@
+# Strong-scaling input (scripts/scaling/README.md). The data live in
+# /scratch/do20/new_scaling (vars_8/mesh.npz, and features.npz from make_feature_maps.py
+# for the feature variants). Same model as the sweeps published before
+# November 2026, with absolute paths.
 name: Global soil model with a resolution of 8 km
 
 domain:
-    npdata: ['vars_8/mesh','v','c','z']
+    npdata: ['/scratch/do20/new_scaling/vars_8/mesh','v','c','z']
     flowdir: 5
 
 time:
@@ -48,17 +52,17 @@ sea:
 
 climate:
   - start: 0.
-    map: ['vars_8/mesh','r']
+    map: ['/scratch/do20/new_scaling/vars_8/mesh','r']
 
 tectonics:
     - start: 0.e6
       end: 10.e6
-      upsub: ['vars_8/mesh','tec']
+      upsub: ['/scratch/do20/new_scaling/vars_8/mesh','tec']
 
 compaction:
     phis: 0.49
     z0s: 3700.0
 
 output:
-    dir: 'test_8km'
+    dir: '/scratch/do20/new_scaling/test_8km'
     makedir: False
