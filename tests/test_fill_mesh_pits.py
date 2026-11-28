@@ -27,9 +27,16 @@ def _load_fill_mesh_pits():
     import importlib.util
     import pathlib
 
+    import sys
+
     path = pathlib.Path(__file__).resolve().parents[1] / "scripts" / "fill_mesh_pits.py"
     spec = importlib.util.spec_from_file_location("fill_mesh_pits", path)
     module = importlib.util.module_from_spec(spec)
+    # Registered before it runs: the numba kernels are compiled with
+    # cache=True, and a cached kernel is reloaded through its module name. An
+    # unregistered module made every run after the first fail with
+    # "No module named '<dynamic>'" once the cache existed.
+    sys.modules["fill_mesh_pits"] = module
     spec.loader.exec_module(module)
     return module
 
