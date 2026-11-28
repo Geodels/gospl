@@ -118,7 +118,7 @@ Rule: use `MPI.COMM_WORLD` for raw collectives (Allreduce/bcast/Allgatherv); use
 ## KSP / SNES / TS lifecycle contract
 PETSc solvers follow two intentional patterns. **Use the right one for new code.** Full per-solver notes (prefixes, why each PC, failure modes) are in the subsystem files.
 
-### CACHED — hot-path solvers (21 sites)
+### CACHED — hot-path solvers (22 sites)
 Created lazily on first use, stored as `self._X`, reused for the whole run (avoids ~5–10 ms create/destroy per call).
 
 | File | Method | Cached attribute | Solver |
@@ -140,10 +140,11 @@ Created lazily on first use, stored as `self._X`, reused for the whole run (avoi
 | `sed/hillslope.py` | `_diffuseImplicitPicard` | `_ksp_picard` | KSP Richardson+bjacobi (`marpicard_`; `marineSolver: picard`, the default since 2026-11-25; `ceil(D / picardDiff)` sub-steps since 2026-11-28, `picardDiff` 0.1, at most `picardSub` 20) |
 | `sed/hillslope.py` | `_diffuseProvTracers` | `_ksp_provdiff` | KSP (only when `provOn`) |
 | `sed/carbplex.py` | `_carbBuildOp` / `_carbScreened` | `_ksp_carb` (+`_carbMat`) | KSP `fgmres`+`bjacobi` (`carbsmooth_`), screened Poisson `I - L^2 lap` of the carbonate open-water index; only when a factory uses `exposure` |
-| `sed/carbplex.py` | `_clayDecay` | `_ksp_clay` (+`_clayMat`, rebuilt every call: the coast moves) | KSP `fgmres`+hypre BoomerAMG, `bjacobi` without hypre, rtol 1e-8 (`claydecay_`; bjacobi at 1e-10 took 0.4 s a step), `(I - L^2 lap) c = 0` with land as identity rows (c = 1); only with a pelagic event's `clay_decay` |
+| `sed/carbplex.py` | `_clayDecay` | `_ksp_clay` (+`_clayMat`, cached by `_screenedOp` until the decay length or the land mask changes, collective LOR decision) | KSP `fgmres`+hypre BoomerAMG, `bjacobi` without hypre, rtol 1e-8 (`claydecay_`; bjacobi at 1e-10 took 0.4 s a step), `(I - L^2 lap) c = 0` with land as identity rows (c = 1); only with a pelagic event's `clay_decay` |
 | `sed/waveplex.py` | `_waveSolve` | `_ksp_wave` (+`_waveMat`, rebuilt every call: the coast moves) | KSP `gmres`+`bjacobi` (`wave_`), upwind `(d.grad + kappa) E = 0` per wave direction; only with a `waves:` block |
+| `sed/waveplex.py` | `_waveSolve` | `_ksp_wave_dag` (+`_wave_dag_pc`) | KSP `fgmres` + `PCSHELL` drainage-order block inverse (`wavedag_`, rtol 1e-14: exact in serial, ~one iteration per partition crossing), tried first for each wave direction; `_ksp_wave` when a direction's upwind operator has a cycle (refraction) |
 | `sed/waveplex.py` | `_waveSmooth` | `_ksp_wavesm` (+`_waveSmMat`) | KSP `fgmres`+`bjacobi` (`wavesm_`), depth smoothing over `refraction_length`; only with `refraction` and that length |
-| `sed/carbplex.py` | `_carbPlume` | `_ksp_plume` (+`_plumeMat`, rebuilt every call) | KSP `fgmres`+`bjacobi` (`plume_`), coastal plume `(I - L^2 lap) c = q` of a geochemistry species; only with a `solute` response |
+| `sed/carbplex.py` | `_carbPlume` | `_ksp_plume` (+`_plumeMat`, cached by `_screenedOp` like `_clayMat`) | KSP `fgmres`+hypre BoomerAMG, `bjacobi` without hypre (`plume_`, 2026-11-28; bjacobi before), coastal plume `(I - L^2 lap) c = q` of a geochemistry species; only with a `solute` response |
 
 **CRITICAL — collective rebuild decision.** Both coastline-gated caches above (`_smoothMat`/`_hillMat`) rebuild the operator (and redo `PCSetUp`) only when `seaID` moves. `seaID` is **rank-local**, but `_buildDiffMat` assembly and `PCSetUp` are **collective** — so the "did the coastline move?" test MUST be reduced across ranks (`rebuild = MPI.COMM_WORLD.allreduce(local_changed, op=MPI.LOR)`) before it gates those calls. Without the reduce, one rank rebuilds while another reuses, the two take different collective paths, and the run **deadlocks at np>1** (it ran fine until the per-partition coastlines drifted apart, then hung). A rank forced to rebuild with an unchanged mask reproduces its own cached matrix, so the reduce stays bit-faithful. Any future cached operator gated on a rank-local condition needs the same reduce.
 
