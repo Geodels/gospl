@@ -1541,8 +1541,14 @@ class SEAMesh(object):
                 R = (Pn * b[None, :]).sum(axis=1)
                 W = np.divide(rows, R, out=np.zeros_like(R), where=R > 0.0)
                 cs = comm.allreduce((Pn[owned] * W[owned, None]).sum(axis=0) * b, op=MPI.SUM)
-                b = b * np.divide(T, cs, out=np.ones_like(T), where=cs > 0.0)
-                b = np.where(np.isfinite(b) & (b > 0.0), b, 0.0)
+                bn = b * np.divide(T, cs, out=np.ones_like(T), where=cs > 0.0)
+                bn = np.where(np.isfinite(bn) & (bn > 0.0), bn, 0.0)
+                # b comes from reduced sums: the same on every rank, so the
+                # stop is collective-safe; converged factors change by round-off
+                done = np.all(np.abs(bn - b) <= 1.0e-13 * np.maximum(np.abs(bn), 1e-300))
+                b = bn
+                if done:
+                    break
             R = (Pn * b[None, :]).sum(axis=1)
             frac = np.divide(Pn * b[None, :], R[:, None], out=np.zeros_like(Pn),
                              where=R[:, None] > 0.0)
