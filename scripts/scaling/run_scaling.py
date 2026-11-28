@@ -25,6 +25,15 @@ Invocation (under mpirun/srun)::
 
 Produces ``scaling_results/scaling_p0008.json``.
 
+Since November 2026 the record also holds the wall time of every step (from the
+per-step run summary, ``scaling_p0008.steps.jsonl``), so the analysis can use
+the median step without the first one (solver set-up), and the peak RSS of rank 0
+and of the other ranks separately (rank 0 builds the serial mesh). The model runs
+from a copy of the input (``scaling_p0008.yml``) whose output folder is
+``<outdir>/out_p0008``, so jobs of a sweep that run at the same time never share
+an output folder; ``--yaml section.key=value`` edits that copy (a model option,
+e.g. ``--yaml domain.reuseflow=true``).
+
 All ranks participate (the profiler reduction is collective); only rank 0
 writes the JSON.
 """
@@ -51,6 +60,64 @@ def _peak_rss_mb():
     if platform.system() == "Darwin":
         return rss / (1024.0 * 1024.0)
     return rss / 1024.0
+
+
+def _parse_scalar(text):
+    """A YAML scalar ('true', '1e-3', 'picard', ...) as Python."""
+    from ruamel.yaml import YAML
+    import io
+    return YAML(typ="safe").load(io.StringIO(text))
+
+
+def _write_job_yaml(src, dst, sets, outdir):
+    """Copy the input YAML to ``dst`` with the ``--yaml`` edits applied and the
+    output folder set to ``outdir`` (deleted and recreated by the model)."""
+    from ruamel.yaml import YAML
+    yml = YAML()
+    with open(src) as fh:
+        cfg = yml.load(fh)
+    for item in sets:
+        key, sep, value = item.partition("=")
+        if not sep or "." not in key:
+            raise SystemExit("--yaml expects SECTION.KEY=VALUE, got %r" % item)
+        path = key.strip().split(".")
+        node = cfg
+        for k in path[:-1]:
+            if node.get(k) is None:
+                node[k] = {}
+            node = node[k]
+        node[path[-1]] = _parse_scalar(value)
+    if cfg.get("output") is None:
+        cfg["output"] = {}
+    cfg["output"]["dir"] = outdir
+    cfg["output"]["makedir"] = False
+    with open(dst, "w") as fh:
+        yml.dump(cfg, fh)
+
+
+def _gospl_version():
+    try:
+        import gospl
+        return str(getattr(gospl, "__version__", "unknown"))
+    except Exception:  # noqa: BLE001
+        return "unknown"
+
+
+def _git_commit():
+    """Commit of the goSPL source tree in use (an editable install), if any."""
+    import subprocess
+    try:
+        import gospl
+        here = os.path.dirname(os.path.abspath(gospl.__file__))
+        out = subprocess.run(["git", "-C", here, "rev-parse", "--short", "HEAD"],
+                             capture_output=True, text=True, timeout=10)
+        if out.returncode == 0:
+            br = subprocess.run(["git", "-C", here, "rev-parse", "--abbrev-ref", "HEAD"],
+                                capture_output=True, text=True, timeout=10)
+            return "%s (%s)" % (out.stdout.strip(), br.stdout.strip())
+    except Exception:  # noqa: BLE001
+        pass
+    return "unknown"
 
 
 def main(argv=None):
@@ -94,15 +161,36 @@ def main(argv=None):
         "int/float/bool when possible, else kept as a string. Handy for tuning "
         "sweeps without editing the YAML.",
     )
+    parser.add_argument(
+        "--yaml",
+        action="append",
+        default=[],
+        metavar="SECTION.KEY=VALUE",
+        help="set a key of the input YAML before the model is built (repeatable), "
+        "e.g. --yaml domain.reuseflow=true --yaml diffusion.marineSolver=linear. "
+        "Values are parsed as YAML scalars.",
+    )
     args = parser.parse_args(argv)
 
     comm = MPI.COMM_WORLD
     rank = comm.Get_rank()
     size = comm.Get_size()
 
+    tag = "p%04d" % size
+    outdir = os.path.abspath(args.outdir)
+    job_yaml = os.path.join(outdir, "scaling_%s.yml" % tag)
+    steps_file = os.path.join(outdir, "scaling_%s.steps.jsonl" % tag)
+    if rank == 0:
+        os.makedirs(outdir, exist_ok=True)
+        _write_job_yaml(args.input, job_yaml, args.yaml,
+                        os.path.join(outdir, "out_%s" % tag))
+        if os.path.exists(steps_file):
+            os.remove(steps_file)
+    comm.Barrier()
+
     # ---- model construction (counts as "init", measured separately) ----------
     t0 = MPI.Wtime()
-    model = Model(args.input, verbose=args.verbose, profile=True)
+    model = Model(job_yaml, verbose=args.verbose, profile=True, summary=steps_file)
     init_wall = MPI.Wtime() - t0
 
     # ---- attribute overrides (applied before runProcesses; lazily-built
@@ -180,12 +268,25 @@ def main(argv=None):
     run_wall = comm.allreduce(run_wall, op=MPI.MAX)
     init_wall = comm.allreduce(init_wall, op=MPI.MAX)
 
+    mpoints = int(getattr(model, "mpoints", 0) or 0)
     model.destroy()
 
     if rank == 0:
+        steps = []
+        if os.path.exists(steps_file):
+            for line in open(steps_file):
+                rec = json.loads(line)
+                if "end" not in rec and "wall_s" in rec and "step" in rec:
+                    steps.append(rec)
+        step_wall = [r["wall_s"] for r in steps]
+        later = sorted(step_wall[1:])
         record = {
             "nranks": size,
             "input": os.path.abspath(args.input),
+            "yaml_set": args.yaml,
+            "gospl_version": _gospl_version(),
+            "git_commit": _git_commit(),
+            "mpoints": mpoints,
             "steps": args.steps,
             "io": args.io,
             "tag": args.tag,
@@ -194,16 +295,25 @@ def main(argv=None):
             "init_wall_s": init_wall,
             "run_wall_s": run_wall,
             "rss_max_mb_per_rank": max(rss_arr),
+            "rss_rank0_mb": rss_arr[0],
+            "rss_other_max_mb": max(rss_arr[1:]) if size > 1 else rss_arr[0],
+            "rss_other_mean_mb": (sum(rss_arr[1:]) / (size - 1)) if size > 1 else rss_arr[0],
             "rss_sum_mb": sum(rss_arr),
+            "step_wall_s": step_wall,
+            "step_median_s": later[len(later) // 2] if later else None,
+            "steady_wall_s": sum(step_wall[1:]) if len(step_wall) > 1 else None,
+            "step_phases": [r.get("phases", {}) for r in steps],
             "phases": {k: v for k, v in stats.items() if k != "__meta__"},
         }
-        os.makedirs(args.outdir, exist_ok=True)
-        path = os.path.join(args.outdir, "scaling_p%04d.json" % size)
+        path = os.path.join(outdir, "scaling_%s.json" % tag)
         with open(path, "w") as fh:
             json.dump(record, fh, indent=2)
         print(
-            "[scaling] P=%d  run=%.2fs  init=%.2fs  rss/rank=%.0fMB  -> %s"
-            % (size, run_wall, init_wall, max(rss_arr), path),
+            "[scaling] P=%d  run=%.2fs  init=%.2fs  step median=%ss  "
+            "rss rank0/others=%.0f/%.0fMB  -> %s"
+            % (size, run_wall, init_wall,
+               "%.2f" % record["step_median_s"] if record["step_median_s"] else "-",
+               record["rss_rank0_mb"], record["rss_other_max_mb"], path),
             flush=True,
         )
 

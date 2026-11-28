@@ -19,7 +19,14 @@ after the sweep finishes.
 
 Usage::
 
-    python analyze_scaling.py scaling_results/ -o results/scaling
+    python analyze_scaling.py scaling_results/ -o results/scaling [--metric median]
+
+``--metric`` chooses the time the speedup is computed on: ``median`` (default
+since November 2026: the median wall time of a step, the first step, which sets
+up the solvers, excluded), ``steady`` (the sum of the steps after the first) or
+``run`` (the whole timed run, the first step included: the metric of the sweeps
+published before November 2026). Records written before the per-step times were
+added only support ``run``.
 """
 
 import os
@@ -53,21 +60,40 @@ def _phase_union(records):
     return names
 
 
-def analyse(records):
+METRIC_KEY = {"run": "run_wall_s", "steady": "steady_wall_s", "median": "step_median_s"}
+
+
+def _time(r, metric):
+    t = r.get(METRIC_KEY[metric])
+    if t is None:
+        raise SystemExit(
+            "record p=%d has no %s (written before per-step times were recorded): "
+            "use --metric run" % (r["nranks"], METRIC_KEY[metric]))
+    return t
+
+
+def analyse(records, metric="median"):
     base = records[0]
-    p0, t0 = base["nranks"], base["run_wall_s"]
+    p0, t0 = base["nranks"], _time(base, metric)
     rows = []
     for r in records:
-        p, t = r["nranks"], r["run_wall_s"]
+        p, t = r["nranks"], _time(r, metric)
         speedup = t0 / t if t > 0 else 0.0
         eff = speedup * p0 / p if p > 0 else 0.0
         rows.append(
             {
                 "nranks": p,
-                "run_wall_s": t,
+                "time_s": t,
+                "run_wall_s": r["run_wall_s"],
+                "init_wall_s": r.get("init_wall_s", float("nan")),
+                "step_median_s": r.get("step_median_s") or float("nan"),
+                "steady_wall_s": r.get("steady_wall_s") or float("nan"),
+                "steps": len(r.get("step_wall_s", [])) or r.get("steps", 0),
                 "speedup": speedup,
                 "efficiency": eff,
                 "rss_max_mb_per_rank": r.get("rss_max_mb_per_rank", float("nan")),
+                "rss_rank0_mb": r.get("rss_rank0_mb", float("nan")),
+                "rss_other_max_mb": r.get("rss_other_max_mb", float("nan")),
                 "rss_sum_mb": r.get("rss_sum_mb", float("nan")),
             }
         )
@@ -84,6 +110,14 @@ def write_csv(rows, names, records, path):
             "efficiency",
             "rss_max_mb_per_rank",
             "rss_sum_mb",
+            "metric",
+            "time_s",
+            "init_wall_s",
+            "step_median_s",
+            "steady_wall_s",
+            "steps",
+            "rss_rank0_mb",
+            "rss_other_max_mb",
         ] + ["phase_%s_mean_s" % n for n in names] + [
             "phase_%s_imbal" % n for n in names
         ]
@@ -96,31 +130,44 @@ def write_csv(rows, names, records, path):
                 "%.4f" % row["efficiency"],
                 "%.1f" % row["rss_max_mb_per_rank"],
                 "%.1f" % row["rss_sum_mb"],
+                row["metric"],
+                "%.4f" % row["time_s"],
+                "%.4f" % row["init_wall_s"],
+                "%.4f" % row["step_median_s"],
+                "%.4f" % row["steady_wall_s"],
+                row["steps"],
+                "%.1f" % row["rss_rank0_mb"],
+                "%.1f" % row["rss_other_max_mb"],
             ]
             line += ["%.4f" % r["phases"].get(n, {}).get("mean", 0.0) for n in names]
             line += ["%.2f" % r["phases"].get(n, {}).get("imbalance", 0.0) for n in names]
             w.writerow(line)
 
 
-def write_md(rows, p0, path):
+def write_md(rows, p0, path, metric="median"):
     lines = [
         "# goSPL strong-scaling summary",
         "",
-        "Baseline = %d rank(s). Speedup S(p)=T(base)/T(p); efficiency "
-        "E(p)=S·base/p (1.00 = perfect)." % p0,
+        "Baseline = %d rank(s). Speedup S(p)=T(base)/T(p) on the %s time; "
+        "efficiency E(p)=S·base/p (1.00 = perfect)." % (p0, metric),
         "",
-        "| ranks | wall (s) | speedup | efficiency | RSS/rank (MB) |",
-        "|------:|---------:|--------:|-----------:|--------------:|",
+        "| ranks | set-up (s) | step median (s) | timed run (s) | speedup | efficiency "
+        "| RSS rank 0 (MB) | RSS other ranks, max (MB) |",
+        "|------:|-----------:|----------------:|--------------:|--------:|-----------:"
+        "|----------------:|--------------------------:|",
     ]
     for row in rows:
         lines.append(
-            "| %d | %.2f | %.2f | %.0f%% | %.0f |"
+            "| %d | %.1f | %.2f | %.1f | %.2f | %.0f%% | %.0f | %.0f |"
             % (
                 row["nranks"],
+                row["init_wall_s"],
+                row["step_median_s"],
                 row["run_wall_s"],
                 row["speedup"],
                 100.0 * row["efficiency"],
-                row["rss_max_mb_per_rank"],
+                row["rss_rank0_mb"],
+                row["rss_other_max_mb"],
             )
         )
     with open(path, "w") as fh:
@@ -197,6 +244,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Analyse a goSPL scaling sweep")
     parser.add_argument("indir", help="dir with scaling_p*.json records")
     parser.add_argument("-o", "--outdir", default="results/scaling")
+    parser.add_argument("--metric", choices=sorted(METRIC_KEY), default="median",
+                        help="time the speedup is computed on (default: median step)")
     args = parser.parse_args(argv)
 
     records = _load(args.indir)
@@ -204,27 +253,30 @@ def main(argv=None):
         raise SystemExit("No scaling_p*.json found in %s" % args.indir)
 
     names = _phase_union(records)
-    rows, p0 = analyse(records)
+    rows, p0 = analyse(records, args.metric)
+    for row in rows:
+        row["metric"] = args.metric
     os.makedirs(args.outdir, exist_ok=True)
 
     # Console table.
-    print("\ngoSPL strong scaling (baseline = %d rank(s))" % p0)
-    print("%6s %10s %9s %12s %14s" % ("ranks", "wall(s)", "speedup", "efficiency",
-                                      "RSS/rank(MB)"))
+    print("\ngoSPL strong scaling (baseline = %d rank(s), %s time)" % (p0, args.metric))
+    print("%6s %10s %9s %12s %14s %14s" % ("ranks", "time(s)", "speedup", "efficiency",
+                                           "RSS0(MB)", "RSSother(MB)"))
     for row in rows:
         print(
-            "%6d %10.2f %9.2f %11.0f%% %14.0f"
+            "%6d %10.2f %9.2f %11.0f%% %14.0f %14.0f"
             % (
                 row["nranks"],
-                row["run_wall_s"],
+                row["time_s"],
                 row["speedup"],
                 100.0 * row["efficiency"],
-                row["rss_max_mb_per_rank"],
+                row["rss_rank0_mb"],
+                row["rss_other_max_mb"],
             )
         )
 
     write_csv(rows, names, records, os.path.join(args.outdir, "scaling_summary.csv"))
-    write_md(rows, p0, os.path.join(args.outdir, "scaling_summary.md"))
+    write_md(rows, p0, os.path.join(args.outdir, "scaling_summary.md"), args.metric)
     plot(rows, names, records, args.outdir)
     print("\n[analyze] wrote CSV + Markdown to %s" % args.outdir)
     return 0

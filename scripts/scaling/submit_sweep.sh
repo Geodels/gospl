@@ -25,11 +25,24 @@
 #   RES     resolution tag used to label OUTDIR/job names (default: parsed
 #           from the input filename, e.g. input_30km.yml -> 30km; falls back
 #           to "run" if nothing matches \d+km)
-#   STEPS   timesteps per run (default 20)
+#   STEPS   timesteps per run (default 10; the first step, solver set-up,
+#           is left out of the median step time)
 #   IO      on|off (default off — compute-only)
 #   MODE    native|container (default native)
 #   OUTDIR  results dir (default $PWD/scaling_<RES>)
-#   MEM_PER_CPU_GB  memory request per rank (default 4)
+#   VARIANT label of a variant of the input (default "default"), added to
+#           OUTDIR and the job names, e.g. VARIANT=reuseflow
+#   YAMLSET ';'-separated SECTION.KEY=VALUE edits of the input for this
+#           variant, e.g. YAMLSET="domain.reuseflow=true"
+#   GOSPL_ENV ';'-separated NAME=VALUE environment settings, e.g.
+#           GOSPL_ENV="GOSPL_FLOW_DAG=0"
+#   MEM_MODE fullnode|percpu (default fullnode): fullnode requests the whole
+#           memory of every node used (MEM_PER_NODE_GB x nodes, so a job
+#           below 48 ranks has its node to itself: no other job shares its
+#           memory bandwidth, and rank 0, which builds the serial mesh, has
+#           room); percpu requests ranks x MEM_PER_CPU_GB
+#   MEM_PER_NODE_GB  (default 190, Gadi normal queue)
+#   MEM_PER_CPU_GB  memory request per rank with MEM_MODE=percpu (default 4)
 #   WALLTIME  per-job walltime (default 01:00:00), applied to any rank count
 #             not covered by WALLTIME_MAP
 #   WALLTIME_MAP  optional per-rank-count walltime overrides, as a comma-
@@ -37,10 +50,12 @@
 #               WALLTIME_MAP="4=02:00:00,8=01:30:00,96=00:20:00,192=00:15:00"
 #             Rank counts not listed fall back to WALLTIME.
 #   CONTAINER  .sif path (MODE=container)
-#   PROJECT  NCI project code for -P and -l storage=scratch/P+gdata/P
-#            (default: from the .pbs file, where it is the placeholder PRJ)
+#   PROJECT  NCI project code for -P and -l storage=gdata/P+scratch/P
+#            (default do20)
 #   QUEUE    PBS queue (default normal)
 #   DEPEND   if set to 1, chain jobs so only one runs at a time (cleaner timing)
+#   DRYRUN   if set to 1, print the qsub commands without submitting
+#   AFTER    job id the first job of this sweep waits for (to chain sweeps)
 ###############################################################################
 set -euo pipefail
 
@@ -68,15 +83,21 @@ fi
 STEPS="${STEPS:-10}"
 IO="${IO:-off}"
 MODE="${MODE:-native}"
-OUTDIR="${OUTDIR:-$PWD/scaling_${RES_TAG}}"
+VARIANT="${VARIANT:-default}"
+OUTDIR="${OUTDIR:-$PWD/scaling_${RES_TAG}_${VARIANT}}"
+MEM_MODE="${MEM_MODE:-fullnode}"
+MEM_PER_NODE_GB="${MEM_PER_NODE_GB:-190}"
 MEM_PER_CPU_GB="${MEM_PER_CPU_GB:-4}"
+PROJECT="${PROJECT:-do20}"
+YAMLSET="${YAMLSET:-}"
+GOSPL_ENV="${GOSPL_ENV:-}"
 WALLTIME="${WALLTIME:-01:00:00}"
 QUEUE="${QUEUE:-normal}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 PBS="${PBS:-$HERE/gadi.pbs}"
 
 # Optional per-rank-count walltime overrides: WALLTIME_MAP="4=02:00:00,96=00:20:00"
-declare -A WALLTIME_BY_N=()
+# (plain lists, no associative array: runs with bash 3 too)
 if [ -n "${WALLTIME_MAP:-}" ]; then
     IFS=',' read -r -a _wt_pairs <<< "$WALLTIME_MAP"
     for pair in "${_wt_pairs[@]}"; do
@@ -86,25 +107,51 @@ if [ -n "${WALLTIME_MAP:-}" ]; then
             echo "ERROR: malformed WALLTIME_MAP entry '$pair' (expected N=hh:mm:ss)" >&2
             exit 1
         fi
-        WALLTIME_BY_N["$key"]="$val"
     done
 fi
+
+walltime_for() {
+    local pair
+    if [ -n "${WALLTIME_MAP:-}" ]; then
+        IFS=',' read -r -a _wt_pairs <<< "$WALLTIME_MAP"
+        for pair in "${_wt_pairs[@]}"; do
+            if [ "${pair%%=*}" = "$1" ]; then
+                echo "${pair#*=}"
+                return
+            fi
+        done
+    fi
+    echo "$WALLTIME"
+}
 
 mkdir -p "$OUTDIR"
 INPUT_ABS="$(cd "$(dirname "$INPUT")" && pwd)/$(basename "$INPUT")"
 
-echo "Sweep: res=$RES_TAG ranks=[${RANKS[*]}] steps=$STEPS io=$IO mode=$MODE -> $OUTDIR"
+echo "Sweep: res=$RES_TAG variant=$VARIANT ranks=[${RANKS[*]}] steps=$STEPS io=$IO mem=$MEM_MODE -> $OUTDIR"
+[ -n "$YAMLSET" ] && echo "  input edits: $YAMLSET"
+[ -n "$GOSPL_ENV" ] && echo "  environment: $GOSPL_ENV"
+case "$YAMLSET$GOSPL_ENV" in
+    *,*) echo "ERROR: YAMLSET/GOSPL_ENV cannot contain commas (qsub -v separator); use ';'" >&2
+         exit 1 ;;
+esac
 
 CORES_PER_NODE="${CORES_PER_NODE:-48}"
 
-prev_job=""
+prev_job="${AFTER:-}"
 for n in "${RANKS[@]}"; do
-    mem=$(( n * MEM_PER_CPU_GB ))
+    nodes=$(( (n + CORES_PER_NODE - 1) / CORES_PER_NODE ))
+    if [ "$MEM_MODE" = "fullnode" ]; then
+        mem=$(( nodes * MEM_PER_NODE_GB ))
+    else
+        mem=$(( n * MEM_PER_CPU_GB ))
+    fi
     # NOTE: passed as RANKS, not NCPUS — NCI/Gadi auto-exports a reserved
     # NCPUS env var into every job equal to the node's physical core count
     # (e.g. 48), which silently shadows any qsub -v NCPUS=<n> override for
     # n > that. gadi.pbs reads RANKS to avoid the collision.
-    vargs="RANKS=$n,INPUT=$INPUT_ABS,STEPS=$STEPS,IO=$IO,MODE=$MODE,OUTDIR=$OUTDIR"
+    vargs="RANKS=$n,INPUT=$INPUT_ABS,STEPS=$STEPS,IO=$IO,MODE=$MODE,OUTDIR=$OUTDIR,DRIVER=$HERE/run_scaling.py"
+    [ -n "$YAMLSET" ] && vargs="$vargs,YAMLSET=$YAMLSET"
+    [ -n "$GOSPL_ENV" ] && vargs="$vargs,GOSPL_ENV=$GOSPL_ENV"
     [ -n "${CONTAINER:-}" ] && vargs="$vargs,CONTAINER=$CONTAINER"
     [ -n "${GOSPL_VENV:-}" ] && vargs="$vargs,GOSPL_VENV=$GOSPL_VENV"
 
@@ -121,20 +168,28 @@ for n in "${RANKS[@]}"; do
     fi
     l_args=(-l "ncpus=$n" -l "mem=${mem}GB")
 
-    job_walltime="${WALLTIME_BY_N[$n]:-$WALLTIME}"
+    job_walltime="$(walltime_for "$n")"
 
     qsub_args=(-q "$QUEUE" "${l_args[@]}"
-               -l "walltime=$job_walltime" -v "$vargs" -N "gospl_${RES_TAG}_p${n}")
-    [ -n "${PROJECT:-}" ] && qsub_args+=(-P "$PROJECT" -l "storage=scratch/$PROJECT+gdata/$PROJECT")
-    if [ "${DEPEND:-0}" = "1" ] && [ -n "$prev_job" ]; then
+               -l "walltime=$job_walltime" -v "$vargs" -N "sc_${RES_TAG}_${VARIANT:0:6}_p${n}"
+               -P "$PROJECT" -l "storage=gdata/$PROJECT+scratch/$PROJECT")
+    if { [ "${DEPEND:-0}" = "1" ] || [ "$prev_job" = "${AFTER:-}" ]; } && [ -n "$prev_job" ]; then
         qsub_args+=(-W "depend=afterany:$prev_job")
     fi
 
-    jobid=$(qsub "${qsub_args[@]}" "$PBS")
+    if [ "${DRYRUN:-0}" = "1" ]; then
+        echo "  qsub ${qsub_args[*]} $PBS"
+        jobid="dry_p$n"
+    else
+        jobid=$(qsub "${qsub_args[@]}" "$PBS")
+    fi
     echo "  ranks=$n  mem=${mem}GB  walltime=$job_walltime  job=$jobid"
     prev_job="$jobid"
 done
 
+# last job id, for chaining the next sweep (campaign.sh reads it)
+[ -n "${LAST_JOB_FILE:-}" ] && echo "$prev_job" > "$LAST_JOB_FILE"
+
 echo
 echo "When all jobs finish:"
-echo "  python $HERE/analyze_scaling.py $OUTDIR -o results/scaling_${RES_TAG}"
+echo "  python $HERE/analyze_scaling.py $OUTDIR -o $OUTDIR/summary"

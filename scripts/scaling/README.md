@@ -8,8 +8,10 @@ enabled with `Model(..., profile=True)` or YAML `output: profile: true`).
 |---|---|
 | `run_scaling.py` | mpirun/srun entry point: runs a capped number of steps with profiling, writes `scaling_p<N>.json` (timings + speedup inputs + peak RSS). `--steps` caps downward only (never past the input's forcing range); `--verbose` enables per-phase + solver monitors; `--set ATTR=VALUE` overrides model attributes (e.g. `--set soil_solver=qn`) without editing the YAML. |
 | `local_sweep.sh` | **Workstation** driver: runs ranks 1–6 (default) sequentially under `mpirun`, writes `scaling_p<N>.json`, then auto-runs `analyze_scaling.py`. The local counterpart of `submit_sweep.sh`. |
-| `gadi.pbs` | PBS job for **one** rank count on NCI Gadi (native intel-mpi module build *or* Singularity container). Launches `RANKS` MPI ranks — deliberately **not** `NCPUS` (a reserved Gadi variable auto-set to the node core count, which silently shadowed any override above 48) — and sets `I_MPI_HYDRA_BRANCH_COUNT` so Intel-MPI spans multiple nodes (without it, >48-rank jobs all ran on one node and overwrote `scaling_p0048.json`). |
-| `submit_sweep.sh` | qsub's `gadi.pbs` once per rank count, sizing each job's `ncpus`/`mem`, optionally chaining them (`DEPEND=1`) for clean timing. |
+| `gadi.pbs` | PBS job for **one** rank count on NCI Gadi (native module build; project `do20` by default). Launches `RANKS` MPI ranks — deliberately **not** `NCPUS` (a reserved Gadi variable auto-set to the node core count, which silently shadowed any override above 48) — and sets `I_MPI_HYDRA_BRANCH_COUNT` so Intel-MPI spans multiple nodes (without it, >48-rank jobs all ran on one node and overwrote `scaling_p0048.json`). Runs the driver given by `DRIVER` (PBS runs a spooled copy of the job script, so it cannot find the driver next to itself); `YAMLSET` edits the input, `GOSPL_ENV` sets environment switches. |
+| `submit_sweep.sh` | qsub's `gadi.pbs` once per rank count, sizing each job's `ncpus`/`mem` (whole-node memory by default, `MEM_MODE=fullnode`), optionally chaining them (`DEPEND=1`); `VARIANT`/`YAMLSET`/`GOSPL_ENV` for a variant of the input; `DRYRUN=1` prints the qsub commands. |
+| `campaign.sh` | The three global meshes of the user guide (10, 8, 5 km) at the rank counts of the published sweeps, for one or more variants (`default`, `reuseflow`, `fast`, `nodag`). |
+| `compare_published.py` | Compares a new sweep with the sweep published in the user guide (`docs/user_guide/scaling/scaling_<res>km.csv`): same number of steps, set-up step included, plus the new median step and memory of rank 0 and the other ranks. |
 | `analyze_scaling.py` | Reads all `scaling_p*.json`, computes speedup/efficiency, writes CSV + Markdown + plots to `results/scaling/`. |
 | `plot_scaling.py` | Plots speedup + efficiency from a `scaling_summary.csv` **alone** (when the per-run `scaling_p*.json` are no longer around). Baselines to the smallest rank count; overlays the Amdahl-absolute curve if present. |
 
@@ -53,64 +55,86 @@ mpirun -n 1 python scripts/scaling/run_scaling.py \
 
 ## On NCI Gadi
 
-1. Edit `gadi.pbs`: set `#PBS -P <project>`, `-l storage`, and (native mode) the
-   `GOSPL_VENV` path or (container mode) the `CONTAINER` `.sif` path. The native
-   path loads the intel-mpi/petsc/hdf5/netcdf module stack (mirrors
-   `hpc_setup/nciRun.pbs`).
-2. Submit a sweep (absolute input path; pick a representative production input):
+### November 2026 campaign (project do20)
+
+The sweeps in the user guide (`docs/user_guide/hpc_scaling.rst`) were measured
+before the November 2026 changes (drainage-order solves, one-pass sediment
+cascades, memory that scales with the partition). To redo them with the current
+code:
+
+1. **Build the branch on Gadi**, in a new virtual environment so the production
+   one is left alone (the recipe of `docs/getting_started/installHPC.rst`, native
+   install; the Fortran kernels changed, so the extension must be rebuilt):
 
    ```bash
-   # native build (mirrors hpc_setup/nciRun.pbs modules)
-   PROJECT=PRJ GOSPL_VENV=$HOME/envi_gospl/bin/activate \
-     ./submit_sweep.sh /scratch/PRJ/$USER/run/input.yml 1 2 4 8 16 24 48
-
-   # or the Singularity container
-   PROJECT=PRJ MODE=container CONTAINER=/scratch/PRJ/$USER/gospl-hpc-v2026.6.13.sif \
-     ./submit_sweep.sh /scratch/PRJ/$USER/run/input.yml 1 2 4 8 16 24 48
+   module load intel-mpi/2021.13.0 hdf5/1.12.1p petsc/3.21.3 \
+               netcdf/4.9.2p intel-mkl/2023.2.0 python3/3.11.7
+   export PYTHONPATH="${PYTHONPATH:-}:/apps/petsc/3.21.3/lib/mpich/Intel"
+   python3 -m venv --system-site-packages ~/gospl-nov26
+   source ~/gospl-nov26/bin/activate
+   # ... the pip install lines of installHPC.rst ...
+   git clone -b feat/gravity-carbonates-karst https://github.com/Geodels/gospl.git gospl-nov26-src
+   cd gospl-nov26-src && python3 -m pip install --no-deps --no-build-isolation .
+   python3 -c "import gospl; print(gospl.__version__, gospl.__file__)"
    ```
 
-   Each rank count is a separate job sized `mem = ranks × MEM_PER_CPU_GB`
-   (default 4 GB/rank, raise it for large meshes). Counts >48 span multiple
-   nodes — Gadi's `normal` queue allocates in whole 48-core nodes, so use 48,
-   96, 144, 192, … there.
+2. **Use the inputs of the published sweeps** (same meshes, time step and
+   processes), in a folder on `/scratch/do20`. Each job writes its outputs to
+   `scaling_<res>_<variant>/out_p<N>` (a copy of the input with the output
+   folder changed), so jobs that run at the same time never share an output
+   folder, and nothing is written next to the input.
 
-   Add `DEPEND=1` to chain the jobs (one at a time) for the cleanest timing on a
-   shared system.
-
-3. After they finish:
+3. **Check the submission, then submit** (from the input folder):
 
    ```bash
-   python analyze_scaling.py /scratch/PRJ/$USER/run/scaling_results -o results/scaling
+   cd /scratch/do20/$USER/scaling
+   export GOSPL_VENV=$HOME/gospl-nov26/bin/activate
+   DRYRUN=1 INPUT_10KM=input0Ma_10km.yml INPUT_8KM=input0Ma_8km.yml \
+       INPUT_5KM=input0Ma_5km.yml ~/gospl-nov26-src/scripts/scaling/campaign.sh
+   INPUT_10KM=input0Ma_10km.yml INPUT_8KM=input0Ma_8km.yml \
+       INPUT_5KM=input0Ma_5km.yml ~/gospl-nov26-src/scripts/scaling/campaign.sh
+   # a variant on one mesh only, e.g. the fastest settings:
+   VARIANTS=fast INPUT_10KM=input0Ma_10km.yml ~/gospl-nov26-src/scripts/scaling/campaign.sh
    ```
 
-   → console table, `results/scaling/scaling_summary.{csv,md}`, and
-   `scaling_speedup.png` / `scaling_phases.png`.
+   Each run does 6 steps (`STEPS`): the first sets up the solvers and is left
+   out of the median step time. Every job asks for the whole memory of its
+   nodes (`MEM_MODE=fullnode`, 190 GB a node): below 48 ranks the job then has
+   its node to itself (no other job shares the memory bandwidth; Gadi charges
+   the whole node), and rank 0, which builds the serial mesh, has room.
 
-### Worked example (10 km global model)
+4. **Analyse** (login node, same modules and venv):
 
-A real end-to-end run on Gadi (project `gf22`). The `module load` + `PYTHONPATH`
-+ venv lines are only needed on the **login node** so `analyze_scaling.py` /
-`plot_scaling.py` (numpy/matplotlib) work afterwards — `submit_sweep.sh` itself
-just needs `qsub`. Adjust the project, paths and venv to your account:
+   ```bash
+   S=~/gospl-nov26-src/scripts/scaling
+   for d in scaling_10km_default scaling_8km_default scaling_5km_default; do
+       python $S/analyze_scaling.py $d -o $d/summary     # median step (default)
+   done
+   python $S/compare_published.py scaling_10km_default --res 10 --old-steps 3 \
+       --png compare_10km.png
+   ```
+
+   `analyze_scaling.py --metric run` gives the metric of the published sweeps
+   (the whole timed run, set-up step included).
+
+5. **Update the docs**: copy each `summary/scaling_summary.csv` to
+   `docs/user_guide/scaling/scaling_<res>km.csv` (keep the old files, e.g. as
+   `scaling_<res>km_2026-06.csv`, for the comparison), run
+   `python docs/user_guide/scaling/make_scaling_figure.py`, and update the
+   tables and text of `docs/user_guide/hpc_scaling.rst` and the paragraph of
+   `docs/tech_guide/benchmarks.rst` (Parallel scaling).
+
+### One sweep by hand
 
 ```bash
-# login-node environment (matches gadi.pbs's native module stack)
-module load intel-mpi/2021.13.0 hdf5/1.12.1p petsc/3.21.3 \
-            netcdf/4.9.2p intel-mkl/2023.2.0 python3/3.11.7
-export PYTHONPATH="${PYTHONPATH:-}:/apps/petsc/3.21.3/lib/mpich/Intel"
-source $HOME/gospl-smoke/bin/activate
-
-# submit the sweep (3 steps, 30 min walltime, ranks 16..240)
-WALLTIME=00:30:00 STEPS=3 PROJECT=gf22 GOSPL_VENV=$HOME/gospl-smoke/bin/activate \
-RES=10km ./submit_sweep.sh input_10km.yml 16 24 48 96 144 192 240
-
-# after the jobs finish: analyse + plot
-python analyze_scaling.py /scratch/gf22/$USER/scaling/scaling_10km -o results/scaling_10km
-python plot_scaling.py results/scaling_10km/scaling_summary.csv results/scaling_10km/scaling.png
+PROJECT=do20 GOSPL_VENV=$HOME/gospl-nov26/bin/activate RES=10km STEPS=6 \
+WALLTIME_MAP="16=01:30:00,24=01:00:00" WALLTIME=00:30:00 \
+    ./submit_sweep.sh /scratch/do20/$USER/scaling/input0Ma_10km.yml 16 24 48 96 144
 ```
 
-(The 5.9M-node 10 km mesh OOMs below ~16–24 ranks, so the sweep starts at 16;
-the analysis baselines to that smallest rank count — see the note below.)
+Counts above 48 must be whole nodes (96, 144, ...). `DEPEND=1` chains the jobs
+(one at a time). After the jobs finish:
+`python analyze_scaling.py scaling_10km_default -o scaling_10km_default/summary`.
 
 ## Plotting the results
 
@@ -123,8 +147,8 @@ python plot_scaling.py scaling_summary.csv scaling.png
 ```
 
 > **No 1-CPU baseline needed.** A production global model is memory-infeasible at
-> low rank counts (it OOMs well before 1 rank — e.g. the 5.9M-node mesh needs
-> ~6.5 GB/rank and cannot start under ~24 ranks). Both `analyze_scaling.py` and
+> low rank counts (before November 2026 the 5.9M-node mesh needed ~6.5 GB on its
+> heaviest rank and could not start under ~16 ranks). Both `analyze_scaling.py` and
 > `plot_scaling.py` therefore **baseline to the smallest rank count in the
 > sweep** (`p0`): speedup `S(p)=T(p0)/T(p)`, efficiency `E(p)=S·p0/p`, ideal line
 > `p/p0`. State "baseline = `p0` ranks" in any caption. Efficiency can read
