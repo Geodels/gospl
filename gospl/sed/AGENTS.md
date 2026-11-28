@@ -143,3 +143,7 @@ Opt-in (`gravOn`, parsed in `inputparser._readGravity`; off = byte-identical, ev
 - **Plume and clay decay** (`carbplex._screenedOp`): operator cached until the length or land mask changes (collective LOR); plume on hypre like the clay.
 - **Lithologies and provenance through the sweeps**: the continental sweep carries the lithology columns (size groups, `_pitRetL`, spill-over load added to `_litFlux`) and the provenance classes; the marine sweep carries all columns including the turbidity column (`_turbThrough` += own load + arrivals). Guards `test_continental_sweep_carries_lithologies[fine|coarse]`, `test_continental_sweep_carries_provenance`, `test_marine_sweep_carries_provenance`.
 
+## Tracer columns of the marine diffusion solved together (`_diffuseColumns`, 2026-11-28)
+
+`_diffuseProvTracers` (provenance classes and, on the feature branch, lithology columns) applies the same operator `M = I + dt_sub L(Cd)` `nsub` times to every column. `_diffuseColumns` runs the provdiff KSP's own iteration (Richardson, block-Jacobi ILU(0) in natural ordering on the owned block, warm start from the previous sub-step, stop when the preconditioned residual is below `rtol` times the preconditioned right-hand side) on all columns at once: Fortran `stencilmvm` (owned rows of the stencil, ghosts synced once per iteration per column), `ilu0fact` (one factorisation per call), `ilu0solvem`. A zero pivot on any rank (`LAND`) returns None and the per-column KSP loop runs. Guard `test_marine_tracer_columns_batched` (np=1 and np=3, equal to the per-column solves to 1e-6).
+

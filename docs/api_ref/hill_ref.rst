@@ -51,6 +51,7 @@ Class hillSLP
       ~hillSLP._diffuseJacobi
       ~hillSLP._donorDiffCoeffsF
       ~hillSLP._hillslopeProvFraction
+      ~hillSLP._diffuseColumns
       ~hillSLP._diffuseProvTracers
 
 Public functions
@@ -90,4 +91,5 @@ Private functions
 .. automethod:: sed.hillslope.hillSLP._diffuseJacobi
 .. automethod:: sed.hillslope.hillSLP._donorDiffCoeffsF
 .. automethod:: sed.hillslope.hillSLP._hillslopeProvFraction
+.. automethod:: sed.hillslope.hillSLP._diffuseColumns
 .. automethod:: sed.hillslope.hillSLP._diffuseProvTracers

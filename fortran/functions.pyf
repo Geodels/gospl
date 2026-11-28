@@ -476,6 +476,42 @@ python module _fortran
             integer, optional,check(shape(ext,0)==nc),depend(ext) :: nc=shape(ext,0)
         end subroutine fracsweep
 
+        subroutine stencilmvm(c,ngb,x,rows,y,k1,kn,m,nr,nc)
+            double precision dimension(k1,m),intent(in) :: c
+            integer dimension(kn,m),intent(in),depend(m) :: ngb
+            double precision dimension(nc,m),intent(in),depend(m) :: x
+            integer dimension(nr),intent(in) :: rows
+            double precision dimension(nc,nr),intent(out),depend(nc,nr) :: y
+            integer, optional,check(shape(c,0)==k1),depend(c) :: k1=shape(c,0)
+            integer, optional,check(shape(ngb,0)==kn),depend(ngb) :: kn=shape(ngb,0)
+            integer, optional,check(shape(c,1)==m),depend(c) :: m=shape(c,1)
+            integer, optional,check(len(rows)>=nr),depend(rows) :: nr=len(rows)
+            integer, optional,check(shape(x,0)==nc),depend(x) :: nc=shape(x,0)
+        end subroutine stencilmvm
+
+        subroutine ilu0fact(ia,ja,aa,lu,dptr,ok,n,nnz)
+            integer dimension(n + 1),intent(in) :: ia
+            integer dimension(nnz),intent(in) :: ja
+            double precision dimension(nnz),intent(in),depend(nnz) :: aa
+            double precision dimension(nnz),intent(out),depend(nnz) :: lu
+            integer dimension(n),intent(out),depend(n) :: dptr
+            integer intent(out) :: ok
+            integer, optional,check((len(ia)-1)>=n),depend(ia) :: n=(len(ia)-1)
+            integer, optional,check(len(ja)>=nnz),depend(ja) :: nnz=len(ja)
+        end subroutine ilu0fact
+
+        subroutine ilu0solvem(ia,ja,lu,dptr,r,z,n,nnz,nc)
+            integer dimension(n + 1),intent(in) :: ia
+            integer dimension(nnz),intent(in) :: ja
+            double precision dimension(nnz),intent(in),depend(nnz) :: lu
+            integer dimension(n),intent(in),depend(n) :: dptr
+            double precision dimension(nc,n),intent(in),depend(n) :: r
+            double precision dimension(nc,n),intent(out),depend(nc,n) :: z
+            integer, optional,check((len(ia)-1)>=n),depend(ia) :: n=(len(ia)-1)
+            integer, optional,check(len(ja)>=nnz),depend(ja) :: nnz=len(ja)
+            integer, optional,check(shape(r,0)==nc),depend(r) :: nc=shape(r,0)
+        end subroutine ilu0solvem
+
     end interface
 
 end python module _fortran

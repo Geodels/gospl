@@ -5,6 +5,7 @@ import petsc4py
 from gospl.tools.petscgc import safe_garbage_cleanup
 from gospl.tools.zprobe import reportVolume
 import numpy as np
+import scipy.sparse
 
 from mpi4py import MPI
 from time import process_time
@@ -13,6 +14,9 @@ from gospl.tools.constants import JACOBI_ATOL, JACOBI_MAXIT, JACOBI_QMAX, MARINE
 
 if "READTHEDOCS" not in os.environ:
     from gospl._fortran import sethillslopecoeff
+    from gospl._fortran import stencilmvm
+    from gospl._fortran import ilu0fact
+    from gospl._fortran import ilu0solvem
     from gospl._fortran import hillslp_nl
     from gospl._fortran import cellslope
     from gospl._fortran import jacobiancoeff
@@ -78,6 +82,9 @@ class hillSLP(object):
         # diffused tail getting a domain-average mix). Created lazily only when
         # provenance is on; see _diffuseProvTracers.
         self._ksp_provdiff = None
+        # Tracer columns of the marine diffusion solved together
+        # (`_diffuseColumns`); GOSPL_COLUMN_BATCH=0 keeps one KSP per column.
+        self._colBatchOn = os.environ.get("GOSPL_COLUMN_BATCH", "1") != "0"
 
         # FV face weights vDist/(eLgt*area) per (node, neighbour slot), mesh
         # geometry only; built lazily by _donorDiffCoeffs (plain numpy array).
@@ -1385,6 +1392,81 @@ class hillSLP(object):
 
         return
 
+    def _diffuseColumns(self, coeffs, cols, nsub):
+        """
+        ``nsub`` backward-Euler sub-steps ``M x_new = x_old`` of several
+        columns at once, with ``M`` the stencil ``coeffs`` (the operator of
+        ``_diffuseProvTracers``), by the iteration of its KSP (Richardson,
+        block-Jacobi ILU(0) in natural ordering, warm start from the previous
+        sub-step, stopped when the preconditioned residual is below ``rtol``
+        times the preconditioned right-hand side, PETSc's default test) but
+        on all columns together: the matrix and the factors are read once per
+        iteration for every column (Fortran ``stencilmvm``, ``ilu0fact``,
+        ``ilu0solvem``). Equal to the per-column solves to their tolerance.
+        Collective (one halo update per column and one reduction per
+        iteration).
+
+        Scratch Vecs: ``self.tmp``, ``self.tmpL``.
+
+        :arg coeffs: stencil (lpoints, 1 + maxnb): diagonal, then neighbours
+        :arg cols: initial columns (lpoints, nC), local
+        :arg nsub: number of sub-steps
+        :return: columns after the sub-steps (lpoints, nC), ghosts synced,
+            or None when the factorisation fails on a rank (zero pivot)
+        """
+        own = self.glIDs
+        nown = len(own)
+        nb = self.maxnb
+        pos = -np.ones(self.lpoints, dtype=np.int64)
+        pos[own] = np.arange(nown)
+        c = np.ascontiguousarray(coeffs[:, : 1 + nb].T, dtype=np.float64)
+        ngb = np.ascontiguousarray(self.FVmesh_ngbID[:, :nb].T, dtype=np.int32)
+        # owned diagonal block in owned (global) order, sorted columns
+        nbo = self.FVmesh_ngbID[own, :nb].astype(np.int64)
+        pc = np.where(nbo >= 0, pos[np.maximum(nbo, 0)], -1)
+        vals = coeffs[own, 1 : 1 + nb]
+        keep = (pc >= 0) & (vals != 0.0)
+        rows = np.concatenate((np.arange(nown), np.repeat(np.arange(nown), nb)[keep.ravel()]))
+        colsb = np.concatenate((np.arange(nown), pc.ravel()[keep.ravel()]))
+        data = np.concatenate((coeffs[own, 0], vals.ravel()[keep.ravel()]))
+        B = scipy.sparse.coo_matrix((data, (rows, colsb)), shape=(nown, nown)).tocsr()
+        B.sum_duplicates()
+        B.sort_indices()
+        ia = B.indptr.astype(np.int32)
+        ja = B.indices.astype(np.int32)
+        lu, dptr, ok = ilu0fact(ia, ja, np.asarray(B.data, dtype=np.float64))
+        if not MPI.COMM_WORLD.allreduce(bool(ok == 1), op=MPI.LAND):
+            return None
+        rows_own = own.astype(np.int32)
+        nC = cols.shape[1]
+        X = np.ascontiguousarray(np.asarray(cols, dtype=np.float64).T)
+        par = MPI.COMM_WORLD.Get_size() > 1
+
+        def sync(X):
+            if par:
+                for k in range(nC):
+                    self.tmp.setArray(X[k, own])
+                    self.dm.globalToLocal(self.tmp, self.tmpL)
+                    X[k] = self.tmpL.getArray()
+            return X
+
+        X = sync(X)
+        rtol = self.rtol
+        for _ in range(nsub):
+            Bv = X[:, own].copy()
+            pb = ilu0solvem(ia, ja, lu, dptr, Bv)
+            tt = MPI.COMM_WORLD.allreduce((pb * pb).sum(axis=1), op=MPI.SUM)
+            ttol = np.maximum(rtol * np.sqrt(tt), 1.0e-50)
+            for _it in range(10000):
+                R = Bv - stencilmvm(c, ngb, X, rows_own)
+                Z = ilu0solvem(ia, ja, lu, dptr, R)
+                zn = np.sqrt(MPI.COMM_WORLD.allreduce((Z * Z).sum(axis=1), op=MPI.SUM))
+                if np.all(zn <= ttol):
+                    break
+                X[:, own] += Z
+                X = sync(X)
+        return np.ascontiguousarray(X.T)
+
     def _diffuseProvTracers(self, ndepo, provThick):
         r"""
         In-model provenance (B2b-marine, diffusion lockstep): spread each source
@@ -1436,6 +1518,11 @@ class hillSLP(object):
         nlC, _ = self._donorDiffCoeffs(hloc, Cd)
         coeffs = dt_sub * nlC
         coeffs[:, 0] += 1.0                              # M = I + dt_sub * L(Cd)
+        q = self._diffuseColumns(coeffs, provThick, nsub) if self._colBatchOn else None
+        if q is not None:
+            q[q < 0.0] = 0.0
+            self._marDiffProv = q
+            return
         M = self._assembleDiffMatCSR(coeffs)
 
         if self._ksp_provdiff is None:

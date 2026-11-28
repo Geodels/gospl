@@ -3752,3 +3752,124 @@ subroutine fracsweep(ia, ja, aa, order, nord, ext, lam, cap, usecap, dep, out, &
   return
 
 end subroutine fracsweep
+
+subroutine stencilmvm(c, ngb, x, rows, y, k1, kn, m, nr, nc)
+!*****************************************************************************
+! Batched stencil product for the owned rows (hillslope._diffuseColumns):
+! y(:, i) = c(1, r) x(:, r) + sum_k c(k+1, r) x(:, ngb(k, r)) with r = rows(i)
+! (0-based local ids; neighbours < 0 or zero coefficients skipped). x holds
+! nc columns on the local nodes (ghosts synced).
+
+  implicit none
+
+  integer :: k1, kn, m, nr, nc
+  double precision, intent(in) :: c(k1, m), x(nc, m)
+  integer, intent(in) :: ngb(kn, m), rows(nr)
+  double precision, intent(out) :: y(nc, nr)
+
+  integer :: i, r, k, j
+
+  do i = 1, nr
+    r = rows(i) + 1
+    y(:, i) = c(1, r) * x(:, r)
+    do k = 1, min(kn, k1 - 1)
+      j = ngb(k, r) + 1
+      if(j >= 1 .and. j <= m .and. c(k+1, r) /= 0.d0) y(:, i) = y(:, i) + c(k+1, r) * x(:, j)
+    enddo
+  enddo
+
+  return
+
+end subroutine stencilmvm
+
+subroutine ilu0fact(ia, ja, aa, lu, dptr, ok, n, nnz)
+!*****************************************************************************
+! ILU(0) of a CSR matrix with sorted column indices in every row (0-based
+! ia/ja), natural ordering (the factor of PETSc's ILU(0) on the same block):
+! lu holds L (unit diagonal, strictly lower part) and U; dptr(i) the 1-based
+! position of the diagonal of row i. ok = 0 if a pivot is zero.
+
+  implicit none
+
+  integer :: n, nnz
+  integer, intent(in) :: ia(n+1), ja(nnz)
+  double precision, intent(in) :: aa(nnz)
+  double precision, intent(out) :: lu(nnz)
+  integer, intent(out) :: dptr(n), ok
+
+  integer :: i, k, kk, j, jj, p
+  integer, dimension(:), allocatable :: iw
+
+  allocate(iw(n))
+  lu = aa
+  ok = 1
+  dptr = 0
+  do i = 1, n
+    do k = ia(i)+1, ia(i+1)
+      if(ja(k)+1 == i) dptr(i) = k
+    enddo
+    if(dptr(i) == 0)then
+      ok = 0
+      deallocate(iw)
+      return
+    endif
+  enddo
+  iw = 0
+  do i = 1, n
+    do k = ia(i)+1, ia(i+1)
+      iw(ja(k)+1) = k
+    enddo
+    do k = ia(i)+1, ia(i+1)
+      j = ja(k) + 1
+      if(j >= i) exit
+      if(lu(dptr(j)) == 0.d0)then
+        ok = 0
+        exit
+      endif
+      lu(k) = lu(k) / lu(dptr(j))
+      do kk = dptr(j)+1, ia(j+1)
+        jj = ja(kk) + 1
+        p = iw(jj)
+        if(p /= 0) lu(p) = lu(p) - lu(k) * lu(kk)
+      enddo
+    enddo
+    do k = ia(i)+1, ia(i+1)
+      iw(ja(k)+1) = 0
+    enddo
+    if(lu(dptr(i)) == 0.d0) ok = 0
+  enddo
+  deallocate(iw)
+
+  return
+
+end subroutine ilu0fact
+
+subroutine ilu0solvem(ia, ja, lu, dptr, r, z, n, nnz, nc)
+!*****************************************************************************
+! Batched ILU(0) solve z = (LU)^-1 r for nc columns (ilu0fact factors).
+
+  implicit none
+
+  integer :: n, nnz, nc
+  integer, intent(in) :: ia(n+1), ja(nnz), dptr(n)
+  double precision, intent(in) :: lu(nnz), r(nc, n)
+  double precision, intent(out) :: z(nc, n)
+
+  integer :: i, k
+
+  do i = 1, n
+    z(:, i) = r(:, i)
+    do k = ia(i)+1, dptr(i)-1
+      z(:, i) = z(:, i) - lu(k) * z(:, ja(k)+1)
+    enddo
+  enddo
+  do i = n, 1, -1
+    do k = dptr(i)+1, ia(i+1)
+      z(:, i) = z(:, i) - lu(k) * z(:, ja(k)+1)
+    enddo
+    z(:, i) = z(:, i) / lu(dptr(i))
+  enddo
+
+  return
+
+end subroutine ilu0solvem
