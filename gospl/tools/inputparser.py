@@ -1773,11 +1773,21 @@ class ReadYaml(object):
             self.flex_eet = flexDict.get("thick", 10000.0)
             self.flex_rhos = flexDict.get("rhoc", 2300.0)
             self.young = flexDict.get("young", 65e9)
+            # Parallel direct solver of the 'fem' flexure (several ranks):
+            # 'mumps' (default) or 'superlu_dist', reproducible from one run to
+            # the next (2e-13 m vs 4e-9 m of deflection on 3 ranks) at ~3x the
+            # flexure time and ~1.3 GB more per rank on 500k nodes (2026-11-28).
+            self.flex_solver = str(flexDict.get("solver", "mumps")).lower()
+            if self.flex_solver not in ("mumps", "superlu_dist"):
+                raise ValueError(
+                    "flexure: solver must be 'mumps' or 'superlu_dist' (got %r)."
+                    % self.flex_solver)
 
         except KeyError:
             self.flexOn = False
             self.flex_method = 'fem'
             self.flexMethodSet = False
+            self.flex_solver = "mumps"
 
         self._extraFlex()
 

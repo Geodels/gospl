@@ -651,7 +651,9 @@ class GridProcess(object):
         pc = ksp.getPC()
         pc.setType("lu")
         if MPIsize > 1:
-            pc.setFactorSolverType("mumps")              # parallel direct solve
+            # parallel direct solve: MUMPS (default) or SuperLU_dist (flexure:
+            # solver), the latter reproducible from one run to the next
+            pc.setFactorSolverType(getattr(self, "flex_solver", "mumps"))
         ksp.setFromOptions()
         ksp.setUp()
         pc.setReusePreconditioner(True)                  # keep the factor across steps

@@ -222,7 +222,8 @@ Flexure and orography
        amplifies any round-off). For run-to-run reproducibility use
        ``-flexfem_pc_factor_mat_solver_type superlu_dist`` (2e-13 m between
        runs), at about 3x the flexure time and 1.3 GB more per rank on a
-       500k-node mesh on 4 ranks.
+       500k-node mesh on 4 ranks: ``flexure: solver: superlu_dist`` selects
+       it.
    * - global flexure (``method: global``)
      - spherical-harmonic solution on a regular grid (rank 0)
      -
