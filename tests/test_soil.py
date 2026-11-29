@@ -207,15 +207,26 @@ def test_soil_hillslope_conservation(minimal_ice_soil_model):
     area = m.larea
     L0 = m.Lsoil.getArray().copy()
     h0 = m.hLocal.getArray().copy()
+    sub0 = m._subaqueousMask(h0)
     m.diffuseSoil()                           # isolated soil-creep step
     dh = m.hLocal.getArray() - h0             # elevation change from creep
     dL = m.Lsoil.getArray() - L0              # soil change
     dbed = (m.hLocal.getArray() - m.Lsoil.getArray()) - (h0 - L0)  # lHbed change
+    # A node whose under-water status changes during the creep (a depression
+    # node the creep moves across FILL_LEVEL_TOL below its fill level) gains
+    # or loses its soil through the subaqueous mask, not through the creep:
+    # compare soil and elevation changes on the other nodes, and keep such
+    # flips rare (one node of the fixture, 0.6 nm from its fill level).
+    same = sub0 == m._subaqueousMask(m.hLocal.getArray())
+    assert np.count_nonzero(~same) <= max(1, m.lpoints // 200), np.count_nonzero(~same)
+    dL, dbed = dL[same], dbed[same]
+    dh_all = dh
+    dh = dh[same]
 
-    activity = float(np.sum(np.abs(dh) * area))
+    activity = float(np.sum(np.abs(dh_all) * area))
     assert activity > 0.0, "soil creep did nothing — test not exercised"
-    # (1) volume-conserving creep on the closed sphere (net ≈ 0).
-    net = float(np.sum(dh * area))
+    # (1) volume-conserving creep on the closed sphere (net ≈ 0), all nodes.
+    net = float(np.sum(dh_all * area))
     assert abs(net) / activity < 1.0e-3, "soil creep is not volume-conserving"
     # (2) soil follows the surface.
     assert np.max(np.abs(dL - dh)) < 1.0e-6, "soil change != elevation change"
@@ -507,6 +518,36 @@ def test_soil_newton_failure_last_resort_snes(tmp_path, monkeypatch):
     assert nfail == 1 + 4, nfail      # the full step, then the first sub-step of N = 2, 4, 8, 16
     sub = [e for e in ev if e["kind"] == "soil_substep"]
     assert sub and sub[0]["substeps"] in (0, 1), sub
+
+
+def test_soil_lake_mask_uses_fill_tolerance(tmp_path, monkeypatch):
+    """
+    Protects: the ponded-lake part of the soil's subaqueous mask
+    (`soilSPL._subaqueousMask`) counts a depression node as under water only
+    when its fill level is more than ``FILL_LEVEL_TOL`` above it, as
+    `gwplex._underLake` does. The fill leaves 1-ulp noise between ``lFill``
+    and the elevation that depends on the partition; the strict
+    ``lFill > hl`` removed the whole soil of a node sitting at its own fill
+    level on some rank counts only (8 nodes, then 7 cm of creep, on a soil
+    fixture at np=3; 2026-11-30).
+    """
+    from gospl.tools.constants import FILL_LEVEL_TOL
+    m = _soil_model(tmp_path, monkeypatch)
+    try:
+        hl = m.hLocal.getArray().copy()
+        land = np.where(hl > m.sealevel + 10.0)[0][:3]
+        assert len(land) == 3
+        m.pitIDs = np.full(m.lpoints, -1, dtype=int)
+        m.pitIDs[land] = 0
+        m.lFill = hl.copy()
+        m.lFill[land[0]] = np.nextafter(hl[land[0]], np.inf)        # 1 ulp: AT its fill
+        m.lFill[land[1]] = hl[land[1]] + 0.5 * FILL_LEVEL_TOL       # within the tolerance
+        m.lFill[land[2]] = hl[land[2]] + 1.0                        # 1 m of lake
+        sub = m._subaqueousMask(hl)
+        assert not sub[land[0]] and not sub[land[1]], "a node at its fill level counted as a lake"
+        assert sub[land[2]], "a node 1 m under its lake level not counted as a lake"
+    finally:
+        m.destroy()
 
 
 def test_soil_creep_ts_falls_back_to_picard(tmp_path, monkeypatch):

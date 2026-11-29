@@ -142,7 +142,7 @@ is land at spill level; (2) the lake **dries** (evaporation-limited); or (3) the
 filled-to-spill**, then subaerial.
 
 **The gate for soil/duricrust is therefore already computable from existing fields**:
-subaerial ⇔ **not `seaID` and not (`pitIDs >= 0` with `lFill > hl`)**. Today soil production
+subaerial ⇔ **not `seaID` and not (`pitIDs >= 0` with `lFill > hl + FILL_LEVEL_TOL`)** (the tolerance since 2026-11-30: a node within 1 nm of its fill level is at it, not under water; the strict test followed the partition). Today soil production
 is gated **only** on `seaID`, so continental lakes are wrongly treated as subaerial (and
 their fill dumped into `Lsoil`) — that is the gap Option 2 closes. (The water table in
 `DESIGN_WATERTABLE_DURICRUST.md` generalizes this to `h ≥ z` seepage — wetlands, near-surface

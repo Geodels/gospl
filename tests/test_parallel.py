@@ -1974,6 +1974,53 @@ def test_groundwater_partition_exact(tmp_path):
     assert de < 1.0e-5, f"np=1 vs np=3 elevation differs by {de:.3e} m"
 
 
+def test_soil_partition_exact_one_step(tmp_path):
+    """
+    Protects: one step of the soil model with strong creep
+    (minimal_soil_strata with hillslopeKa 500 and a 20 kyr step) is
+    partition-exact: np=3 matches np=1 to round-off.
+
+    Until 2026-11-30 the soil's lake mask (`soilSPL._subaqueousMask`) tested
+    ``lFill > hl`` strictly, so a depression node at its own fill level
+    (1-ulp fill noise) lost its whole soil on some rank counts: 8 nodes
+    differed, and the next creep moved the surface by up to 7.4 cm between
+    np=1 and np=3. Asserted: elevation within 1e-6 m after one step.
+    """
+    import re
+    import shutil
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    import numpy as np
+
+    if shutil.which("mpirun") is None:
+        pytest.skip("mpirun not on PATH")
+    src = FIXTURES_DIR / "minimal_soil_strata.yml"
+    if not src.exists() or not (FIXTURES_DIR / "mesh.npz").exists():
+        pytest.skip("minimal_soil_strata.yml / mesh.npz not present")
+    for f in ("mesh.npz", "soiltemp.npz"):
+        shutil.copy(FIXTURES_DIR / f, tmp_path / f)
+    text = src.read_text().replace("hillslopeKa: 0.01", "hillslopeKa: 500.")
+    for a, b in (("end: 40", "end: 60000"), ("tout: 20", "tout: 60000"),
+                 ("dt: 10.", "dt: 20000."), ("strat: 10.", "strat: 20000.")):
+        assert a in text
+        text = text.replace(a, b)
+    (tmp_path / "s.yml").write_text(re.sub(r"dir: '[^']*'", "dir: 'out'", text))
+    tool = Path(__file__).resolve().parents[1] / "scripts" / "ab_partition.py"
+    keep = tmp_path / "ab"
+    res = subprocess.run(
+        [sys.executable, str(tool), "s.yml", "-n", "3", "--steps", "1",
+         "--keep", str(keep), "--timeout", str(MPI_TIMEOUT)],
+        cwd=tmp_path, capture_output=True, text=True, env=mpi_child_env(),
+        timeout=3 * MPI_TIMEOUT)
+    a, b = keep / "ab_np1.npz", keep / "ab_np3.npz"
+    assert a.exists() and b.exists(), res.stdout[-2000:] + res.stderr[-2000:]
+    a, b = np.load(a), np.load(b)
+    de = np.nanmax(np.abs(a["elev"] - b["elev"]))
+    assert de < 1.0e-6, f"np=1 vs np=3 elevation differs by {de:.3e} m after one step"
+
+
 _EPSFILL_SCRIPT = r"""
 import json, os, sys
 import numpy as np

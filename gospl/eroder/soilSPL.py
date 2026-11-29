@@ -10,7 +10,7 @@ import numpy_indexed as npi
 from mpi4py import MPI
 from time import process_time
 
-from gospl.tools.constants import BEDROCK_EXPOSED, ICE_COVER_MIN
+from gospl.tools.constants import BEDROCK_EXPOSED, ICE_COVER_MIN, FILL_LEVEL_TOL
 
 if "READTHEDOCS" not in os.environ:
     from gospl._fortran import fctcoeff
@@ -740,9 +740,16 @@ class soilSPL(object):
 
         - **marine** — ``self.seaID`` (filled level at/below sea level);
         - **ponded continental lake** — a depression node (``pitIDs > -1``) whose
-          fill/spill level sits above the bed (``lFill > hl``), i.e. its
-          accommodation is still water-filled (a lake fills to its spillover
-          before emerging; see ``DESIGN_SOIL_REGOLITH.md`` §3).
+          fill/spill level sits more than ``FILL_LEVEL_TOL`` above the bed
+          (``lFill > hl + FILL_LEVEL_TOL``), i.e. its accommodation is still
+          water-filled (a lake fills to its spillover before emerging; see
+          ``DESIGN_SOIL_REGOLITH.md`` §3). A node within that distance of its
+          fill level is AT it, not under water: the fill leaves 1-ulp noise
+          between ``lFill`` and the elevation that depends on the partition,
+          and the strict ``lFill > hl`` removed the whole soil of such a node
+          on some rank counts and not others (8 nodes, 7 cm of creep at the
+          next step on a soil fixture at np=3; 2026-11-30). Same tolerance and
+          sense as ``gwplex._underLake``.
 
         Purely local (per-node) — no collective. Falls back to a marine-only mask
         if the pit fields are not yet populated (bare ``STRAMesh.__new__`` stubs).
@@ -752,7 +759,7 @@ class soilSPL(object):
         pitIDs = getattr(self, "pitIDs", None)
         lFill = getattr(self, "lFill", None)
         if pitIDs is not None and lFill is not None:
-            sub |= (pitIDs > -1) & (lFill > hl)
+            sub |= (pitIDs > -1) & (lFill > hl + FILL_LEVEL_TOL)
         return sub
 
     def _iceFrozenMask(self, hl):
