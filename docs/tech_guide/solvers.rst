@@ -129,7 +129,10 @@ River incision (stream power law)
      - Newton with the analytic Jacobian (since 2026-11-29,
        ``soil: solver: newton``): each step one drainage-order solve, or with
        ``G > 0`` the coupled elevation/sediment-flux fieldsplit solve
-       (``soilnewton_``, as ``spl_ed_``); backtracking line search; converged
+       (``soilnewton_``, as ``spl_ed_``); backtracking line search, and when
+       it fails the same iteration with the erodibility frozen (a Picard
+       step: bare-bedrock cells start on the clip of the soil thickness,
+       where the Newton derivative is one-sided); converged
        on the residual 2-norm (``rtol``, ``atol``), or a stagnated iterate
        within the fallback's ``max(100 rtol, 1e-4)``; at most
        ``newtonMaxIter`` (50) iterations. On failure the SNES pair below,

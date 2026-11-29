@@ -377,6 +377,41 @@ def test_soil_newton_matches_snes(tmp_path, monkeypatch):
         m.destroy()
 
 
+def test_newton_falls_back_to_the_alternative_direction(tmp_path, monkeypatch):
+    """
+    Protects: `SPL._newtonSPL` retries an iteration with ``jacobian_alt``
+    when the line search fails on the first Jacobian. The soil law passes
+    its erodibility frozen at the current state (a Picard step): at the start
+    of a step bare-bedrock cells sit on the clip of the soil thickness, where
+    the Newton derivative is one-sided; on the goSPL-examples
+    mixed_carbonate_clastic margin with ``G > 0`` the first direction did not
+    descend from the 4th step on and every step fell back to the SNES (soil
+    cost +91 % of the base step instead of +21 %, 2026-11-29). Here the first
+    Jacobian is made wrong on purpose (sign flipped, an ascent direction).
+    """
+    m = _soil_model(tmp_path, monkeypatch)
+    try:
+        m.runProcesses()
+        m.fDepa = 0.0          # no routed flux: the residual needs no fMati
+        m.fDep = np.zeros_like(m.fDep)
+
+        def wrong(h):
+            J = m._soilJacobian(h)
+            J.scale(-1.0)
+            return J
+
+        x = m.hGlobal.duplicate()
+        args = (x, m.hOld, m._form_residual_soil, wrong, lambda: None,
+                m.soil_rtol, m.soil_atol, 20, "soilnewton_", "test")
+        r, _ = m._newtonSPL(*args)
+        assert r < 0, "a wrong Jacobian alone must fail the line search"
+        r, its = m._newtonSPL(*args, jacobian_alt=lambda h: m._soilJacobian(h, frozen=True))
+        assert r in (2, 3), (r, its)
+        x.destroy()
+    finally:
+        m.destroy()
+
+
 def _nled_model(tmp_path, monkeypatch):
     """The minimal fixture with the non-linear law (n = 1.5) and deposition."""
     import re

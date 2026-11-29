@@ -364,7 +364,7 @@ class soilSPL(object):
                 )
         return r
 
-    def _soilJacobian(self, x):
+    def _soilJacobian(self, x, frozen=False):
         """
         Jacobian of the soil-SPL residual (`_form_residual_soil`) at the
         global elevation ``x``, without the dependence of the upstream
@@ -387,6 +387,8 @@ class soilSPL(object):
         Uses the scratch local Vec ``hl``.
 
         :arg x: global Vec, current elevation
+        :arg frozen: leave out :math:`c'` (the erodibility frozen at ``x``:
+            a Picard step), the fallback direction of `SPL._newtonSPL`
         :return: assembled PETSc matrix (the caller destroys it); its diagonal
             includes ``fDep`` (``1 + ...``), as the erosion matrix of
             `SPL._coupledSolve`.
@@ -416,7 +418,7 @@ class soilSPL(object):
         Sn[up] = S[up] ** n
         dSn[up] = n * S[up] ** (n - 1.0)
         rest = (1.0 - self.fDep) + c * dSn * coeffs[:, 0]
-        soilTerm = np.maximum(dc * Sn, -0.5 * rest)
+        soilTerm = 0.0 if frozen else np.maximum(dc * Sn, -0.5 * rest)
         diag = rest + soilTerm + self.fDep
         off = (c * dSn)[:, None] * coeffs[:, 1:]
         return self._receiverMatrix(diag, self.rcvIDi[:, : self.flowDir],
@@ -454,7 +456,8 @@ class soilSPL(object):
         return self._newtonSPL(
             x, guess, self._form_residual_soil, self._soilJacobian,
             lambda: self._soilQtNeg, self.soil_rtol, self.soil_atol,
-            self.soil_newton_maxit, "soilnewton_", "soil")
+            self.soil_newton_maxit, "soilnewton_", "soil",
+            jacobian_alt=lambda h: self._soilJacobian(h, frozen=True))
 
     def _adaptiveSubstepSoil(self, x, PA, surfK):
         """

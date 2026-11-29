@@ -306,7 +306,7 @@ class SPL(object):
         return out
 
     def _newtonSPL(self, x, guess, residual, jacobian, qtneg, rtol, atol,
-                   maxit, prefix, tag):
+                   maxit, prefix, tag, jacobian_alt=None):
         """
         Newton solve of an implicit stream-power residual into ``x``, shared by
         the soil-aware law (`soilSPL._solveSoilNewton`) and the non-linear
@@ -346,6 +346,12 @@ class SPL(object):
         :arg maxit: maximum number of iterations
         :arg prefix: PETSc options prefix of the coupled solve
         :arg tag: label of the trace lines
+        :arg jacobian_alt: optional second Jacobian (same signature), tried
+            for the iteration when the line search fails on the first one. The
+            soil law passes its erodibility frozen at the current state (a
+            Picard step): at the start of a step bare-bedrock cells sit
+            exactly on the clip of the soil thickness, where the Newton
+            derivative is one-sided and can point the wrong way.
 
         :return: ``(reason, iterations)``: ``2`` converged, ``3`` accepted
             within the relaxed tolerance, ``< 0`` not converged (the caller
@@ -373,32 +379,40 @@ class SPL(object):
                 if np.isfinite(fn) and fn <= relaxed * f0:
                     return 3, it
                 return -1, it
-            J = jacobian(x)
-            F.copy(result=rhs)
-            rhs.scale(-1.0)
-            if self.fDepa > 0:
-                # no flux coupling where the residual clips the flux to zero
-                fdepq = np.where(qtneg(), 0.0, self.fDep)
-                sol = self._coupledSolve(J, rhs, self._sn_zero, prefix=prefix,
-                                         fdepq=fdepq)
-                sol.copy(result=dx)
-                sol.destroy()
-            else:
-                dx.set(0.0)
-                self._solve_KSP(False, J, rhs, dx, dag=True)
-            J.destroy()
-            # Backtracking line search on ||F|| (Armijo, halving)
-            lam = 1.0
             accepted = False
-            for _ in range(8):
-                x.copy(result=xt)
-                xt.axpy(lam, dx)
-                residual(None, xt, F)
-                fnew = F.norm()
-                if np.isfinite(fnew) and fnew <= (1.0 - 1.0e-4 * lam) * fn:
-                    accepted = True
+            for jac in (jacobian, jacobian_alt):
+                if jac is None:
+                    continue
+                if jac is not jacobian:
+                    # the line search failed: restore the state at x first
+                    residual(None, x, F)
+                J = jac(x)
+                F.copy(result=rhs)
+                rhs.scale(-1.0)
+                if self.fDepa > 0:
+                    # no flux coupling where the residual clips the flux to zero
+                    fdepq = np.where(qtneg(), 0.0, self.fDep)
+                    sol = self._coupledSolve(J, rhs, self._sn_zero, prefix=prefix,
+                                             fdepq=fdepq)
+                    sol.copy(result=dx)
+                    sol.destroy()
+                else:
+                    dx.set(0.0)
+                    self._solve_KSP(False, J, rhs, dx, dag=True)
+                J.destroy()
+                # Backtracking line search on ||F|| (Armijo, halving)
+                lam = 1.0
+                for _ in range(8):
+                    x.copy(result=xt)
+                    xt.axpy(lam, dx)
+                    residual(None, xt, F)
+                    fnew = F.norm()
+                    if np.isfinite(fnew) and fnew <= (1.0 - 1.0e-4 * lam) * fn:
+                        accepted = True
+                        break
+                    lam *= 0.5
+                if accepted:
                     break
-                lam *= 0.5
             if not accepted:
                 # restore the residual state at the last iterate
                 residual(None, x, F)
