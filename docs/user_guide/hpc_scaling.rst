@@ -419,7 +419,7 @@ for another folder) and the mesh folders ``vars_10/``, ``vars_8/``,
 ``make_feature_maps.py`` writes ``features.npz`` next to each mesh (provenance
 classes, sea-surface temperature and pelagic carbonate rain from the node
 coordinates) for the feature variants. The dry run prints every ``qsub``
-command: check the project (``-P do20``, ``PROJECT`` to change it), the path of
+command: check the project (``-P do20``; ``SCALING_PROJECT`` changes it, not ``PROJECT``, which Gadi sets to your default project), the path of
 ``run_scaling.py`` (``DRIVER=``) and the inputs. ``campaign.sh`` submits two
 parts, each a set of jobs that can run at the same time (every job writes to
 its own folder and asks for the whole memory of its nodes):

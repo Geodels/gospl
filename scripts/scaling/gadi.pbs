@@ -35,7 +35,7 @@
 #           (e.g. "GOSPL_FLOW_DAG=0" to time a fallback path)
 #
 # The project code below (do20) and -l storage are overridden by
-# submit_sweep.sh when PROJECT is set.
+# submit_sweep.sh (SCALING_PROJECT, default do20).
 ###############################################################################
 #PBS -P do20
 #PBS -q normal

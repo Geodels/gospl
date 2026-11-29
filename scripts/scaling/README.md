@@ -164,7 +164,7 @@ code:
 ### One sweep by hand
 
 ```bash
-PROJECT=do20 GOSPL_VENV=$HOME/gospl-nov26/bin/activate RES=10km STEPS=6 \
+SCALING_PROJECT=do20 GOSPL_VENV=$HOME/gospl-nov26/bin/activate RES=10km STEPS=6 \
 WALLTIME_MAP="16=01:30:00,24=01:00:00" WALLTIME=00:30:00 \
     ./submit_sweep.sh /scratch/do20/new_scaling/input_10km.yml 16 24 48 96 144
 ```

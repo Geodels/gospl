@@ -20,7 +20,7 @@
 #   ./campaign.sh                # both parts
 #   PARTS=features ./campaign.sh
 #
-# Environment overrides (also those of submit_sweep.sh: PROJECT, QUEUE,
+# Environment overrides (also those of submit_sweep.sh: SCALING_PROJECT, QUEUE,
 # MEM_MODE, ...):
 #   PARTS        "scaling features" (default both)
 #   STEPS        steps per run (default 6: the first sets up the solvers and
@@ -67,7 +67,9 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 VDIR="$HERE/variants"
-export PROJECT="${PROJECT:-do20}"
+# NCI project of the jobs. Not PROJECT: Gadi sets PROJECT to your default
+# project at login, which would silently replace do20.
+export SCALING_PROJECT="${SCALING_PROJECT:-do20}"
 export STEPS="${STEPS:-6}"
 export IO="${IO:-off}"
 PARTS="${PARTS:-scaling features}"

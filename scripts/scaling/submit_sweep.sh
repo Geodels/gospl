@@ -17,7 +17,7 @@
 #
 # WALLTIME=02:00:00 \
 # WALLTIME_MAP="4=03:00:00,8=02:30:00,96=01:30:00,144=01:00:00,192=00:45:00" \
-# PROJECT=PRJ GOSPL_VENV=$HOME/gospl-smoke/bin/activate RES=10km \
+# SCALING_PROJECT=PRJ GOSPL_VENV=$HOME/gospl-smoke/bin/activate RES=10km \
 #     ./submit_sweep.sh input_10km.yml 4 8 16 24 48 96 144 192
 #
 #
@@ -52,7 +52,8 @@
 #               WALLTIME_MAP="4=02:00:00,8=01:30:00,96=00:20:00,192=00:15:00"
 #             Rank counts not listed fall back to WALLTIME.
 #   CONTAINER  .sif path (MODE=container)
-#   PROJECT  NCI project code for -P and -l storage=gdata/P+scratch/P
+#   SCALING_PROJECT  NCI project code for -P and -l storage=gdata/P+scratch/P
+#            (not PROJECT: Gadi sets PROJECT to your default project at login)
 #            (default do20)
 #   QUEUE    PBS queue (default normal)
 #   DEPEND   if set to 1, chain jobs so only one runs at a time (cleaner timing)
@@ -90,7 +91,7 @@ OUTDIR="${OUTDIR:-$PWD/scaling_${RES_TAG}_${VARIANT}}"
 MEM_MODE="${MEM_MODE:-fullnode}"
 MEM_PER_NODE_GB="${MEM_PER_NODE_GB:-190}"
 MEM_PER_CPU_GB="${MEM_PER_CPU_GB:-4}"
-PROJECT="${PROJECT:-do20}"
+PROJECT="${SCALING_PROJECT:-do20}"
 YAMLSET="${YAMLSET:-}"
 OVERLAYS="${OVERLAYS:-}"
 GOSPL_ENV="${GOSPL_ENV:-}"
@@ -130,7 +131,7 @@ walltime_for() {
 mkdir -p "$OUTDIR"
 INPUT_ABS="$(cd "$(dirname "$INPUT")" && pwd)/$(basename "$INPUT")"
 
-echo "Sweep: res=$RES_TAG variant=$VARIANT ranks=[${RANKS[*]}] steps=$STEPS io=$IO mem=$MEM_MODE -> $OUTDIR"
+echo "Sweep: project=$PROJECT res=$RES_TAG variant=$VARIANT ranks=[${RANKS[*]}] steps=$STEPS io=$IO mem=$MEM_MODE -> $OUTDIR"
 [ -n "$YAMLSET" ] && echo "  input edits: $YAMLSET"
 [ -n "$OVERLAYS" ] && echo "  overlays: $OVERLAYS"
 [ -n "$GOSPL_ENV" ] && echo "  environment: $GOSPL_ENV"
