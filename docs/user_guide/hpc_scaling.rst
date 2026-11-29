@@ -404,8 +404,7 @@ counts as above), with the campaign of :ref:`hpc_scaling_reproduce`. Each run
 does 6 steps; the tables below give the **median step** (the first step, which
 sets up the solvers, is left out) and, to compare with the published sweeps,
 which timed their first 3 steps with the set-up step included, the wall time
-of the new code's first 3 steps. The 5 km run at 96 ranks had not finished
-when this was written, so the 5 km speed-up is relative to 144 ranks.
+of the new code's first 3 steps.
 
 .. figure:: ../images/scaling_nov2026.png
    :width: 100%
@@ -504,26 +503,34 @@ when this was written, so the 5 km speed-up is relative to 144 ranks.
      - 2.9x
      - 0.69
    * - 5 km
-     - 144
-     - 53.75
+     - 96
+     - 70.84
      - 1.00
      - 1.00
-     - 432.5 / 167.1
-     - 2.6x
-     - 1.69
+     - 766.6 / 215.5
+     - 3.6x
+     - 2.19
+   * - 5 km
+     - 192
+     - 31.60
+     - 2.24
+     - 1.12
+     - 336.0 / 96.6
+     - 3.5x
+     - 1.40
    * - 5 km
      - 288
      - 24.25
-     - 2.22
-     - 1.11
+     - 2.92
+     - 0.97
      - 241.9 / 74.7
      - 3.2x
      - 1.11
    * - 5 km
      - 528
      - 14.85
-     - 3.62
-     - 0.99
+     - 4.77
+     - 0.87
      - 157.3 / 47.4
      - 3.3x
      - 0.91
@@ -548,11 +555,11 @@ and the full summaries (with the phase times) in ``scaling_<N>km.csv`` there.
   the rank-0 spill-over graph), 3.3 and 3.6 s (averaged over the 6 steps, set-up
   step included). The depression filling and the flexure are the next floors.
   The 8 km mesh keeps the superlinear range seen before (efficiency 0.99 to
-  1.14 between 48 and 240 ranks), and the 5 km mesh is still at an efficiency
-  of 0.99 at 528 ranks against 144.
+  1.14 between 48 and 240 ranks), and the 5 km mesh reaches a speed-up of 4.8
+  at 528 ranks against 96 (efficiency 0.87; 4.9 in the published sweep).
 * **Memory.** Rank 0 is unchanged (6.4, 9.7 and 23.3 GB for the 10, 8 and
   5 km meshes, the serial mesh build); the other ranks now shrink with the rank
-  count (10 km: 2.6 GB at 16 ranks, 0.64 GB at 288; 5 km: 1.7 GB at 144 ranks,
+  count (10 km: 2.6 GB at 16 ranks, 0.64 GB at 288; 5 km: 2.2 GB at 96 ranks,
   0.91 GB at 528), since no whole-mesh array is kept on every rank.
 * **Set-up** (model initialisation, not in the step times) takes about 150,
   240 and 680 s for the 10, 8 and 5 km meshes at every rank count: it is the
