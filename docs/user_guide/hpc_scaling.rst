@@ -393,10 +393,63 @@ honest way to see what scales and what doesn't.
   count — the motivation for keeping these two phases on the optimisation radar.
 
 
+.. _hpc_scaling_reproduce:
+
 Reproducing
 -----------
 
-The summary CSVs and the figure script live in ``docs/user_guide/scaling/``.
+**Running the campaign on Gadi.** The harness is in ``scripts/scaling/``
+(details in its ``README.md``). Install the goSPL version to measure in a
+virtual environment of its own (:ref:`installHPC.branch`), put the inputs of
+the sweeps (``scripts/scaling/inputs/input_10km.yml``, ``input_8km.yml``,
+``input_5km.yml``, written for ``/scratch/do20/new_scaling``: edit the paths
+for another folder) and the mesh folders ``vars_10/``, ``vars_8/``,
+``vars_5/`` in one folder, then:
+
+.. code-block:: bash
+
+    cd /scratch/do20/new_scaling
+    cp ~/gospl-nov26-src/scripts/scaling/inputs/input_*km.yml .
+    python3 ~/gospl-nov26-src/scripts/scaling/make_feature_maps.py vars_*/mesh.npz
+
+    export GOSPL_VENV=$HOME/gospl-nov26/bin/activate
+    DRYRUN=1 ~/gospl-nov26-src/scripts/scaling/campaign.sh    # print the qsub lines
+    ~/gospl-nov26-src/scripts/scaling/campaign.sh             # submit
+
+``make_feature_maps.py`` writes ``features.npz`` next to each mesh (provenance
+classes, sea-surface temperature and pelagic carbonate rain from the node
+coordinates) for the feature variants. The dry run prints every ``qsub``
+command: check the project (``-P do20``, ``PROJECT`` to change it), the path of
+``run_scaling.py`` (``DRIVER=``) and the inputs. ``campaign.sh`` submits two
+parts, each a set of jobs that can run at the same time (every job writes to
+its own folder and asks for the whole memory of its nodes):
+
+- ``PARTS=scaling``: the three meshes at the rank counts of the tables above
+  (``RESOLUTIONS`` selects meshes, ``VARIANTS`` adds options such as
+  ``reuseflow`` or ``fast``);
+- ``PARTS=features``: the 10 km mesh at 48, 96 and 192 ranks with dual
+  lithology, provenance, gravity currents, carbonates, waves, groundwater,
+  soil, ``reuseflow`` and ``fast`` (``FEATURES``, ``FEATURE_RANKS``).
+
+Each run does 6 steps; the first sets up the solvers and is left out of the
+median step time. When the jobs have finished:
+
+.. code-block:: bash
+
+    S=~/gospl-nov26-src/scripts/scaling
+    for d in scaling_10km_default scaling_8km_default scaling_5km_default; do
+        python $S/analyze_scaling.py $d -o $d/summary
+    done
+    python $S/compare_published.py scaling_10km_default --res 10 --old-steps 3 --png compare_10km.png
+    python $S/feature_cost.py . --res 10km --md feature_cost.md --png feature_cost.png
+
+``analyze_scaling.py`` gives the speedup and efficiency on the median step
+(``--metric run`` for the whole timed run, the metric of the tables above),
+with the memory of rank 0 and of the other ranks; ``compare_published.py``
+compares a sweep with the one published here; ``feature_cost.py`` gives the
+cost of each feature against the same model without it.
+
+**Updating this page.** The summary CSVs and the figure script live in ``docs/user_guide/scaling/``.
 To regenerate both figures (``scaling_hpc.png`` and ``scaling_phases.png``)
 after adding or updating a sweep CSV (``scaling_<N>km.csv``)::
 

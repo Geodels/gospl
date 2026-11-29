@@ -151,6 +151,53 @@ Submit with ``qsub <script>.pbs``.
         qsub -I -P PRJ -q express -l ncpus=4,mem=16GB,walltime=1:00:00,storage=scratch/PRJ
 
 
+.. _installHPC.branch:
+
+Installing a development branch next to a production install (Gadi)
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+To test a branch of goSPL (a feature branch, ``dev``) without touching the
+environment your production runs use, build it in a virtual environment of
+its own. The example below installs the ``feat/gravity-carbonates-karst``
+branch in ``~/gospl-nov26``; change the branch and the names as needed.
+
+.. code-block:: bash
+
+    # 1. Modules and the system mpi4py
+    module load intel-mpi/2021.13.0 hdf5/1.12.1p petsc/3.21.3 \
+                netcdf/4.9.2p intel-mkl/2023.2.0 python3/3.11.7
+    export PYTHONPATH="${PYTHONPATH:-}:/apps/petsc/3.21.3/lib/mpich/Intel"
+
+    # 2. A virtual environment of its own
+    python3 -m venv --system-site-packages ~/gospl-nov26
+    source ~/gospl-nov26/bin/activate
+    python3 -m pip install numpy ninja meson meson_python mpi4py netCDF4 h5py \
+        vtk xarray ruamel.yaml numpy-indexed pyshtools
+
+    # 3. Clone the branch and build it (this compiles the Fortran kernels)
+    cd ~
+    git clone -b feat/gravity-carbonates-karst https://github.com/Geodels/gospl.git gospl-nov26-src
+    cd gospl-nov26-src
+    python3 -m pip install --no-deps --no-build-isolation .
+
+    # 4. Check that the venv imports the new build
+    cd ~
+    export PYTHONNOUSERSITE=1
+    python3 -c "import gospl; print(gospl.__version__, gospl.__file__)"
+
+The path printed in step 4 must be under ``~/gospl-nov26/lib/``, not in the
+clone or in ``~/.local`` (see the note on user site-packages above). With an
+existing clone, ``git fetch && git checkout <branch> && git pull`` followed by
+the same ``pip install`` line does the same. Rebuild (step 3) after every
+``git pull`` that changes the Fortran kernels (``fortran/``).
+
+In a job script, load the same modules, set ``PYTHONPATH`` and
+``PYTHONNOUSERSITE=1``, and activate this environment
+(``source ~/gospl-nov26/bin/activate``) instead of the production one. The
+scaling harness of the repository takes it as ``GOSPL_VENV`` (see
+:ref:`hpc_scaling_reproduce`).
+
+
 .. _installHPC.container:
 
 Singularity / Apptainer container
