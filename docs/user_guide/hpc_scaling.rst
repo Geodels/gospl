@@ -412,8 +412,16 @@ the sweeps (``scripts/scaling/inputs/input_10km.yml``, ``input_8km.yml``,
     python3 ~/gospl-nov26-src/scripts/scaling/make_feature_maps.py vars_*/mesh.npz
 
     export GOSPL_VENV=$HOME/gospl-nov26/bin/activate
-    DRYRUN=1 ~/gospl-nov26-src/scripts/scaling/campaign.sh    # print the qsub lines
-    ~/gospl-nov26-src/scripts/scaling/campaign.sh             # submit
+    C=~/gospl-nov26-src/scripts/scaling/campaign.sh
+    DRYRUN=1 $C                                       # print the qsub lines
+    RESOLUTIONS=10km PARTS=scaling RANKS_10KM=48 $C   # one test job first
+    $C                                                # submit the campaign
+
+Run the single 48-rank job first and check that it wrote
+``scaling_10km_default/scaling_p0048.json`` and that its log ends with
+``[gadi_scaling] done``: an environment problem (a package the job cannot
+import, see :ref:`installHPC.branch`) then costs one job, not the 54 of the
+campaign.
 
 ``make_feature_maps.py`` writes ``features.npz`` next to each mesh (provenance
 classes, sea-surface temperature and pelagic carbonate rain from the node

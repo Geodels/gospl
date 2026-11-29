@@ -74,13 +74,26 @@ code:
    module load intel-mpi/2021.13.0 hdf5/1.12.1p petsc/3.21.3 \
                netcdf/4.9.2p intel-mkl/2023.2.0 python3/3.11.7
    export PYTHONPATH="${PYTHONPATH:-}:/apps/petsc/3.21.3/lib/mpich/Intel"
+   export PYTHONNOUSERSITE=1      # before pip: see below
    python3 -m venv --system-site-packages ~/gospl-nov26
    source ~/gospl-nov26/bin/activate
-   # ... the pip install lines of installHPC.rst ...
+   python3 -m pip install --no-cache-dir "numpy<2" "astropy<8" "packaging>=25" \
+       ninja meson meson_python mpi4py netCDF4 h5py vtk xarray ruamel.yaml \
+       numpy-indexed pyshtools
+   python3 -m pip check           # no broken requirements
    git clone -b feat/gravity-carbonates-karst https://github.com/Geodels/gospl.git gospl-nov26-src
    cd gospl-nov26-src && python3 -m pip install --no-deps --no-build-isolation .
-   python3 -c "import gospl; print(gospl.__version__, gospl.__file__)"
+   cd ~ && python3 -c "import mpi4py, petsc4py, h5py, netCDF4, vtk, ruamel.yaml, numpy_indexed, pyshtools, gospl; print(gospl.__file__, mpi4py.__file__)"
    ```
+
+   Two traps, both met on the first install (2026-11-29), and documented in
+   `docs/getting_started/installHPC.rst` (*Installing a development branch*):
+   without `PYTHONNOUSERSITE=1`, `pip` skips packages already in `~/.local`,
+   which the jobs then cannot import (`No module named 'mpi4py'`, the jobs set
+   `PYTHONNOUSERSITE=1`); without `"numpy<2"`, `pyshtools` pulls astropy 8 and
+   numpy 2 into the venv, which Gadi's petsc4py 3.21 and the goSPL build (made
+   against numpy 1.26) cannot use. The printed paths must be in `~/gospl-nov26`
+   or the system Python, never in `~/.local`.
 
 2. **Put the data in one folder on `/scratch/do20`** (here `/scratch/do20/$USER/new_scaling`): the inputs of the
    published sweeps (`scripts/scaling/inputs/input_10km.yml`, `input_8km.yml`,
@@ -101,13 +114,15 @@ code:
    the input with the output folder changed, and the variant's overlays
    merged), so jobs that run at the same time never share an output folder.
 
-3. **Check the submission, then submit** (from the data folder):
+3. **Check the submission, run one job, then submit** (from the data folder):
 
    ```bash
    cd /scratch/do20/$USER/new_scaling
    export GOSPL_VENV=$HOME/gospl-nov26/bin/activate
    C=~/gospl-nov26-src/scripts/scaling/campaign.sh
-   DRYRUN=1 $C                  # print the qsub commands
+   DRYRUN=1 $C                  # print the qsub commands (check -P do20)
+   RESOLUTIONS=10km PARTS=scaling RANKS_10KM=48 $C   # one test job first
+   #   -> scaling_10km_default/scaling_p0048.json, log ends "[gadi_scaling] done"
    $C                           # strong scaling of the three meshes + feature costs
    PARTS=scaling $C             # only the strong scaling
    PARTS=features $C            # only the feature costs

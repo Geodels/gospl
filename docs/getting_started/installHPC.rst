@@ -38,27 +38,27 @@ Native virtual-environment install (Gadi)
     module load intel-mpi/2021.13.0 hdf5/1.12.1p petsc/3.21.3 \
                 netcdf/4.9.2p intel-mkl/2023.2.0 python3/3.11.7
 
-    # Expose the system mpi4py linked against Intel MPI
+    # Expose the system petsc4py built against Intel MPI (mpi4py is installed
+    # with pip below: this folder does not provide it)
     export PYTHONPATH=$PETSC_BASE/lib/mpich/Intel:$PYTHONPATH
+
+    # Hide ~/.local: the venv would also see it, pip would skip a package
+    # already there, and jobs (which set PYTHONNOUSERSITE=1) could not import it
+    export PYTHONNOUSERSITE=1
 
     # Create a virtual environment (system-site-packages inherits numpy, scipy etc.)
     python3 -m venv --system-site-packages ~/envi_gospl
     source ~/envi_gospl/bin/activate
 
-    # Install goSPL Python dependencies
+    # Install goSPL Python dependencies. "numpy<2": the system petsc4py 3.21 is
+    # built against numpy 1.x; astropy 8 (pulled in by pyshtools) needs numpy 2
+    # and would upgrade numpy, scipy, pandas and matplotlib inside the venv.
+    # meson_python 0.16+, mpi4py 4.0+, netCDF4 1.7+, h5py 3.11+, vtk 9.3+.
     python3 -m pip cache purge
-    python3 -m pip install numpy
-    python3 -m pip install ninja
-    python3 -m pip install meson
-    python3 -m pip install meson_python  # 0.16+
-    python3 -m pip install mpi4py        # 4.0+
-    python3 -m pip install netCDF4       # 1.7+
-    python3 -m pip install h5py          # 3.11+
-    python3 -m pip install vtk           # 9.3+
-    python3 -m pip install xarray
-    python3 -m pip install ruamel.yaml
-    python3 -m pip install numpy-indexed
-    python3 -m pip install pyshtools
+    python3 -m pip install "numpy<2" "astropy<8" "packaging>=25" \
+        ninja meson meson_python mpi4py netCDF4 h5py vtk xarray ruamel.yaml \
+        numpy-indexed pyshtools
+    python3 -m pip check        # should report no broken requirements
 
     # Install goSPL from the goSPL repository (cd into your clone)
     python3 -m pip install --no-deps --no-build-isolation .
