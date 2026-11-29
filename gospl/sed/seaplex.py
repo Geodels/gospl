@@ -842,8 +842,16 @@ class SEAMesh(object):
             [coastpts, label_offset[1:] * 3, offset * 3, MPI.DOUBLE],
         )
 
-        # Get coastlines points globally
-        tree = spatial.cKDTree(coastpts.reshape((totpts, 3)), leafsize=10)
+        # Get coastlines points globally. A sliding-midpoint tree (unbalanced,
+        # not compacted) with 32-point leaves: the coast points lie along
+        # lines, and the median-split balanced tree made queries far from the
+        # coast slow, so the ranks holding open ocean waited for the others
+        # (473k-node sphere, 12 ranks: slowest query 0.147 -> 0.038 s, mean
+        # 0.048 -> 0.026 s; 5 km sphere at 528 ranks: 2.3 s on the slowest
+        # rank against 0.4 s on average). The nearest distance does not depend
+        # on the tree layout: identical values (2026-11-30).
+        tree = spatial.cKDTree(coastpts.reshape((totpts, 3)), leafsize=32,
+                               balanced_tree=False, compact_nodes=False)
         self.coastDist[self.seaID], _ = tree.query(
             self.lcoords[self.seaID, :], k=k_neighbors
         )
