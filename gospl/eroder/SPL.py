@@ -184,14 +184,20 @@ class SPL(object):
         :return: the elevation part of the solution (a global Vec)
         """
 
-        # Define submatrices
-        A00 = self._matrix_build_diag(-self.fDep)
+        # Define submatrices. A00 = eMat - diag(fDep): the diagonal of a copy
+        # of eMat is shifted (the same sums as diag(-fDep).axpy(eMat), whose
+        # different nonzero patterns made the axpy the slow path: 20 s a step
+        # on the 10 km sphere with the soil Newton).
+        A00 = eMat.duplicate(copy=True)
+        dA = A00.getDiagonal()
+        dA.setArray(dA.getArray() + (-self.fDep[self.glIDs]))
+        A00.setDiagonal(dA)
+        dA.destroy()
         A01 = self._matrix_build_diag(
             -(self.fDep if fdepq is None else fdepq) * self.dt / self.larea)
         A10 = self._matrix_build_diag(self.larea / self.dt)
 
         # Assemble the matrix for the coupled system
-        A00.axpy(1.0, eMat)
         mats = [[A00, A01], [A10, self.fMati]]
         sysMat = petsc4py.PETSc.Mat().createNest(mats=mats, comm=MPIcomm)
         sysMat.assemblyBegin()
@@ -376,6 +382,7 @@ class SPL(object):
             if fn <= atol or fn <= rtol * f0:
                 return 2, it
             if it == maxit or not np.isfinite(fn):
+                self._newtonRel = fn / f0 if f0 > 0.0 else 0.0
                 if np.isfinite(fn) and fn <= relaxed * f0:
                     return 3, it
                 return -1, it
@@ -416,6 +423,7 @@ class SPL(object):
             if not accepted:
                 # restore the residual state at the last iterate
                 residual(None, x, F)
+                self._newtonRel = fn / f0 if f0 > 0.0 else 0.0
                 if fn <= relaxed * f0:
                     return 3, it
                 return -2, it

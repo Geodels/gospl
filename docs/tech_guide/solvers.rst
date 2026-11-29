@@ -135,8 +135,12 @@ River incision (stream power law)
        where the Newton derivative is one-sided); converged
        on the residual 2-norm (``rtol``, ``atol``), or a stagnated iterate
        within the fallback's ``max(100 rtol, 1e-4)``; at most
-       ``newtonMaxIter`` (50) iterations. On failure the SNES pair below,
-       then adaptive sub-stepping
+       ``newtonMaxIter`` (50) iterations. On failure Newton is repeated in
+       2, then 4, 8, 16 sub-steps of the step (since 2026-11-29: the SNES
+       pair below, tried first until then, never rescued a step in the
+       10 km global runs and took up to 200 iterations before the
+       sub-steps; 3 of 10 steps at 96 ranks), and the SNES pair over the
+       full step is the last resort before the step is discarded
      - ``soil: solver: ngmres`` (SNES ``ngmres`` over ``nrichardson`` steps,
        ``soilspl_``, the default from 2026-11-25 to 11-29) with ``qn``
        fallback (``soilsplfb_``, rtol x 100), or ``qn`` (the default until

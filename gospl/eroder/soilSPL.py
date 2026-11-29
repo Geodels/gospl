@@ -324,7 +324,7 @@ class soilSPL(object):
         self.K_soil = self.Ksoil * self.dt * (PA ** self.spl_m) * elimiter
         self.K_soil[self.seaID] = 0.0
 
-    def _soilSNESsolve(self, x, guess):
+    def _soilSNESsolve(self, x, guess, snes=True, newton=True):
         """
         Solve the soil-SPL SNES into ``x`` from initial guess ``guess``: the
         primary solver, then the complementary quasi-Newton / ngmres fallback on
@@ -332,19 +332,28 @@ class soilSPL(object):
         converged reason (``>= 0`` converged, ``< 0`` both failed). Prints only
         the informational "fallback recovered" line; the caller decides what to
         do on an outright failure (sub-step, then discard).
+
+        With ``soil: solver: newton``: ``snes=False`` returns after a failed
+        Newton solve without trying the SNES pair (`_solveSoil` sub-steps
+        first: in the 10 km global runs the pair never rescued a step a Newton
+        solve had failed, and cost up to 200 iterations); ``newton=False``
+        skips the Newton solve (the last resort of `_adaptiveSubstepSoil`).
         """
-        if self.soil_solver == "newton":
+        if self.soil_solver == "newton" and newton:
             r, its = self._solveSoilNewton(x, guess)
             self._soilNewtonReason = r
             if r >= 0:
                 _rs.record(self, "soil_newton", its=int(its), relaxed=bool(r == 3))
                 return r
-            _rs.record(self, "soil_newton_failed", reason=int(r), its=int(its))
+            _rs.record(self, "soil_newton_failed", reason=int(r), its=int(its),
+                       rel_residual=float(getattr(self, "_newtonRel", -1.0)))
+            if not snes:
+                return r
             if MPIrank == 0:
                 print("Soil SPL: Newton solve did not converge (reason %d after "
                       "%d its); SNES fallback." % (r, its), flush=True)
-            if self._snes_soil is None:
-                self._snes_soil, self._snes_soil_f = self._build_soil_snes(primary=True)
+        if self.soil_solver == "newton" and self._snes_soil is None:
+            self._snes_soil, self._snes_soil_f = self._build_soil_snes(primary=True)
         guess.copy(result=x)
         self._snes_soil.solve(None, x)
         r = self._snes_soil.getConvergedReason()
@@ -492,7 +501,11 @@ class soilSPL(object):
         soilH0 = self.soilH.copy()
 
         converged, used = False, 0
-        for N in getattr(self, "_soilSubstepN", (4, 8, 16)):
+        # Newton failures go straight to sub-steps (no SNES pair), from 2
+        # sub-steps: every recovered step of the 10 km global runs needed 4
+        # sub-steps of ~18 Newton iterations after the pair had failed.
+        nlist = (2, 4, 8, 16) if self.soil_solver == "newton" else (4, 8, 16)
+        for N in getattr(self, "_soilSubstepN", nlist):
             x.setArray(hstart)                        # running elevation ← step start
             self.soilH = soilH0.copy()
             self.dt = dt_full / N
@@ -502,7 +515,7 @@ class soilSPL(object):
                 self.dm.globalToLocal(self.hOld, self.hOldLocal)
                 self.hOldArray = self.hOldLocal.getArray().copy()
                 self._soilErodibility(PA, surfK)      # Kbr/K_soil at Δt/N + current elev
-                if self._soilSNESsolve(x, self.hOld) < 0:
+                if self._soilSNESsolve(x, self.hOld, snes=False) < 0:
                     ok = False
                     break
                 self.soilH = self.nsoilH.copy()       # soil carried across sub-steps
@@ -517,6 +530,11 @@ class soilSPL(object):
         self.dm.globalToLocal(self.hOld, self.hOldLocal)
         self.hOldArray = hOldArray0
         self.soilH = soilH0
+        if not converged and self.soil_solver == "newton":
+            # the SNES pair over the full step (Newton's former fallback)
+            self._soilErodibility(PA, surfK)
+            if self._soilSNESsolve(x, self.hOld, newton=False) >= 0:
+                converged, used = True, 1
         if not converged:
             x.setArray(hstart)                        # last resort: no erosion this step
         # Rebuild nsoilH / _soilDepoGrowth (Kbr-independent) at the final
@@ -592,7 +610,7 @@ class soilSPL(object):
             self._snes_soil, self._snes_soil_f = self._build_soil_snes(primary=True)
 
         x = self._snes_soil_x
-        r = self._soilSNESsolve(x, self.hGlobal)
+        r = self._soilSNESsolve(x, self.hGlobal, snes=False)
 
         # When the full-Δt solve diverges (both primary and fallback), retry with
         # adaptive sub-stepping — Δt/N increments make the demanded per-solve

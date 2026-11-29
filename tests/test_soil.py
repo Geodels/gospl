@@ -441,6 +441,74 @@ class _FailingTS:
         return _StubSolver()
 
 
+def _soil_events(summ, kinds):
+    import json
+    return [e for l in open(summ) for e in json.loads(l).get("events", [])
+            if e["kind"] in kinds]
+
+
+def test_soil_newton_failure_substeps_without_snes(tmp_path, monkeypatch):
+    """
+    Protects: a soil Newton solve that fails over the full step goes straight
+    to Newton sub-steps, from 2 (`_adaptiveSubstepSoil`), without the SNES
+    pair, which never rescued such a step in the 10 km global runs and cost
+    up to 200 iterations; every recovered step then took 4 sub-steps.
+    """
+    from gospl.model import Model
+    m = _soil_model(tmp_path, monkeypatch)
+    m.destroy()
+    summ = tmp_path / "summary.jsonl"
+    m = Model("minimal_soil_strata.yml", verbose=False, showlog=False, summary=str(summ))
+    try:
+        assert m.soil_solver == "newton"
+        real = m._solveSoilNewton
+        calls = {"n": 0}
+
+        def first_fails(x, guess):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return -2, 5
+            return real(x, guess)
+
+        m._solveSoilNewton = first_fails
+        m.tEnd = m.tStart + m.dt
+        m.runProcesses()
+        assert np.isfinite(m.hGlobal.getArray()).all()
+    finally:
+        m.destroy()
+    ev = _soil_events(summ, {"soil_newton_failed", "soil_snes_fallback", "soil_substep"})
+    kinds = [e["kind"] for e in ev]
+    assert "soil_snes_fallback" not in kinds, kinds
+    sub = [e for e in ev if e["kind"] == "soil_substep"]
+    assert sub and sub[0]["converged"] and sub[0]["substeps"] == 2, sub
+
+
+def test_soil_newton_failure_last_resort_snes(tmp_path, monkeypatch):
+    """
+    Protects: when every Newton solve fails (full step and all sub-steps), the
+    SNES pair is tried over the full step before the step is discarded, so
+    the former fallback is kept as the last resort.
+    """
+    from gospl.model import Model
+    m = _soil_model(tmp_path, monkeypatch)
+    m.destroy()
+    summ = tmp_path / "summary.jsonl"
+    m = Model("minimal_soil_strata.yml", verbose=False, showlog=False, summary=str(summ))
+    try:
+        m._solveSoilNewton = lambda x, guess: (-2, 3)
+        m.tEnd = m.tStart + m.dt
+        m.runProcesses()
+        assert np.isfinite(m.hGlobal.getArray()).all()
+        assert m._snes_soil is not None
+    finally:
+        m.destroy()
+    ev = _soil_events(summ, {"soil_newton_failed", "soil_substep"})
+    nfail = sum(e["kind"] == "soil_newton_failed" for e in ev)
+    assert nfail == 1 + 4, nfail      # the full step, then the first sub-step of N = 2, 4, 8, 16
+    sub = [e for e in ev if e["kind"] == "soil_substep"]
+    assert sub and sub[0]["substeps"] in (0, 1), sub
+
+
 def test_soil_creep_ts_falls_back_to_picard(tmp_path, monkeypatch):
     """
     Protects: when the adaptive Rosenbrock TS of the soil creep
