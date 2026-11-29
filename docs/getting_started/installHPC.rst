@@ -168,11 +168,14 @@ branch in ``~/gospl-nov26``; change the branch and the names as needed.
                 netcdf/4.9.2p intel-mkl/2023.2.0 python3/3.11.7
     export PYTHONPATH="${PYTHONPATH:-}:/apps/petsc/3.21.3/lib/mpich/Intel"
 
-    # 2. A virtual environment of its own
+    # 2. A virtual environment of its own. PYTHONNOUSERSITE=1 first: the venv
+    #    also sees ~/.local, and pip would skip a package already there, which
+    #    the jobs (run with PYTHONNOUSERSITE=1) then cannot import.
+    export PYTHONNOUSERSITE=1
     python3 -m venv --system-site-packages ~/gospl-nov26
     source ~/gospl-nov26/bin/activate
-    python3 -m pip install numpy ninja meson meson_python mpi4py netCDF4 h5py \
-        vtk xarray ruamel.yaml numpy-indexed pyshtools
+    python3 -m pip install --no-cache-dir numpy ninja meson meson_python mpi4py \
+        netCDF4 h5py vtk xarray ruamel.yaml numpy-indexed pyshtools
 
     # 3. Clone the branch and build it (this compiles the Fortran kernels)
     cd ~
@@ -180,13 +183,17 @@ branch in ``~/gospl-nov26``; change the branch and the names as needed.
     cd gospl-nov26-src
     python3 -m pip install --no-deps --no-build-isolation .
 
-    # 4. Check that the venv imports the new build
+    # 4. Check that the venv imports the new build and everything a job needs
     cd ~
-    export PYTHONNOUSERSITE=1
     python3 -c "import gospl; print(gospl.__version__, gospl.__file__)"
+    python3 -c "import mpi4py, petsc4py, h5py, netCDF4, vtk, ruamel.yaml, numpy_indexed, pyshtools; print(mpi4py.__file__)"
 
-The path printed in step 4 must be under ``~/gospl-nov26/lib/``, not in the
-clone or in ``~/.local`` (see the note on user site-packages above). With an
+The paths printed in step 4 must be under ``~/gospl-nov26/lib/`` (or the
+system Python's site-packages), never in the clone or in ``~/.local`` (see the
+note on user site-packages above): a package that only ``~/.local`` provides
+fails in the jobs with ``ModuleNotFoundError`` (``No module named 'mpi4py'``).
+To repair such a venv, run step 2's ``pip install`` again with
+``PYTHONNOUSERSITE=1`` exported. With an
 existing clone, ``git fetch && git checkout <branch> && git pull`` followed by
 the same ``pip install`` line does the same. Rebuild (step 3) after every
 ``git pull`` that changes the Fortran kernels (``fortran/``).
