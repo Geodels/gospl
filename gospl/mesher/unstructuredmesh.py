@@ -1430,7 +1430,7 @@ class UnstMesh(object):
             "_hillMat", "_ksp_hill_lin",
             "_ksp_picard", "_ksp_provdiff", "_limL", "_limG",
             "_flexLm", "_flexA", "_flexKSP",
-            "_ts_soil", "_ts_soil_x", "_ts_soil_f",
+            "_ts_soil", "_ts_soil_x", "_ts_soil_f", "_ts_soil_be",
             "_advMatLeft", "_advMatRight", "_advKSP",
             "_oroAc", "_oroAf", "_oroKSP", "_oroQc", "_oroQs",
             "_gwMat", "_ksp_gw",

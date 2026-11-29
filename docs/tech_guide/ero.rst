@@ -264,7 +264,7 @@ The top soil layer is subject to diffusion :math:`\mathrm{q_{h}}` and follows:
 
 	\mathrm{q_{h}} = \mathrm{-D \left(1 -  e^{-H/H_0} \right) \nabla \cdot {\eta}}
 
-with :math:`\mathrm{H_0}` the soil transport decay depth for non-linear diffusion and :math:`\mathrm{D}` the coefficient of diffusion.
+with :math:`\mathrm{H_0}` the soil transport decay depth for non-linear diffusion and :math:`\mathrm{D}` the coefficient of diffusion. This creep is integrated over the step by an adaptive Rosenbrock scheme (PETSc ``TS rosw``); if it gives up (too many rejected steps, which happened on a 5.9M-node global mesh with 50 kyr steps), the step is redone by backward Euler with Newton sub-steps, and the rest of the run uses it (:ref:`solvers`).
 
 **Solving the soil-aware incision (November 2026).** Each step solves the implicit residual
 

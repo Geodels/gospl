@@ -171,9 +171,15 @@ Hillslope and soil diffusion
      - bare ``ngmres`` aborted on fine meshes; ``hillnl_`` options.
    * - soil diffusion
      - TS ``rosw`` (Rosenbrock), each stage solved with GMRES + ``gasm``
-       (atol 1e-3 m)
+       (atol 1e-3 m); if it gives up (``DIVERGED_STEP_REJECTED``), the step
+       is redone by backward Euler and every later step too (since
+       2026-11-29, ``soilbe_``: 10 sub-steps, each solved by Newton with
+       GMRES + ``gasm``, halved when Newton fails)
      - do not set the stage solve to ``preonly``: a Rosenbrock scheme needs
-       each stage solved.
+       each stage solved. Without the fallback the failed TS aborted every
+       soil run of the 10 km global scaling campaign in its third step. On a
+       370,830-node sphere at 4 ranks backward Euler takes 1.2 s a step
+       against 0.4 s for ``rosw`` (whole step 8.8 s against 8.1 s).
 
 
 Marine and lake deposition

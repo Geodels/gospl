@@ -412,6 +412,52 @@ def test_newton_falls_back_to_the_alternative_direction(tmp_path, monkeypatch):
         m.destroy()
 
 
+class _FailingTS:
+    """Stand-in for the soil creep TS whose solve gives up (the converged
+    reason of DIVERGED_STEP_REJECTED), to exercise the fallback."""
+    def __getattr__(self, name):
+        return lambda *a, **k: None
+    def getTime(self):
+        return 0.0
+    def getConvergedReason(self):
+        return -5
+    def getStepRejections(self):
+        return 10
+
+
+def test_soil_creep_falls_back_to_backward_euler(tmp_path, monkeypatch):
+    """
+    Protects: when the adaptive Rosenbrock TS of the soil creep gives up
+    (``DIVERGED_STEP_REJECTED``), `diffuseSoil` redoes the step by backward
+    Euler (`_soilCreepBEuler`) and keeps it for the rest of the run, instead of
+    aborting. On the 5.9M-node sphere of the scaling campaign the TS failed in
+    the third step and every soil job died (2026-11-29). The fallback result
+    agrees with the TS run to within the time-integration error.
+    """
+    # reference run with the adaptive TS
+    (tmp_path / "a").mkdir(); (tmp_path / "b").mkdir()
+    m = _soil_model(tmp_path / "a", monkeypatch)
+    try:
+        m.runProcesses()
+        h_ref = m.hGlobal.getArray().copy()
+    finally:
+        m.destroy()
+    m = _soil_model(tmp_path / "b", monkeypatch)
+    try:
+        m._ts_soil = _FailingTS()
+        m._ts_soil_x = m.tmp1.duplicate()   # created with the real TS
+        m._ts_soil_f = m.tmp1.duplicate()
+        m.runProcesses()
+        assert m._soilCreepFallback, "the failed TS did not switch to backward Euler"
+        assert m._ts_soil_be is not None
+        h_fb = m.hGlobal.getArray().copy()
+        m._ts_soil = None      # the stand-in has nothing to destroy
+    finally:
+        m.destroy()
+    assert np.isfinite(h_fb).all()
+    assert np.abs(h_fb - h_ref).max() < 1.0e-2, np.abs(h_fb - h_ref).max()
+
+
 def _nled_model(tmp_path, monkeypatch):
     """The minimal fixture with the non-linear law (n = 1.5) and deposition."""
     import re

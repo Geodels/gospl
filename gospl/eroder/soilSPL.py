@@ -83,6 +83,9 @@ class soilSPL(object):
         # Cached TS for the non-linear soil diffusion (rosw scheme); created
         # lazily on first call and reused across timesteps.
         self._ts_soil = None
+        # Backward-Euler fallback of the soil creep TS (`_soilCreepBEuler`)
+        self._ts_soil_be = None
+        self._soilCreepFallback = False
         # channel cells held fixed in the soil creep (`channelQ`), or None
         self._soilChan = None
         self._ts_soil_x = None
@@ -1045,6 +1048,56 @@ class soilSPL(object):
             self._hillDelivProv[ids, self.source_class[ids]] += rate[ids]
         return
 
+    def _soilCreepBEuler(self, x):
+        """
+        Soil creep over the step by backward Euler, the fallback of the
+        adaptive Rosenbrock TS of `diffuseSoil` (same residual
+        `_evalFunctionSoil` and Jacobian `_evalJacobianSoil`). Each sub-step is
+        solved by Newton (``newtonls``, GMRES + GASM to rtol 1e-8); a sub-step
+        whose Newton solve fails is halved and retried. Starts with
+        ``soil_creep_substeps`` (10) sub-steps of equal length. The TS is
+        cached (``_ts_soil_be``).
+
+        :arg x: global Vec, the state at the start of the step (overwritten by
+            the state at its end)
+        """
+        if self._ts_soil_be is None:
+            ts = petsc4py.PETSc.TS().create(comm=petsc4py.PETSc.COMM_WORLD)
+            ts.setType("beuler")
+            ts.setIFunction(self._evalFunctionSoil, self._ts_soil_f)
+            ts.setIJacobian(self._evalJacobianSoil, self._dmMat())
+            ts.setExactFinalTime(petsc4py.PETSc.TS.ExactFinalTime.MATCHSTEP)
+            ts.setMaxSNESFailures(-1)
+            snes = ts.getSNES()
+            snes.setType("newtonls")
+            snes.setTolerances(rtol=1.0e-8, atol=1.0e-6, stol=0.0, max_it=20)
+            ksp = snes.getKSP()
+            ksp.setType("gmres")
+            ksp.setTolerances(rtol=1.0e-8, atol=1.0e-12, max_it=1000)
+            ksp.getPC().setType("gasm")
+            ts.setOptionsPrefix("soilbe_")
+            # fixed sub-steps, halved on a failed Newton solve (petsc4py 3.21
+            # has no TSAdapt accessor: through the options database)
+            opts = petsc4py.PETSc.Options()
+            if not opts.hasName("soilbe_ts_adapt_type"):
+                opts.setValue("soilbe_ts_adapt_type", "none")
+            ts.setFromOptions()
+            self._ts_soil_be = ts
+        ts = self._ts_soil_be
+        nsub = max(int(getattr(self, "soil_creep_substeps", 10)), 1)
+        ts.setTime(0.0)
+        ts.setStepNumber(0)
+        ts.setTimeStep(self.dt / nsub)
+        ts.setMaxTime(self.dt)
+        ts.setMaxSteps(100 * nsub)
+        ts.solve(x)
+        r = ts.getConvergedReason()
+        if r < 0:
+            _rs.record(self, "soil_creep_beuler_failed", reason=int(r))
+            if MPIrank == 0:
+                print("[soil] backward Euler creep did not reach the end of the step "
+                      "(reason %d)" % r, flush=True)
+
     def diffuseSoil(self):
         r"""
         For river-transported sediments reaching the marine realm, this function computes the related marine deposition diffusion. It is based on a non-linear diffusion approach.
@@ -1090,6 +1143,9 @@ class soilSPL(object):
             ts.setExactFinalTime(petsc4py.PETSc.TS.ExactFinalTime.MATCHSTEP)
             # Allow an unlimited number of failures (step rejected and retried)
             ts.setMaxSNESFailures(-1)
+            # A failed solve returns a negative converged reason instead of
+            # raising, so diffuseSoil can fall back to backward Euler.
+            ts.setErrorIfStepFails(False)
             # SNES nonlinear solver
             snes = ts.getSNES()
             snes.setTolerances(max_it=10)
@@ -1137,8 +1193,31 @@ class soilSPL(object):
         # what the hillslopes deliver to them joins the river load.
         self._soilChan = self._channelMask()
 
-        # Solve nonlinear equation
-        ts.solve(x)
+        # Solve nonlinear equation. The adaptive Rosenbrock TS can give up
+        # (DIVERGED_STEP_REJECTED after its maximum number of rejected steps):
+        # on a 5.9M-node sphere with soil (50 kyr steps) it did so in the third
+        # step and aborted the run (2026-11-29). The step is then redone from
+        # its start by backward Euler (`_soilCreepBEuler`), and every later step
+        # too (sticky): the converged reason is global, so every rank takes the
+        # same branch.
+        if not self._soilCreepFallback:
+            ts.solve(x)
+            if ts.getConvergedReason() < 0:
+                if MPIrank == 0:
+                    print(
+                        "[soil] adaptive TS creep failed (reason %d after %d rejected "
+                        "steps); backward Euler for the rest of the run"
+                        % (ts.getConvergedReason(), ts.getStepRejections()),
+                        flush=True,
+                    )
+                _rs.record(self, "soil_creep_fallback",
+                           reason=int(ts.getConvergedReason()),
+                           rejected=int(ts.getStepRejections()))
+                self._soilCreepFallback = True
+                self._evalSolutionSoil(tstart, x)
+                self._soilCreepBEuler(x)
+        else:
+            self._soilCreepBEuler(x)
         if self._soilChan is not None:
             self._soilChannelSupply(x)
 
