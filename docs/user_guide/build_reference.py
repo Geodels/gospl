@@ -373,11 +373,11 @@ MOD_DOMAIN = {"orography": "flat", "flexure_flat": "flat", "cyclic": "flat",
               "flexure_global": "sphere"}
 
 
-# the same numbers (Nov 2026), for a build without the cost table
-COST_FALLBACK = {"spl_transport": 33, "soil": 25, "orography": 2, "ice": 11, "strata": 2,
-                 "dual": 5, "provenance": 23, "groundwater": 37, "duricrust": 0, "geochem": 26,
-                 "gravity": 21, "pelagic": 40, "carbonate": 56, "waves": 7,
-                 "coastal_erosion": 0, "karst": 1, "flexure_flat": 1, "flexure_global": 1}
+# the same numbers (29 Nov 2026), for a build without the cost table
+COST_FALLBACK = {"spl_transport": 52, "soil": 21, "orography": 3, "ice": 8, "strata": 4,
+                 "dual": 5, "provenance": 58, "groundwater": 57, "duricrust": 0, "geochem": 38,
+                 "gravity": 13, "pelagic": 65, "carbonate": 91, "waves": 3,
+                 "coastal_erosion": 0, "karst": 2, "flexure_flat": 1, "flexure_global": 1}
 
 
 def _has_cost_page():

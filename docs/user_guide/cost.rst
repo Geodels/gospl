@@ -36,10 +36,16 @@ How it was measured
   ``sed`` and the marine step ``sea``), against the run it is added to.
 - **Memory**: each rank's resident memory sampled during the run: the median
   during the steps and the peak, for the largest rank.
-- **Machine**: Apple M4 Max laptop, macOS, goSPL 2026.7.14 with the gravity
-  currents, carbonates and karst, PETSc 3.21; one and four MPI ranks.
+- **Machine**: Apple M4 Max laptop, macOS, PETSc 3.21; one and four MPI
+  ranks. Code: goSPL with the gravity currents, carbonates and karst and the
+  November 2026 solvers (drainage-order solves, one-pass sediment cascades,
+  Newton solves of the soil and non-linear stream power laws), measured on
+  29 November 2026.
 
-Repeated runs of the base agree to about 3 % in time. The script is
+The November 2026 solvers made the base step about twice as fast (1.67 to
+0.85 s on one rank, 0.53 to 0.34 s on four), more than most options, so
+several options now read as a larger share of a shorter step. Repeated runs
+of the base agree to about 3 % in time. The script is
 ``scripts/option_cost.py`` (:ref:`cost_measure`); the raw numbers are in
 ``docs/user_guide/scaling/``.
 
@@ -54,7 +60,7 @@ Time per step
 
    Left: the step of each option in % of the base step at the same rank count
    (tint: the whole step; solid: the time the option adds). Right: the time
-   per step in seconds. The base step takes 1.67 s on one rank and 0.53 s on
+   per step in seconds. The base step takes 0.85 s on one rank and 0.34 s on
    four.
 
 .. include:: scaling/option_cost_table.rst
@@ -70,21 +76,27 @@ your model.
   every provenance class is routed through the cascades and spread by the
   marine diffusion with the bulk sediment. Dual lithology adds one column,
   the pelagic rain one (``carb_mud``), the carbonates three (``carb_sand``,
-  ``carb_mud``, ``reef``), provenance one per class.
-- **Processes with implicit solves of their own**: the soil, the groundwater
-  head and its geochemistry, the transport-limited stream power law.
+  ``carb_mud``, ``reef``), provenance one per class. With several columns the
+  marine cascade is the hop-by-hop iteration (it sets the composition of what
+  each cell keeps), not the one-pass sweep of the bulk sediment, which is
+  why the carbonates (+91 %), the pelagic rain (+65 %) and provenance
+  (+58 %) cost more than any other option.
+- **Processes with implicit solves of their own**: the groundwater head and
+  its geochemistry, the transport-limited stream power law (its coupled
+  erosion-deposition solve), and the soil (+21 %, a Newton solve).
 - **Cheap**: flexure (the operator is factorised once), ice, the
   stratigraphy itself, the carbonate factories, waves, coastal erosion and
   karst.
 
 **With the mesh size.** On the same margin re-meshed from 12,000 to 757,000
 nodes (four ranks), the base step grows about linearly with the number of
-nodes (0.11 to 7.8 s). The relative cost of most options stays within
-±10 % of the table: dual lithology +3 to +13 %, gravity currents +15 to +33 %,
-the geochemistry +37 to +55 %, flexure about 0 %. Provenance (+22 to +54 %)
-and the carbonates (+51 to +86 %) grow slowly with the size, and the soil
-grows the most (+11 % at 12,000 nodes, +79 % at 757,000): its non-linear
-solve needs more iterations on fine meshes.
+nodes (0.056 to 4.5 s for 63 times the nodes). The relative cost of several
+options stays about the same: dual lithology +14 to +20 %, gravity currents
++42 to +44 %, the soil +21 to +69 %, flexure 0 to +4 %, the geochemistry +60
+to +91 %. The options that route columns grow with the size: provenance from
++77 % (12,000 nodes) to +188 % (757,000), the pelagic rain from +78 % to
++160 %, the carbonates from +124 % to +271 %, because the hop-by-hop marine
+cascade needs more passes as the sediment paths get longer.
 
 
 Memory
@@ -103,15 +115,17 @@ Memory
 Each rank first holds about **560 MB** of libraries (PETSc, MPI, NumPy,
 SciPy, VTK), whatever the mesh. The base model then needs a few kB per node
 of the rank (the mesh, the flow and diffusion matrices and their solvers):
-about 200 MB per rank here at four ranks, 550 MB on one rank.
+about 180 to 200 MB per rank here at four ranks, 450 MB on one rank.
 
-On four ranks every option stays within +12 % of the base (flexure is the
-largest: its factorised operator is kept for the whole run). On one rank
-waves (+36 %, one transport solve per wave direction), flexure (+27 %) and
-the turbidity and geochemistry solves (+10 to +20 %) stand out. Differences
-below about 15 % on one rank are within the scatter of the measurement
-(macOS reclaims freed memory lazily): stratigraphy alone reads +15 % and dual
-lithology, which includes it, -4 %.
+On four ranks every option stays within about +10 % of the base, the
+largest being the transport-limited stream power law (its coupled
+erosion-deposition solve) and the carbonate options. On one rank the
+turbidity (+26 % at its peak), karst (+20 %), the geochemistry (+17 %),
+coastal erosion (+16 %), flexure (+15 %: its factorised operator is kept for
+the whole run) and waves (+13 %, one transport solve per wave direction)
+stand out. Differences below about 15 % on one rank are within the scatter
+of the measurement (macOS reclaims freed memory lazily): dual lithology,
+which includes the stratigraphy, reads less than the stratigraphy alone.
 
 The cost that these 10-step runs do not show is the **stratigraphy**, which
 allocates every layer of the run at the start:
@@ -146,11 +160,12 @@ Building up a run
 Rough times relative to the base step (four ranks, from the table):
 
 - erosion, hillslope and marine deposition: **1x**
-- + stratigraphy and dual lithology: **~1.1x**
-- + provenance (3 classes): **~1.45x**
-- + carbonates, waves, coastal erosion and karst (on dual): **~1.9x**
-- + groundwater, duricrust and geochemistry: **+0.5x**
-- + soil: **+0.2x** (more on fine meshes)
+- + stratigraphy and dual lithology: **~1.15x**
+- + provenance (3 classes): **~1.8x** (more on fine meshes)
+- + carbonates, waves, coastal erosion and karst (on dual): **~2.2x** (more
+  on fine meshes)
+- + groundwater, duricrust and geochemistry: **+0.8x**
+- + soil: **+0.2x**
 
 Memory: ~560 MB per rank, plus a few kB per node of the rank, plus the
 stratigraphy (per node and per layer, above).
