@@ -118,7 +118,7 @@ Rule: use `MPI.COMM_WORLD` for raw collectives (Allreduce/bcast/Allgatherv); use
 ## KSP / SNES / TS lifecycle contract
 PETSc solvers follow two intentional patterns. **Use the right one for new code.** Full per-solver notes (prefixes, why each PC, failure modes) are in the subsystem files.
 
-### CACHED — hot-path solvers (22 sites)
+### CACHED — hot-path solvers (23 sites)
 Created lazily on first use, stored as `self._X`, reused for the whole run (avoids ~5–10 ms create/destroy per call).
 
 | File | Method | Cached attribute | Solver |
@@ -132,7 +132,8 @@ Created lazily on first use, stored as `self._X`, reused for the whole run (avoi
 | `eroder/nlSPL.py` | `_solveNL_ed` | `_sn_*` (shared Newton Vecs, `SPL._newtonSPL`), `_snes_ed` (+`_fb`) | Newton with the analytic Jacobian (`_edJacobian`, default since 2026-11-29; coupled fieldsplit `nlsplnewton_`), then SNES `qn`, `ngmres` fallback |
 | `eroder/nlSPL.py` | `_solveNL` | `_snes_nl` | SNES nrichardson + analytic Jacobian |
 | `eroder/soilSPL.py` | `_solveSoil` | `_sn_F`/`_sn_dx`/`_sn_x`/`_sn_rhs`/`_sn_zero` (Newton Vecs, allocated in `SPL.__init__`, shared with nlSPL), `_snes_soil` (+`_fb`) | Newton with the analytic Jacobian (`_solveSoilNewton` -> `SPL._newtonSPL`, default since 2026-11-29; drainage-order solve, or the coupled fieldsplit `soilnewton_` with `G > 0`), then SNES `qn`/`ngmres` (`soilspl_`/`soilsplfb_`), then adaptive sub-stepping |
-| `eroder/soilSPL.py` | `diffuseSoil` | `_ts_soil` (+ `_ts_soil_be`) | TS rosw; stage solve gmres+gasm (NOT preonly), atol 1e-3 m, rtol 0; on DIVERGED_STEP_REJECTED backward Euler (`_soilCreepBEuler`, `soilbe_`, sticky) |
+| `eroder/soilSPL.py` | `diffuseSoil` | `_ksp_soilpic` (+ `_soilPicB`/`_soilPicX0`) | Picard creep (`_soilCreepPicard`, `soil: creepSolver: picard`, default since 2026-11-29): lagged-diffusivity backward Euler, sub-steps from the explicit surface change (`creepDz` x `decayDepth`) and the diffusion number, each solved matrix-free by `_diffuseJacobi` or by KSP Richardson+bjacobi (`soilpicard_`); a failed KSP keeps the step-start surface |
+| `eroder/soilSPL.py` | `_soilCreepTS` | `_ts_soil` | TS rosw (`creepSolver: ts`); stage solve gmres+BoomerAMG (NOT preonly), atol 1e-3 m, rtol 0; on DIVERGED_STEP_REJECTED the Picard creep, sticky |
 | `sed/hillslope.py` | `_hillSlopeNL` | `_snes_hill` (+`_snes_hill_sG/sL` slope halo) | SNES `qn` (`hillnl_`; bare `ngmres` aborted on fine meshes) |
 | `sed/hillslope.py` | `_diffuseImplicit` | `_ts_marine` | TS rosw (marine + lake, `marineSolver: ts`); stage solve gmres+gasm (NOT preonly: rosw has no Newton correction) |
 | `sed/hillslope.py` | `_solveSmooth` | `_ksp_smooth` (+`_smoothMat`) | KSP, operator rebuilt on coastline move |

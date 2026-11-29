@@ -21,7 +21,9 @@ Class soilSPL
       ~soilSPL.erodepSPLsoil
       ~soilSPL.diffuseSoil
       ~soilSPL._soilCreepPC
-      ~soilSPL._soilCreepBEuler
+      ~soilSPL._soilCreepPicard
+      ~soilSPL._soilCreepSubsteps
+      ~soilSPL._soilCreepTS
       ~soilSPL._soilCreepDiagnostics
       ~soilSPL._tsSolverState
       ~soilSPL._soilChannelSupply
@@ -53,7 +55,9 @@ Public functions
 .. automethod:: eroder.soilSPL.soilSPL.erodepSPLsoil
 .. automethod:: eroder.soilSPL.soilSPL.diffuseSoil
 .. automethod:: eroder.soilSPL.soilSPL._soilCreepPC
-.. automethod:: eroder.soilSPL.soilSPL._soilCreepBEuler
+.. automethod:: eroder.soilSPL.soilSPL._soilCreepPicard
+.. automethod:: eroder.soilSPL.soilSPL._soilCreepSubsteps
+.. automethod:: eroder.soilSPL.soilSPL._soilCreepTS
 .. automethod:: eroder.soilSPL.soilSPL._soilCreepDiagnostics
 .. automethod:: eroder.soilSPL.soilSPL._tsSolverState
 .. automethod:: eroder.soilSPL.soilSPL._soilChannelSupply

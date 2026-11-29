@@ -516,6 +516,14 @@ Soil production, erosion, transport and deposition
         o. ``rtol`` / ``atol`` are the relative / absolute convergence tolerances on the residual (default ``1.e-6``),
         p. ``maxIter`` is the maximum number of SNES iterations (default ``500``) and ``pcType`` the preconditioner of the SNES fallback (default ``'hypre'``).
 
+        The soil creep (the diffusion of the soil with the decay depth ``decayDepth``) is integrated over each step by lagged-diffusivity backward Euler (the default since November 2026: in each sub-step the diffusivity is frozen and one linear system is solved). Its options (all optional):
+
+        q. ``creepSolver``: ``'picard'`` (default) or ``'ts'``, the adaptive Rosenbrock scheme used until November 2026 (it switches to ``'picard'`` for the rest of the run if it gives up),
+        r. ``creepDz``: the step is split into enough sub-steps that each moves the surface by at most ``creepDz`` times ``decayDepth`` (default ``0.2``; estimated from the creep rate at the start of the step). This sets the accuracy: the diffusivity depends on the soil thickness, which the creep changes,
+        s. ``creepDiff``: and enough that each has a diffusion number (diffusivity times sub-step over the cell area) of at most ``creepDiff`` (default ``0.25``); ``0`` switches either bound off,
+        t. ``creepSub``: the maximum number of sub-steps (default ``200``),
+        u. ``creepIts``: the number of linear solves per sub-step, each with the diffusivity of the previous one (default ``1``; more do not improve the accuracy, which is limited by the sub-step length).
+
         .. tip::
 
             The soil solve was the dominant cost of a soil-enabled run until November 2026. The SNES solvers, which have no Jacobian, stall where the erodibility switches from the soil to the bedrock value within a step (rivers cutting through the soil): on a 370,830-node global mesh ``'ngmres'`` hit 500 iterations every step and a step took up to 350 s (2.4 s without soil). Newton takes about 15 iterations and 6 s there, 4 to 5 iterations on a regional margin, and finds the same solution (1 mm, the SNES tolerance). Keep ``rtol`` at its default: a loose tolerance can leave the elevation field under-resolved (an isolated elevation spike at ``1.e-4``) and **destabilise the downstream sediment-routing solver**.

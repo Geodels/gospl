@@ -441,31 +441,28 @@ class _FailingTS:
         return _StubSolver()
 
 
-def test_soil_creep_falls_back_to_backward_euler(tmp_path, monkeypatch):
+def test_soil_creep_ts_falls_back_to_picard(tmp_path, monkeypatch):
     """
-    Protects: when the adaptive Rosenbrock TS of the soil creep gives up
-    (``DIVERGED_STEP_REJECTED``), `diffuseSoil` redoes the step by backward
-    Euler (`_soilCreepBEuler`) and keeps it for the rest of the run, instead of
-    aborting. On the 5.9M-node sphere of the scaling campaign the TS failed in
-    the third step and every soil job died (2026-11-29). The fallback result
-    agrees with the TS run to within the time-integration error.
+    Protects: when the adaptive Rosenbrock TS of the soil creep
+    (``creepSolver: ts``) gives up (``DIVERGED_STEP_REJECTED``), `diffuseSoil`
+    redoes the step with the Picard creep (`_soilCreepPicard`) and keeps it
+    for the rest of the run, instead of aborting. On the 5.9M-node sphere of
+    the scaling campaign the TS failed in the third step and every soil job
+    died; its backward-Euler fallback failed too (2026-11-29).
     """
-    # reference run with the adaptive TS
     (tmp_path / "a").mkdir(); (tmp_path / "b").mkdir()
-    m = _soil_model(tmp_path / "a", monkeypatch)
+    m = _soil_model(tmp_path / "a", monkeypatch, extra="    creepSolver: ts\n")
     try:
         m.runProcesses()
         h_ref = m.hGlobal.getArray().copy()
     finally:
         m.destroy()
-    m = _soil_model(tmp_path / "b", monkeypatch)
+    m = _soil_model(tmp_path / "b", monkeypatch, extra="    creepSolver: ts\n")
     try:
         m._ts_soil = _FailingTS()
-        m._ts_soil_x = m.tmp1.duplicate()   # created with the real TS
-        m._ts_soil_f = m.tmp1.duplicate()
         m.runProcesses()
-        assert m._soilCreepFallback, "the failed TS did not switch to backward Euler"
-        assert m._ts_soil_be is not None
+        assert m._soilCreepFallback, "the failed TS did not switch to the Picard creep"
+        assert m._soilCreepNsub >= 1
         h_fb = m.hGlobal.getArray().copy()
         m._ts_soil = None      # the stand-in has nothing to destroy
     finally:
@@ -474,37 +471,116 @@ def test_soil_creep_falls_back_to_backward_euler(tmp_path, monkeypatch):
     assert np.abs(h_fb - h_ref).max() < 1.0e-2, np.abs(h_fb - h_ref).max()
 
 
-def test_soil_creep_double_failure_keeps_the_surface(tmp_path, monkeypatch):
+def test_soil_creep_solver_option(tmp_path, monkeypatch):
     """
-    Protects: when the backward-Euler fallback of the soil creep fails too,
-    `diffuseSoil` keeps the step-start surface (no creep this step), reports
-    the state (`_soilCreepDiagnostics`: non-finite counts, ranges, residual)
-    and the run goes on, instead of aborting with ``DIVERGED_STEP_REJECTED``
-    (the second failure of the 10 km scaling campaign's soil jobs,
-    2026-11-29).
+    Protects: ``soil: creepSolver`` defaults to ``picard`` and rejects an
+    unknown value with a clear message (the creep keys are read by
+    `inputparser._readSoil`).
+    """
+    m = _soil_model(tmp_path, monkeypatch)
+    try:
+        assert m.creepSolver == "picard"
+        assert (m.creepDz, m.creepDiff, m.creepSub, m.creepIts) == (0.2, 0.25, 200, 1)
+    finally:
+        m.destroy()
+    with pytest.raises(ValueError, match="creepSolver"):
+        _soil_model(tmp_path, monkeypatch, extra="    creepSolver: euler\n")
+
+
+class _FailingKSP:
+    """Stand-in for the Picard creep KSP whose solve fails."""
+    def __getattr__(self, name):
+        return lambda *a, **k: None
+    def getConvergedReason(self):
+        return -3
+    def getIterationNumber(self):
+        return 1000
+
+
+def test_soil_creep_picard_failure_keeps_the_surface(tmp_path, monkeypatch):
+    """
+    Protects: when a linear solve of the Picard soil creep fails (the Jacobi
+    sweeps do not apply and the KSP diverges), `_soilCreepPicard` restores the
+    step-start surface (no creep this step), reports the state
+    (`_soilCreepDiagnostics`: non-finite counts, ranges, residual) in the run
+    summary and the run goes on, instead of aborting or keeping a diverged
+    iterate.
     """
     import json
-    m = _soil_model(tmp_path, monkeypatch)
-    summ = tmp_path / "summary.jsonl"
     from gospl.model import Model
+    m = _soil_model(tmp_path, monkeypatch)
     m.destroy()
+    summ = tmp_path / "summary.jsonl"
     m = Model("minimal_soil_strata.yml", verbose=False, showlog=False, summary=str(summ))
     try:
-        m._ts_soil = _FailingTS()
-        m._ts_soil_be = _FailingTS()
-        m._ts_soil_x = m.tmp1.duplicate()
-        m._ts_soil_f = m.tmp1.duplicate()
+        m._diffuseJacobi = lambda *a, **k: False
+        m._ksp_soilpic = _FailingKSP()
         m.runProcesses()
         assert np.isfinite(m.hGlobal.getArray()).all()
-        m._ts_soil = None
-        m._ts_soil_be = None
+        m._ksp_soilpic = None
     finally:
         m.destroy()
     ev = [e for l in open(summ) for e in json.loads(l).get("events", [])
-          if e["kind"] == "soil_creep_beuler_failed"]
-    assert ev, "the double failure was not reported"
+          if e["kind"] == "soil_creep_failed"]
+    assert ev, "the failed creep solve was not reported"
     assert ev[0]["nonfinite_soil"] == 0 and "residual_norm" in ev[0]
-    assert "snes_reason" in ev[0] and "ksp_reason" in ev[0]
+    assert ev[0]["ksp_reason"] == -3
+
+
+def test_soil_creep_picard_matches_ts(tmp_path, monkeypatch):
+    """
+    Protects: the Picard soil creep (`_soilCreepPicard`, the default since
+    2026-11-29) integrates the creep of a step as accurately as the adaptive
+    TS it replaced: from the same step-start state, within 3 % rms of the
+    creep of a tight TS (atol 1e-6 m), with the sub-step count set by the
+    surface change (`_soilCreepSubsteps`, ``creepDz``).
+
+    Silent failure prevented: with the diffusion-number bound alone, the
+    count was 1 on the soil_generation example while the creep moved the
+    surface by 9 m against a soil decay depth of 0.7 m; the lagged diffusivity
+    then put the creep 35 % rms off (``creepDz: 0`` reproduces it here).
+    """
+    extra = "    creepSolver: picard\n"
+    m = _soil_model(tmp_path, monkeypatch, extra=extra)
+    m.destroy()
+    yml = tmp_path / "minimal_soil_strata.yml"
+    text = yml.read_text().replace("hillslopeKa: 0.01", "hillslopeKa: 500.")
+    text = text.replace("end: 40", "end: 20000").replace("tout: 20", "tout: 20000")
+    text = text.replace("dt: 10.", "dt: 20000.").replace("strat: 10.", "strat: 20000.")
+    yml.write_text(text)
+    from gospl.model import Model
+    res = {}
+    for cdz in (0.2, 0.0):
+        m = Model(str(yml), verbose=False, showlog=False)
+        m.creepDz = cdz
+        orig = m._soilCreepPicard
+
+        def probe(x, m=m, orig=orig, cdz=cdz):
+            x0 = x.duplicate(); x.copy(x0)
+            ts = m._soilCreepTS()
+            ts.setTolerances(atol=1e-6, rtol=0.0)
+            ts.setTime(0.0); ts.setStepNumber(0)
+            ts.setTimeStep(m.dt / 100.0); ts.setMaxTime(m.dt); ts.setMaxSteps(100000)
+            y = x0.duplicate(); x0.copy(y)
+            ts.solve(y)
+            assert ts.getConvergedReason() > 0
+            ok = orig(x)
+            inc = y.getArray() - x0.getArray()
+            err = x.getArray() - y.getArray()
+            res[cdz] = (float(np.sqrt(np.mean(err ** 2) / np.mean(inc ** 2))),
+                        float(np.abs(inc).max()), m._soilCreepNsub)
+            x0.destroy(); y.destroy()
+            return ok
+
+        m._soilCreepPicard = probe
+        try:
+            m.runProcesses()
+        finally:
+            m.destroy()
+    rel, incmax, nsub = res[0.2]
+    assert incmax > 0.1, f"the creep is too small to test ({incmax} m)"
+    assert rel < 0.03, f"Picard creep {rel:.3f} rms off the TS creep ({nsub} sub-steps): {res}"
+    assert res[0.0][0] > 0.03, res[0.0]
 
 
 def _nled_model(tmp_path, monkeypatch):

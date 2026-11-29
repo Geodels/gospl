@@ -807,6 +807,26 @@ class ReadYaml(object):
                     % self.soil_solver
                 )
             self.soil_newton_maxit = int(soilDict.get("newtonMaxIter", 50))
+            # Soil creep integrator: 'picard' (default since 2026-11-29,
+            # lagged-diffusivity backward Euler, `soilSPL._soilCreepPicard`)
+            # or 'ts' (the adaptive Rosenbrock TS, the former default; it
+            # switches to picard if it gives up). Sub-steps: enough that each
+            # moves the surface by at most creepDz * decayDepth and has a
+            # diffusion number of at most creepDiff (0 switches a bound off),
+            # at most creepSub; creepIts: Picard iterations per sub-step.
+            self.creepSolver = str(soilDict.get("creepSolver", "picard")).lower()
+            if self.creepSolver not in ("picard", "ts"):
+                raise ValueError(
+                    "soil: creepSolver must be 'picard' or 'ts' (got %r)."
+                    % self.creepSolver
+                )
+            self.creepDiff = float(soilDict.get("creepDiff", 0.25))
+            self.creepDz = float(soilDict.get("creepDz", 0.2))
+            self.creepSub = max(1, int(soilDict.get("creepSub", 200)))
+            self.creepIts = max(1, int(soilDict.get("creepIts", 1)))
+            if self.creepDiff < 0.0 or self.creepDz < 0.0:
+                raise ValueError("soil: creepDiff and creepDz must be >= 0 (0 "
+                                 "switches that sub-step bound off).")
 
         except KeyError:
             self.cptSoil = False
@@ -830,6 +850,11 @@ class ReadYaml(object):
             self.soil_pc = "hypre"
             self.soil_solver = "newton"
             self.soil_newton_maxit = 50
+            self.creepSolver = "picard"
+            self.creepDiff = 0.25
+            self.creepDz = 0.2
+            self.creepSub = 200
+            self.creepIts = 1
 
         return
 

@@ -964,6 +964,51 @@
     "range": "newton",
     "resolution": "none",
     "notes": ""
+   },
+   {
+    "key": "creepSolver",
+    "unit": "- (picard | ts)",
+    "default": "picard",
+    "meaning": "Integrator of the soil creep over a step: lagged-diffusivity backward Euler in sub-steps (picard), or the adaptive Rosenbrock TS (ts, the default until 2026-11-29, which switches to picard if it gives up).",
+    "range": "picard",
+    "resolution": "none",
+    "notes": "Added 2026-11-29. The TS failed every step from the third on in the 10 km global runs at 48 to 192 ranks."
+   },
+   {
+    "key": "creepDz",
+    "unit": "- (fraction of decayDepth)",
+    "default": "0.2",
+    "meaning": "Largest surface change per creep sub-step, as a fraction of decayDepth; the number of sub-steps is the explicit creep change over the step divided by creepDz * decayDepth.",
+    "range": "0.1 to 0.5 (0 switches the bound off)",
+    "resolution": "The creep change per step grows with dt and the diffusivity and falls with the cell area, so the sub-step count adapts to the mesh and dt.",
+    "notes": "Sets the accuracy: error about proportional to it (soil_generation example: 1.1 % rms of the creep against a tight reference at 0.2, as the former TS)."
+   },
+   {
+    "key": "creepDiff",
+    "unit": "- (diffusion number)",
+    "default": "0.25",
+    "meaning": "Largest diffusion number (diffusivity times sub-step over the cell area) per creep sub-step.",
+    "range": "0.1 to 1 (0 switches the bound off)",
+    "resolution": "Scales as dt / dx^2.",
+    "notes": "Rarely the binding bound: the surface-change bound (creepDz) usually is."
+   },
+   {
+    "key": "creepSub",
+    "unit": "- (sub-steps)",
+    "default": "200",
+    "meaning": "Maximum number of creep sub-steps a step.",
+    "range": "50 to 500",
+    "resolution": "none",
+    "notes": ""
+   },
+   {
+    "key": "creepIts",
+    "unit": "- (linear solves per sub-step)",
+    "default": "1",
+    "meaning": "Picard iterations per creep sub-step (each solve uses the diffusivity of the previous one).",
+    "range": "1",
+    "resolution": "none",
+    "notes": "More iterations do not reduce the error, which is the first-order time error of the sub-steps."
    }
   ]
  },

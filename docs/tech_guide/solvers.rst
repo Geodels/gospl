@@ -169,25 +169,37 @@ Hillslope and soil diffusion
    * - non-linear hillslope (``hillnl_``)
      - SNES ``qn``
      - bare ``ngmres`` aborted on fine meshes; ``hillnl_`` options.
-   * - soil diffusion
-     - TS ``rosw`` (Rosenbrock), each stage solved with GMRES + hypre
-       BoomerAMG (``gasm`` without hypre; ``gasm`` until 2026-11-29),
-       atol 1e-3 m; if it gives up (``DIVERGED_STEP_REJECTED``), the step
-       is redone by backward Euler and every later step too (since
-       2026-11-29, ``soilbe_``: 10 sub-steps, each solved by Newton with
-       GMRES and the same preconditioner, halved when Newton fails)
-     - do not set the stage solve to ``preonly``: a Rosenbrock scheme needs
-       each stage solved. Without the fallback the failed TS aborted every
-       soil run of the 10 km global scaling campaign in its third step. On a
-       370,830-node sphere at 4 ranks backward Euler takes 1.2 s a step
-       against 0.4 s for ``rosw`` (whole step 8.8 s against 8.1 s). With
-       GASM both integrators failed every step from the third on in the
-       10 km global soil runs at 48 to 192 ranks (the state was finite and
-       the creep residual tiny, so the stage solves failed); BoomerAMG is
-       not faster at 6 ranks (creep 47.6 s against 44.4 s a step on the
-       5.9M-node mesh) and was chosen for robustness at high rank counts.
-       When a creep integrator fails, the run summary records the reasons
-       and iteration counts of its SNES and KSP. BoomerAMG was also tried
+   * - soil diffusion (creep)
+     - ``soil: creepSolver: picard`` (since 2026-11-29): lagged-diffusivity
+       backward Euler, sub-steps so that each moves the surface by at most
+       ``creepDz`` (0.2) times ``decayDepth`` (from the explicit creep
+       change at the start of the step) and has a diffusion number of at
+       most ``creepDiff`` (0.25), at most ``creepSub`` (200), one linear
+       solve each (``creepIts``), matrix-free Jacobi sweeps with an error
+       bound when diagonally dominant enough, else Richardson + ``bjacobi``
+       (``soilpicard_``); a failed solve keeps the step-start surface and
+       is reported in the run summary
+     - ``creepSolver: ts``: TS ``rosw`` (Rosenbrock), each stage solved
+       with GMRES + hypre BoomerAMG (``gasm`` without hypre), atol 1e-3 m
+       (the default until 2026-11-29); it switches to ``picard`` for the
+       rest of the run if it gives up. soil_generation example (228,573
+       nodes, 4 ranks, 5 steps): ``picard`` 0.75 to 1.1 % rms of the creep
+       off a tight reference (``rosw`` at atol 1e-6) in 0.4 to 0.7 s a
+       step, ``rosw`` 0.86 to 1.24 % in 1.2 to 1.4 s; ``picard`` with the
+       diffusion-number bound alone (one sub-step) 32 to 39 %; more Picard
+       iterations do not help (first-order time error). 10 km sphere
+       (5.9M nodes, 6 ranks, 50 kyr steps, first three steps): ``picard``
+       13 to 29 sub-steps, 1.9 to 2.6 % rms (largest cell error 0.4 to
+       1.4 m) in 3.0 to 6.4 s a step; ``rosw`` 4.6 and 6.0 % (1.3 and 2.0 m)
+       in 16 and 42 s for the first two steps, and it gave up in the third
+       after 1289 s, as on Gadi; a 1 % change of the diffusivity moves the
+       creep by 1.0 to 1.1 %. ``rosw`` failed
+       every step from the third on in the 10 km global soil runs at 48 to
+       192 ranks with GASM and with BoomerAMG (stage solves at 1000
+       iterations), and so did a backward-Euler Newton fallback (line
+       search), most of the step being spent in those failed solves. Do not
+       set the ``rosw`` stage solve to ``preonly``: a Rosenbrock scheme
+       needs each stage solved. BoomerAMG was also tried
        for the Picard marine diffusion and was slower there (marine
        diffusion 20.8 s against 15.3 s a step, 10 km mesh, 6 ranks).
 
@@ -255,9 +267,13 @@ Marine and lake deposition
        until 2026-11-29). Both give the same surface bit for bit (the fill
        rule has one solution whatever the visiting order). The serial fill
        took 10 s a step at any processor count on the 23.7M-node 5 km
-       sphere (61 % of the marine stage at 528 processors); on the 5.9M-node
-       10 km sphere with 6 processors the parallel fill takes 0.74 s
-       against 1.45 s.
+       sphere (61 % of the marine stage at 528 processors). Measured on Gadi
+       (5 km sphere, 23.7M nodes, 2026-11-29): fill 10.2 -> 0.50 s a step at
+       96 processors and 9.8 -> 0.13 s at 528; marine stage 37.2 -> 26.7 s
+       and 16.0 -> 5.4 s; step (median) 69.0 -> 58.1 s and 25.4 -> 15.0 s,
+       so the 96 -> 528 speed-up of a step went from 2.7 to 3.9 (5.5x the
+       processors). On the 5.9M-node 10 km sphere with 6 processors the
+       parallel fill takes 0.74 s against 1.45 s.
    * - coupled marine deposition with ``Gmar > 0`` on a sphere
        (``marine_dep_``)
      - fieldsplit (rebuilt each call)

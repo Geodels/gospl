@@ -83,13 +83,17 @@ class soilSPL(object):
         # Cached TS for the non-linear soil diffusion (rosw scheme); created
         # lazily on first call and reused across timesteps.
         self._ts_soil = None
-        # Backward-Euler fallback of the soil creep TS (`_soilCreepBEuler`)
-        self._ts_soil_be = None
+        # Picard soil creep (`_soilCreepPicard`): KSP used when the Jacobi
+        # sweeps do not apply, right-hand side and step-start Vecs; the
+        # adaptive TS (creepSolver: ts) switches to it when it gives up
+        self._ksp_soilpic = None
+        self._soilPicB = None
+        self._soilPicX0 = None
+        self._soilCreepNsub = 0
         self._soilCreepFallback = False
         # channel cells held fixed in the soil creep (`channelQ`), or None
         self._soilChan = None
         self._ts_soil_x = None
-        self._ts_soil_f = None
 
         # Maximum soil (regolith) thickness — the depth at which soil production
         # has decayed to a fraction `Sperc` (= soil.bedrockConv) of its surface
@@ -1062,12 +1066,9 @@ class soilSPL(object):
     @staticmethod
     def _soilCreepPC(pc):
         """
-        Preconditioner of the soil creep stage solves: hypre BoomerAMG when
-        PETSc has hypre (since 2026-11-29), GASM otherwise. The creep matrix is
-        the time shift plus a diffusion operator, which algebraic multigrid
-        solves in a few iterations at any rank count; with GASM (one subdomain
-        per rank) both creep integrators failed every step of the 10 km global
-        scaling runs at 48 to 192 ranks.
+        Preconditioner of the stage solves of the adaptive soil creep TS
+        (``soil: creepSolver: ts``): hypre BoomerAMG when PETSc has hypre
+        (since 2026-11-29), GASM otherwise.
 
         :arg pc: PETSc PC of the stage KSP
         """
@@ -1077,65 +1078,137 @@ class soilSPL(object):
         else:
             pc.setType("gasm")
 
-    def _soilCreepBEuler(self, x):
+    def _soilCreepSubsteps(self, hl, Cd):
         """
-        Soil creep over the step by backward Euler, the fallback of the
-        adaptive Rosenbrock TS of `diffuseSoil` (same residual
-        `_evalFunctionSoil` and Jacobian `_evalJacobianSoil`). Each sub-step is
-        solved by Newton (``newtonls``, GMRES + GASM to rtol 1e-8); a sub-step
-        whose Newton solve fails is halved and retried. Starts with
-        ``soil_creep_substeps`` (10) sub-steps of equal length. The TS is
-        cached (``_ts_soil_be``).
+        Number of backward-Euler sub-steps of the Picard soil creep
+        (`_soilCreepPicard`) for this step, the larger of two bounds:
+
+        - the surface change: ``ceil(dz / (creepDz * H0))``, ``dz`` the largest
+          explicit elevation change over the step, ``|L(Cd) h| * dt`` at the
+          step-start state, ``H0`` the soil decay depth. The diffusivity
+          depends on the soil thickness, so a sub-step that moves the surface
+          by a good part of ``H0`` lags it badly: on the soil_generation
+          example (5 kyr steps, 9 m of creep where 0.5 m of soil is
+          produced) one sub-step was 35 % rms off the creep of a tight
+          reference, 55 sub-steps 1 %, as the adaptive TS.
+        - the diffusion number: ``ceil(D / creepDiff)``, ``D = (max Cd +
+          minDiff) * dt * max_i sum_j W_ij`` (``W`` the finite-volume face
+          weights).
+
+        At least 1 and at most ``creepSub``. The maxima are reduced over the
+        ranks (collective), so every rank takes the same count.
+
+        :arg hl: local surface at the start of the step (lpoints)
+        :arg Cd: local creep diffusivity at that state (lpoints)
+        :return: number of sub-steps
+        """
+        nmax = max(1, int(getattr(self, "creepSub", 200)))
+        own = self.inIDs == 1
+        if self._soilChan is not None:
+            own = own & ~self._soilChan
+        if self._fvFaceW is None:
+            g = jacobiancoeff(self.hLocal.getArray(), np.ones(self.lpoints),
+                              np.zeros(self.lpoints))
+            self._fvFaceW = -g[:, 1 : 1 + self.FVmesh_ngbID.shape[1]]
+        W = self._fvFaceW
+        S = np.where((W > 0.0) & (self.FVmesh_ngbID >= 0), W, 0.0).sum(axis=1)
+        dz = np.abs(fctcoeff(hl, Cd)) * self.dt
+        loc = np.zeros(3)
+        if own.any():
+            loc[:] = (float(S[own].max()), float(np.max(self.Cd[own])),
+                      float(dz[own].max()))
+        MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, loc, op=MPI.MAX)
+        n = 1
+        cdiff = float(getattr(self, "creepDiff", 0.25) or 0.0)
+        if cdiff > 0.0:
+            D = (loc[1] + self.minDiff) * loc[0] * self.dt
+            n = max(n, int(np.ceil(D / cdiff)))
+        cdz = float(getattr(self, "creepDz", 0.2) or 0.0)
+        if cdz > 0.0 and self.H0 > 0.0:
+            n = max(n, int(np.ceil(loc[2] / (cdz * self.H0))))
+        return int(min(nmax, n))
+
+    def _soilCreepPicard(self, x):
+        r"""
+        Soil creep over the step by lagged-diffusivity (Picard) backward Euler,
+        the default creep integrator since 2026-11-29 (``soil: creepSolver:
+        picard``) and the fallback of the adaptive TS (``creepSolver: ts``).
+
+        The step is split into `_soilCreepSubsteps` sub-steps; in each, the
+        diffusivity :math:`C_d(h_s) = minDiff + C_d (1 - e^{-h_s/H_0})` is
+        frozen at the current iterate and the linear system
+        :math:`(I + \Delta t_{sub} L(C_d)) h^{k+1} = h^{start}` is solved
+        ``creepIts`` times (1 by default: the first-order time error dominates and more iterations do not reduce it), ``L`` being the finite-volume operator of the TS
+        residual (``jacobiancoeff`` with no derivative term: the same face
+        diffusivities as ``fctcoeff``). Channel cells (``channelQ``) are
+        identity rows. Each system is solved matrix-free by Jacobi sweeps with
+        an error bound (`_diffuseJacobi`) when diagonally dominant enough,
+        else by the cached KSP ``_ksp_soilpic`` (Richardson + ``bjacobi``,
+        ``soilpicard_``). No line search and no adaptive rejection: the TS
+        and its Newton-based fallback failed every step of the 10 km global
+        soil runs at 48 to 192 ranks (2026-11-29).
+
+        Collective. Scratch: ``self.hl``.
 
         :arg x: global Vec, the state at the start of the step (overwritten by
             the state at its end)
+        :return: True, or False if a KSP solve failed (``x`` is then the
+            step-start state)
         """
-        if self._ts_soil_be is None:
-            ts = petsc4py.PETSc.TS().create(comm=petsc4py.PETSc.COMM_WORLD)
-            ts.setType("beuler")
-            ts.setIFunction(self._evalFunctionSoil, self._ts_soil_f)
-            ts.setIJacobian(self._evalJacobianSoil, self._dmMat())
-            ts.setExactFinalTime(petsc4py.PETSc.TS.ExactFinalTime.MATCHSTEP)
-            ts.setMaxSNESFailures(-1)
-            ts.setErrorIfStepFails(False)
-            snes = ts.getSNES()
-            snes.setType("newtonls")
-            snes.setTolerances(rtol=1.0e-8, atol=1.0e-6, stol=0.0, max_it=20)
-            ksp = snes.getKSP()
-            ksp.setType("gmres")
-            ksp.setTolerances(rtol=1.0e-8, atol=1.0e-10, max_it=1000)
-            self._soilCreepPC(ksp.getPC())
-            ts.setOptionsPrefix("soilbe_")
-            # fixed sub-steps, halved on a failed Newton solve (petsc4py 3.21
-            # has no TSAdapt accessor: through the options database)
-            opts = petsc4py.PETSc.Options()
-            if not opts.hasName("soilbe_ts_adapt_type"):
-                opts.setValue("soilbe_ts_adapt_type", "none")
-            ts.setFromOptions()
-            self._ts_soil_be = ts
-        ts = self._ts_soil_be
-        nsub = max(int(getattr(self, "soil_creep_substeps", 10)), 1)
-        ts.setTime(0.0)
-        ts.setStepNumber(0)
-        ts.setTimeStep(self.dt / nsub)
-        ts.setMaxTime(self.dt)
-        ts.setMaxSteps(100 * nsub)
-        ts.solve(x)
-        r = ts.getConvergedReason()
-        if r < 0:
-            # Both integrators failed on a creep problem that is not stiff for
-            # any sensible input: report the state (a non-finite or extreme
-            # soil thickness, elevation or diffusivity is the usual cause) and
-            # keep the step-start surface (no creep this step) rather than
-            # abort. All quantities are reduced on every rank.
-            st = self._tsSolverState(ts)
-            self._evalSolutionSoil(0.0, x)
-            diag = self._soilCreepDiagnostics(x)
-            diag.update(st)
-            _rs.record(self, "soil_creep_beuler_failed", reason=int(r), **diag)
-            if MPIrank == 0:
-                print("[soil] backward Euler creep failed too (reason %d): no creep "
-                      "this step. State: %s" % (r, diag), flush=True)
+        zb = self.lHbed.getArray().copy()
+
+        def diffusivity(hl):
+            dh = hl - zb
+            dh[dh < 0.1] = 0.0
+            return self.minDiff + np.multiply(self.Cd, (1.0 - np.exp(-dh / self.H0)))
+
+        self.dm.globalToLocal(x, self.hl)
+        h0 = self.hl.getArray().copy()
+        nsub = self._soilCreepSubsteps(h0, diffusivity(h0))
+        npic = max(1, int(getattr(self, "creepIts", 1)))
+        dt_sub = self.dt / nsub
+        self._soilCreepNsub = nsub
+        if self._soilPicB is None:
+            self._soilPicB = x.duplicate()
+            self._soilPicX0 = x.duplicate()
+        b = self._soilPicB
+        x.copy(result=self._soilPicX0)
+        K = self.FVmesh_ngbID.shape[1]
+        noface = self.FVmesh_ngbID < 0
+        zero = np.zeros(self.lpoints)
+        ch = self._soilChan
+        for _ in range(nsub):
+            x.copy(result=b)
+            for _ in range(npic):
+                self.dm.globalToLocal(x, self.hl)
+                hl = self.hl.getArray().copy()
+                Cd = diffusivity(hl)
+                coeffs = dt_sub * jacobiancoeff(hl, Cd, zero)[:, : 1 + K]
+                coeffs[:, 1:][noface] = 0.0
+                coeffs[:, 0] += 1.0
+                if ch is not None:
+                    coeffs[ch, :] = 0.0
+                    coeffs[ch, 0] = 1.0
+                if self._diffuseJacobi(coeffs, b, x, self.hl):
+                    continue
+                if self._ksp_soilpic is None:
+                    self._ksp_soilpic = self._makeDiffusionKSP("soilpicard_")
+                M = self._assembleDiffMatCSR(coeffs)
+                self._ksp_soilpic.setOperators(M, M)
+                self._ksp_soilpic.solve(b, x)
+                M.destroy()
+                r = self._ksp_soilpic.getConvergedReason()
+                if r < 0:
+                    self._soilPicX0.copy(result=x)
+                    diag = self._soilCreepDiagnostics(x)
+                    diag["ksp_reason"] = int(r)
+                    diag["ksp_its"] = int(self._ksp_soilpic.getIterationNumber())
+                    _rs.record(self, "soil_creep_failed", **diag)
+                    if MPIrank == 0:
+                        print("[soil] Picard creep solve failed (KSP reason %d): no "
+                              "creep this step. State: %s" % (r, diag), flush=True)
+                    return False
+        return True
 
     @staticmethod
     def _tsSolverState(ts):
@@ -1197,22 +1270,58 @@ class soilSPL(object):
                 "soil_range": rng(hs), "elev_range": rng(h), "Cd_range": rng(cd),
                 "residual_norm": float(fn), "residual_max": float(fi)}
 
+    def _soilCreepTS(self):
+        """
+        The adaptive Rosenbrock TS of the soil creep (``soil: creepSolver:
+        ts``, the default until 2026-11-29), created on first use and cached
+        (``_ts_soil``): residual `_evalFunctionSoil`, Jacobian
+        `_evalJacobianSoil`, each stage solved by GMRES with `_soilCreepPC`.
+
+        :return: the PETSc TS
+        """
+        if self._ts_soil is None:
+            ts = petsc4py.PETSc.TS().create(comm=petsc4py.PETSc.COMM_WORLD)
+            # arkimex: IMEX Runge-Kutta schemes | rosw: Rosenbrock W-schemes
+            ts.setType("rosw")
+            ts.setIFunction(self._evalFunctionSoil, self.tmp1)
+            ts.setIJacobian(self._evalJacobianSoil, self._dmMat())
+            ts.setExactFinalTime(petsc4py.PETSc.TS.ExactFinalTime.MATCHSTEP)
+            # Allow an unlimited number of failures (step rejected and retried)
+            ts.setMaxSNESFailures(-1)
+            # A failed solve returns a negative converged reason instead of
+            # raising, so diffuseSoil can fall back to the Picard creep.
+            ts.setErrorIfStepFails(False)
+            # SNES nonlinear solver
+            snes = ts.getSNES()
+            snes.setTolerances(max_it=10)
+            # KSP linear solver. rosw is a linearly-implicit Rosenbrock-W
+            # method: each stage is ONE linear solve with no Newton correction,
+            # so the stage system must actually be solved. It was `preonly` +
+            # gasm (one preconditioner application per stage), the inexact,
+            # partition-dependent setup fixed for the marine TS in 2026-10:
+            # 0.2 m between np=1 and np=3 on a small soil valley. Krylov-
+            # converge it instead, same GASM preconditioner (2026-11).
+            ksp = snes.getKSP()
+            ksp.setType("gmres")
+            ksp.setTolerances(rtol=1.0e-8, atol=1.0e-10, max_it=1000)
+            self._soilCreepPC(ksp.getPC())
+            ts.setFromOptions()
+            self._ts_soil = ts
+        return self._ts_soil
+
     def diffuseSoil(self):
         r"""
-        For river-transported sediments reaching the marine realm, this function computes the related marine deposition diffusion. It is based on a non-linear diffusion approach.
+        Soil creep over the step: the non-linear diffusion
 
         .. math::
-          \frac{\partial h}{\partial t}= \nabla \cdot \left( C_d \times (1.0 - e^{-h_s/H_0} \nabla h \right)
+          \frac{\partial h}{\partial t}= \nabla \cdot \left( C_d (1 - e^{-h_s/H_0}) \nabla h \right)
 
-        It calls the following *private functions*:
-
-        - _evalFunctionSoil
-        - _evalJacobianSoil
-        - _evalSolutionSoil
-
-        .. note::
-
-            PETSc SNES and time stepping TS approaches are used to solve the non-linear equation above over the considered time step.
+        of the surface :math:`h`, :math:`h_s` the soil thickness. Integrated
+        by lagged-diffusivity backward Euler (`_soilCreepPicard`, ``soil:
+        creepSolver: picard``, the default since 2026-11-29) or by the
+        adaptive Rosenbrock TS (`_soilCreepTS`, ``creepSolver: ts``, with
+        `_evalFunctionSoil` and `_evalJacobianSoil`), which switches to the
+        Picard creep for the rest of the run if it gives up.
         """
 
         t0 = process_time()
@@ -1232,111 +1341,66 @@ class soilSPL(object):
         self.gHbed.waxpy(-1.0, self.Gsoil, self.hGlobal)
         self.lHbed.waxpy(-1.0, self.Lsoil, self.hLocal)
 
-        # Time stepping definition (cached across timesteps)
-        if self._ts_soil is None:
-            ts = petsc4py.PETSc.TS().create(comm=petsc4py.PETSc.COMM_WORLD)
-            # arkimex: IMEX Runge-Kutta schemes | rosw: Rosenbrock W-schemes
-            ts.setType("rosw")
-            ts.setIFunction(self._evalFunctionSoil, self.tmp1)
-            ts.setIJacobian(self._evalJacobianSoil, self._dmMat())
-            ts.setExactFinalTime(petsc4py.PETSc.TS.ExactFinalTime.MATCHSTEP)
-            # Allow an unlimited number of failures (step rejected and retried)
-            ts.setMaxSNESFailures(-1)
-            # A failed solve returns a negative converged reason instead of
-            # raising, so diffuseSoil can fall back to backward Euler.
-            ts.setErrorIfStepFails(False)
-            # SNES nonlinear solver
-            snes = ts.getSNES()
-            snes.setTolerances(max_it=10)
-            # KSP linear solver. rosw is a linearly-implicit Rosenbrock-W
-            # method: each stage is ONE linear solve with no Newton correction,
-            # so the stage system must actually be solved. It was `preonly` +
-            # gasm (one preconditioner application per stage), the inexact,
-            # partition-dependent setup fixed for the marine TS in 2026-10:
-            # 0.2 m between np=1 and np=3 on a small soil valley. Krylov-
-            # converge it instead, same GASM preconditioner (2026-11).
-            ksp = snes.getKSP()
-            ksp.setType("gmres")
-            ksp.setTolerances(rtol=1.0e-8, atol=1.0e-10, max_it=1000)
-            self._soilCreepPC(ksp.getPC())
-            ts.setFromOptions()
-            self._ts_soil = ts
+        if self._ts_soil_x is None:
             self._ts_soil_x = self.tmp1.duplicate()
-            self._ts_soil_f = self.tmp1.duplicate()
-
-        ts = self._ts_soil
         x = self._ts_soil_x
-        # Soil thicknesses are meters; mm-level absolute tolerance is plenty.
-        # rtol = 0: the TS state is the absolute surface, so a relative
-        # tolerance scaled the allowed error with the elevation (0.2 m on a
-        # 200 m surface); against a tight reference the elevation error was
-        # 0.30 m max / 4.4 cm mean with rtol = 1e-3 and is 0.10 m / 3.5 mm
-        # with rtol = 0, for ~15 % more time (2026-11).
-        ts.setTolerances(atol=1e-3, rtol=0.0)
-        ts.setTime(0.0)
-        # Reset the step COUNTER (setTime only resets the clock). The cached TS
-        # is reused and getStepNumber() is not reset by setTime, so without this
-        # setMaxSteps below becomes a *cumulative* cap — after ~tsStep total
-        # substeps it is exceeded on entry and TSSolve returns immediately,
-        # leaving the soil column un-diffused (same bug as hillslope marine TS).
-        ts.setStepNumber(0)
-        # Larger initial step (was self.dt / 1000.0).
-        ts.setTimeStep(self.dt / 100.0)
-        ts.setMaxTime(self.dt)
-        ts.setMaxSteps(self.tsStep)
-
-        tstart = ts.getTime()
-        self._evalSolutionSoil(tstart, x)
+        self._evalSolutionSoil(0.0, x)
         # Channel cells (`diffusion: channelQ`) are held fixed in the creep;
         # what the hillslopes deliver to them joins the river load.
         self._soilChan = self._channelMask()
 
-        # Solve nonlinear equation. The adaptive Rosenbrock TS can give up
-        # (DIVERGED_STEP_REJECTED after its maximum number of rejected steps):
-        # on a 5.9M-node sphere with soil (50 kyr steps) it did so in the third
-        # step and aborted the run (2026-11-29). The step is then redone from
-        # its start by backward Euler (`_soilCreepBEuler`), and every later step
-        # too (sticky): the converged reason is global, so every rank takes the
-        # same branch.
-        if not self._soilCreepFallback:
+        if getattr(self, "creepSolver", "picard") == "ts" and not self._soilCreepFallback:
+            ts = self._soilCreepTS()
+            # Soil thicknesses are meters; mm-level absolute tolerance is plenty.
+            # rtol = 0: the TS state is the absolute surface, so a relative
+            # tolerance scaled the allowed error with the elevation (0.2 m on a
+            # 200 m surface); against a tight reference the elevation error was
+            # 0.30 m max / 4.4 cm mean with rtol = 1e-3 and is 0.10 m / 3.5 mm
+            # with rtol = 0, for ~15 % more time (2026-11).
+            ts.setTolerances(atol=1e-3, rtol=0.0)
+            ts.setTime(0.0)
+            # Reset the step COUNTER (setTime only resets the clock): the cached
+            # TS keeps getStepNumber() across calls, and setMaxSteps below would
+            # become a cumulative cap that leaves the soil un-diffused.
+            ts.setStepNumber(0)
+            ts.setTimeStep(self.dt / 100.0)
+            ts.setMaxTime(self.dt)
+            ts.setMaxSteps(self.tsStep)
             ts.solve(x)
+            # The adaptive TS can give up (DIVERGED_STEP_REJECTED): on the
+            # 5.9M-node sphere of the scaling campaign it did so in the third
+            # step (2026-11-29). The step is then redone from its start by the
+            # Picard creep, and every later step too (sticky): the converged
+            # reason is global, so every rank takes the same branch.
             if ts.getConvergedReason() < 0:
-                if MPIrank == 0:
-                    print(
-                        "[soil] adaptive TS creep failed (reason %d after %d rejected "
-                        "steps); backward Euler for the rest of the run"
-                        % (ts.getConvergedReason(), ts.getStepRejections()),
-                        flush=True,
-                    )
                 st = self._tsSolverState(ts)
                 _rs.record(self, "soil_creep_fallback",
                            reason=int(ts.getConvergedReason()), **st)
                 if MPIrank == 0:
-                    print("[soil] creep TS solvers at the failure: %s" % st, flush=True)
+                    print("[soil] adaptive TS creep failed (reason %d after %d "
+                          "rejected steps); Picard creep for the rest of the run. "
+                          "Solvers at the failure: %s"
+                          % (ts.getConvergedReason(), ts.getStepRejections(), st),
+                          flush=True)
                 self._soilCreepFallback = True
-                self._evalSolutionSoil(tstart, x)
-                self._soilCreepBEuler(x)
+                self._evalSolutionSoil(0.0, x)
+                self._soilCreepPicard(x)
+            elif MPIrank == 0 and self.verbose:
+                print("Soil creep TS: steps %d (%d rejected, %d SNES fails), "
+                      "nonlinear its %d, linear its %d"
+                      % (ts.getStepNumber(), ts.getStepRejections(),
+                         ts.getSNESFailures(), ts.getSNESIterations(),
+                         ts.getKSPIterations()), flush=True)
         else:
-            self._soilCreepBEuler(x)
+            self._soilCreepPicard(x)
+            if MPIrank == 0 and self.verbose:
+                print("Soil creep Picard: %d sub-steps" % self._soilCreepNsub,
+                      flush=True)
         if self._soilChan is not None:
             self._soilChannelSupply(x)
-
         if MPIrank == 0 and self.verbose:
-            print(
-                "Nonlinear soil diffusion solution (%0.02f seconds)" % (process_time() - t0),
-                flush=True,
-            )
-            print(
-                "steps %d (%d rejected, %d SNES fails), nonlinear its %d, linear its %d"
-                % (
-                    ts.getStepNumber(),
-                    ts.getStepRejections(),
-                    ts.getSNESFailures(),
-                    ts.getSNESIterations(),
-                    ts.getKSPIterations(),
-                ),
-                flush=True,
-            )
+            print("Nonlinear soil diffusion solution (%0.02f seconds)"
+                  % (process_time() - t0), flush=True)
 
         # Get diffused sediment thicknesses
         self.dh.waxpy(-1.0, self.hGlobal, x)
