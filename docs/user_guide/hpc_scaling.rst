@@ -331,8 +331,8 @@ Reading the results
   counts where each rank's own share is small (measured on a 2M-node mesh at
   16 ranks: non-root setup peak 1331 → 1120 MB). Rank 0 still builds the
   serial mesh structure (about 1.8 kB per mesh node) and the pit-spillover
-  graph, so it remains the heaviest rank. The figures above have not been
-  re-measured.
+  graph, so it remains the heaviest rank. The sweeps were re-measured with the
+  November 2026 code: :ref:`hpc_scaling_nov2026`.
 * **The 8 km and 5 km meshes scale superlinearly** at intermediate rank counts
   (8 km: efficiency 1.09 at 48, 1.03 at 96; 5 km: 1.18 at 144, 1.14 at 192 —
   *above* the ideal line). This is genuine, not a measurement artefact: at the
@@ -391,6 +391,253 @@ honest way to see what scales and what doesn't.
   filling's baseline ~16 → ~32 → ~45 s from the 10 → 8 → 5 km meshes, so on
   finer meshes the serial fraction sets in at a (proportionally) lower rank
   count — the motivation for keeping these two phases on the optimisation radar.
+
+
+.. _hpc_scaling_nov2026:
+
+Re-measured with the November 2026 code
+---------------------------------------
+
+The three sweeps were run again on Gadi on 30 November 2026 (branch
+``feat/gravity-carbonates-karst``, the same inputs, meshes, node type and rank
+counts as above), with the campaign of :ref:`hpc_scaling_reproduce`. Each run
+does 6 steps; the tables below give the **median step** (the first step, which
+sets up the solvers, is left out) and, to compare with the published sweeps,
+which timed their first 3 steps with the set-up step included, the wall time
+of the new code's first 3 steps. The 5 km run at 96 ranks had not finished
+when this was written, so the 5 km speed-up is relative to 144 ranks.
+
+.. figure:: ../images/scaling_nov2026.png
+   :width: 100%
+   :align: center
+   :alt: Wall time against MPI ranks, published sweeps and November 2026 code.
+
+   Wall time against the number of MPI ranks for the three global meshes:
+   first 3 steps of the published sweep (grey, dashed) and of the November
+   2026 code (blue), and the median step of the new code (orange) with the
+   ideal :math:`1/p` line from its smallest run (dotted). Data and script:
+   ``docs/user_guide/scaling/nov2026/``.
+
+.. list-table:: Median step (s), speed-up and efficiency on it, first 3 steps
+   against the published sweep, and memory of the largest non-root rank
+   :header-rows: 1
+   :widths: 10 8 13 10 10 17 14 14
+
+   * - Mesh
+     - Ranks
+     - Median step (s)
+     - Speed-up
+     - Efficiency
+     - First 3 steps: published / new (s)
+     - Faster than published
+     - Other ranks' memory (GB)
+   * - 10 km
+     - 16
+     - 55.65
+     - 1.00
+     - 1.00
+     - 521.3 / 161.4
+     - 3.2x
+     - 2.63
+   * - 10 km
+     - 48
+     - 21.06
+     - 2.64
+     - 0.88
+     - 187.9 / 65.9
+     - 2.9x
+     - 1.33
+   * - 10 km
+     - 96
+     - 11.01
+     - 5.06
+     - 0.84
+     - 98.6 / 35.1
+     - 2.8x
+     - 0.98
+   * - 10 km
+     - 192
+     - 6.86
+     - 8.11
+     - 0.68
+     - 54.9 / 22.1
+     - 2.5x
+     - 0.76
+   * - 10 km
+     - 288
+     - 5.41
+     - 10.29
+     - 0.57
+     - 44.4 / 17.8
+     - 2.5x
+     - 0.64
+   * - 8 km
+     - 24
+     - 87.95
+     - 1.00
+     - 1.00
+     - 800.7 / 265.9
+     - 3.0x
+     - 2.71
+   * - 8 km
+     - 96
+     - 22.10
+     - 3.98
+     - 0.99
+     - 194.7 / 68.5
+     - 2.8x
+     - 1.20
+   * - 8 km
+     - 192
+     - 10.47
+     - 8.40
+     - 1.05
+     - 116.3 / 34.3
+     - 3.4x
+     - 0.90
+   * - 8 km
+     - 384
+     - 6.94
+     - 12.66
+     - 0.79
+     - 67.7 / 23.1
+     - 2.9x
+     - 0.69
+   * - 5 km
+     - 144
+     - 53.75
+     - 1.00
+     - 1.00
+     - 432.5 / 167.1
+     - 2.6x
+     - 1.69
+   * - 5 km
+     - 288
+     - 24.25
+     - 2.22
+     - 1.11
+     - 241.9 / 74.7
+     - 3.2x
+     - 1.11
+   * - 5 km
+     - 528
+     - 14.85
+     - 3.62
+     - 0.99
+     - 157.3 / 47.4
+     - 3.3x
+     - 0.91
+
+All rank counts are in ``docs/user_guide/scaling/nov2026/compare_published.csv``
+and the full summaries (with the phase times) in ``scaling_<N>km.csv`` there.
+
+* **Every run is 2.5 to 3.7 times faster than the published one**, at every
+  rank count. The gains come from the solvers rewritten in November 2026:
+  routing systems solved in drainage order, the one-pass marine cascade and
+  continental sediment routing, the matrix-free Picard marine diffusion, the
+  owned-copy ``localToGlobal`` and, at high rank counts, the depression fill of
+  the marine routing surface done in parallel instead of on rank 0 (on the
+  5 km mesh it took 10 s a step at any rank count: removing it alone brought
+  the step at 528 ranks from 25.4 to 14.9 s, :ref:`solvers`).
+* **The efficiency is lower at the largest counts** (10 km: 0.57 at 288 ranks
+  against 0.65 published) because the parallel work has shrunk more than the
+  parts that do not decompose: per step on the slowest rank, at 288 ranks on
+  the 10 km mesh, the marine stage takes 1.9 s, the depression filling of the
+  flow routing 1.5 s, the continental sediment routing 1.4 s and the global
+  flexure 1.2 s; on the 5 km mesh at 528 ranks, 5.4, 5.1 (of which 1.0 s for
+  the rank-0 spill-over graph), 3.3 and 3.6 s (averaged over the 6 steps, set-up
+  step included). The depression filling and the flexure are the next floors.
+  The 8 km mesh keeps the superlinear range seen before (efficiency 0.99 to
+  1.14 between 48 and 240 ranks), and the 5 km mesh is still at an efficiency
+  of 0.99 at 528 ranks against 144.
+* **Memory.** Rank 0 is unchanged (6.4, 9.7 and 23.3 GB for the 10, 8 and
+  5 km meshes, the serial mesh build); the other ranks now shrink with the rank
+  count (10 km: 2.6 GB at 16 ranks, 0.64 GB at 288; 5 km: 1.7 GB at 144 ranks,
+  0.91 GB at 528), since no whole-mesh array is kept on every rank.
+* **Set-up** (model initialisation, not in the step times) takes about 150,
+  240 and 680 s for the 10, 8 and 5 km meshes at every rank count: it is the
+  serial mesh build and partition on rank 0.
+
+**Cost of the processes and options** (10 km mesh, median step against the
+same model without them, 48, 96 and 192 ranks):
+
+.. figure:: ../images/scaling_features_nov2026.png
+   :width: 100%
+   :align: center
+   :alt: Step time of each feature relative to the model without it.
+
+   Step time of each feature variant divided by the step time of the model
+   without it, at 48, 96 and 192 ranks (10 km mesh). ``fast`` is
+   ``domain: reuseflow`` with ``marineSolver: linear``.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 16 14 14 14 42
+
+   * - Variant
+     - 48 ranks
+     - 96 ranks
+     - 192 ranks
+     - Phases that grow most (s a step at 192 ranks)
+   * - default
+     - 21.06 s
+     - 11.01 s
+     - 6.86 s
+     -
+   * - dual lithology
+     - 1.25x
+     - 1.08x
+     - 1.00x
+     - sediment routing +0.16
+   * - provenance (4 classes)
+     - 2.08x
+     - 1.91x
+     - 1.57x
+     - marine +3.33, sediment routing +0.72
+   * - gravity currents
+     - 1.19x
+     - 1.13x
+     - 1.12x
+     - marine +0.43, sediment routing +0.19
+   * - carbonates
+     - 3.10x
+     - 2.82x
+     - 2.18x
+     - marine +4.90, carbonate production +2.23, sediment routing +0.72
+   * - carbonates + waves
+     - 3.32x
+     - 2.91x
+     - 2.31x
+     - marine +5.08, carbonate production +2.25, sediment routing +0.75
+   * - groundwater
+     - 1.44x
+     - 1.36x
+     - 1.25x
+     - groundwater +2.11
+   * - soil
+     - 5.11x
+     - 4.44x
+     - 3.45x
+     - soil-aware incision +16.23, marine +0.52
+   * - reuseflow
+     - 0.97x
+     - 0.96x
+     - 0.91x
+     -
+   * - fast (reuseflow + linear marine)
+     - 0.70x
+     - 0.64x
+     - 0.66x
+     -
+
+The features that route lithology or provenance columns (provenance,
+carbonates, waves) cost most and their marine stage carries most of it; their
+relative cost falls with the rank count because those column solves scale
+better than the default model's fixed parts. The soil model's cost is its
+soil-aware incision (a Newton solve of about 18 iterations a step, each a
+coupled elevation/sediment-flux solve); its creep, which took most of the step
+before November 2026 and failed from the third step at 48 to 192 ranks, now
+takes 0.2 s a step (:ref:`solvers`).
 
 
 .. _hpc_scaling_reproduce:

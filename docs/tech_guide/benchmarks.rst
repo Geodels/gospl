@@ -225,3 +225,10 @@ million) 11.8 at 384, and the 5 km mesh (23.7 million) still gains at 528.
 Details, per-phase timings and how to choose the number of processes:
 :ref:`hpc_scaling`; the cost of each option in time and memory:
 :ref:`option_cost`.
+
+Re-measured with the November 2026 solvers on the same meshes and rank
+counts, every run is 2.5 to 3.7 times faster (5 km mesh at 528 processes:
+14.9 s a step), the memory of the ranks other than rank 0 now falls with the
+number of processes, and the efficiency at the largest counts is somewhat
+lower because the parallel work has shrunk more than the depression filling
+and the global flexure, the remaining fixed costs: :ref:`hpc_scaling_nov2026`.
