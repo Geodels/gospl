@@ -132,7 +132,20 @@ walltime_for() {
 mkdir -p "$OUTDIR"
 INPUT_ABS="$(cd "$(dirname "$INPUT")" && pwd)/$(basename "$INPUT")"
 
+# Python environment of the jobs: GOSPL_VENV, else the virtual environment the
+# sweep is submitted from (gadi.pbs falls back to ~/gospl-smoke otherwise: a
+# campaign submitted from a fresh login without GOSPL_VENV ran an old install,
+# 2026-11-30). Printed so a dry run shows it.
+if [ -z "${GOSPL_VENV:-}" ] && [ -n "${VIRTUAL_ENV:-}" ]; then
+    GOSPL_VENV="$VIRTUAL_ENV/bin/activate"
+fi
+if [ "${MODE:-native}" = "native" ] && [ -z "${GOSPL_VENV:-}" ]; then
+    echo "WARNING: no GOSPL_VENV and no active virtual environment: the jobs will use" \
+         "the gadi.pbs default (~/gospl-smoke). Activate the goSPL venv or export GOSPL_VENV." >&2
+fi
+
 echo "Sweep: project=$PROJECT res=$RES_TAG variant=$VARIANT ranks=[${RANKS[*]}] steps=$STEPS io=$IO mem=$MEM_MODE -> $OUTDIR"
+[ -n "${GOSPL_VENV:-}" ] && echo "  python environment: $GOSPL_VENV"
 [ -n "$YAMLSET" ] && echo "  input edits: $YAMLSET"
 [ -n "$OVERLAYS" ] && echo "  overlays: $OVERLAYS"
 [ -n "$GOSPL_ENV" ] && echo "  environment: $GOSPL_ENV"

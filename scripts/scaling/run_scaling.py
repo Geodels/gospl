@@ -175,6 +175,30 @@ def _gospl_version():
         return "unknown"
 
 
+def _gospl_path():
+    """Directory of the goSPL package in use (which environment the job ran)."""
+    try:
+        import gospl
+        return os.path.dirname(os.path.abspath(gospl.__file__))
+    except Exception:  # noqa: BLE001
+        return "unknown"
+
+
+def _driver_commit():
+    """Commit of the source tree this driver comes from (the checkout a
+    non-editable install was built from, if it is still at that commit)."""
+    import subprocess
+    try:
+        here = os.path.dirname(os.path.abspath(__file__))
+        out = subprocess.run(["git", "-C", here, "rev-parse", "--short", "HEAD"],
+                             capture_output=True, text=True, timeout=10)
+        if out.returncode == 0:
+            return out.stdout.strip()
+    except Exception:  # noqa: BLE001
+        pass
+    return "unknown"
+
+
 def _git_commit():
     """Commit of the goSPL source tree in use (an editable install), if any."""
     import subprocess
@@ -385,6 +409,8 @@ def main(argv=None):
             "overlays": [os.path.basename(o) for o in args.overlay],
             "gospl_version": _gospl_version(),
             "git_commit": _git_commit(),
+            "gospl_path": _gospl_path(),
+            "driver_commit": _driver_commit(),
             "mpoints": mpoints,
             "steps": args.steps,
             "io": args.io,
