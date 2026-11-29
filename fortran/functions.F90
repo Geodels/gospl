@@ -2884,6 +2884,66 @@ subroutine epsfill(sl, elev, fillz, nb)
 
 end subroutine epsfill
 
+subroutine epsfillpass(sl, elev, own, seed, ngb, fillz, nb, nk)
+!*****************************************************************************
+! One local pass of the parallel eps-fill (seaplex._epsfillParallel). Each
+! owned cell at or above `sl` takes max(elev, nearest(lowest neighbour fill)),
+! cells below `sl` keep their elevation, the same rule and the same floating-
+! point operations as the serial `epsfill`, whose result is the unique fixed
+! point of that rule (every step strictly increases the value). The priority
+! flood starts from the `seed` cells with their current `fillz` (the sea cells
+! next to land on the first pass, then the ghost cells whose value changed in
+! the exchange) and only lowers values (stale heap entries are skipped), so
+! repeating it with halo exchanges converges to the serial result exactly.
+! Ghost cells (own = 0) are sources only. `ngb` is (neighbour, vertex) with
+! 0-based local ids, -1 for no neighbour.
+
+  use meshparams
+  implicit none
+
+  integer :: nb, nk
+  double precision, intent(in) :: sl
+  double precision, intent(in) :: elev(nb)
+  integer, intent(in) :: own(nb)
+  integer, intent(in) :: seed(nb)
+  integer, intent(in) :: ngb(nk, nb)
+  double precision, intent(inout) :: fillz(nb)
+
+  integer :: i, k, c
+  type (node)  :: ptID
+  double precision :: h, cand
+
+  priorityqueue%n = 0
+  do i = 1, nb
+    if(seed(i) == 1) call priorityqueue%PQpush(fillz(i), i)
+  enddo
+
+  do while(priorityqueue%n > 0)
+    ptID = priorityqueue%PQpop()
+    i = ptID%id
+    if(ptID%Z > fillz(i)) cycle
+    h = nearest(fillz(i), 1.0)
+    do k = 1, nk
+      c = ngb(k, i) + 1
+      if(c < 1 .or. c > nb) cycle
+      if(own(c) == 0) cycle
+      if(elev(c) < sl) cycle
+      if(elev(c) > h)then
+        cand = elev(c)
+      else
+        cand = h
+      endif
+      if(cand < fillz(c))then
+        fillz(c) = cand
+        call priorityqueue%PQpush(cand, c)
+      endif
+    enddo
+  enddo
+
+  return
+
+end subroutine epsfillpass
+
 subroutine updatearea(narea, nb)
 !*****************************************************************************
 ! Update voronoi areas.

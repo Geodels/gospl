@@ -303,6 +303,17 @@ python module _fortran
             integer, optional,check(len(elev)>=nb),depend(elev) :: nb=len(elev)
         end subroutine epsfill
 
+        subroutine epsfillpass(sl,elev,own,seed,ngb,fillz,nb,nk)
+            double precision intent(in) :: sl
+            double precision dimension(nb),intent(in) :: elev
+            integer dimension(nb),intent(in),depend(nb) :: own
+            integer dimension(nb),intent(in),depend(nb) :: seed
+            integer dimension(nk,nb),intent(in),depend(nb) :: ngb
+            double precision dimension(nb),intent(in,out),depend(nb) :: fillz
+            integer, optional,check(len(elev)>=nb),depend(elev) :: nb=len(elev)
+            integer, optional,check(shape(ngb,0)==nk),depend(ngb) :: nk=shape(ngb,0)
+        end subroutine epsfillpass
+
         subroutine definetin(coords,cells_nodes,cells_edges,edges_nodes,circumcenter,ngbid,narea,n,nb,m)
             double precision dimension(nb,3),intent(in) :: coords
             integer dimension(n,3),intent(in) :: cells_nodes

@@ -243,6 +243,21 @@ Marine and lake deposition
      - follows ``picardSub``; ``GOSPL_COLUMN_BATCH=0`` solves one column at a
        time with the ``provdiff_`` KSP. A direct solve (MUMPS) was tested and
        was slower (0.5 to 1.4 s a step on a 47,672-node margin).
+   * - depression fill of the marine and gravity routing surfaces
+     - priority flood + epsilon in parallel (since 2026-11-29): each
+       processor floods its own nodes from its sea cells and from the
+       current values of its ghost nodes (Fortran ``epsfillpass``), owned
+       values are copied to the ghosts, and the passes are repeated from
+       the ghosts that changed until no value changes (about one pass per
+       partition boundary a filled path crosses)
+     - ``GOSPL_MARINE_FILL=serial``: the surface is gathered on one
+       processor, filled by ``epsfill`` and scattered back (the method
+       until 2026-11-29). Both give the same surface bit for bit (the fill
+       rule has one solution whatever the visiting order). The serial fill
+       took 10 s a step at any processor count on the 23.7M-node 5 km
+       sphere (61 % of the marine stage at 528 processors); on the 5.9M-node
+       10 km sphere with 6 processors the parallel fill takes 0.74 s
+       against 1.45 s.
    * - coupled marine deposition with ``Gmar > 0`` on a sphere
        (``marine_dep_``)
      - fieldsplit (rebuilt each call)

@@ -921,24 +921,24 @@ output:
     dir: 'out'
 """)
     seen = {}
-    orig = seaplex.epsfill
+    orig = seaplex.SEAMesh._epsfillParallel
 
-    def spy(minh, elev):
-        out = orig(minh, elev)
-        seen["seeds"] = int((np.asarray(elev) < minh).sum())
-        seen["changed"] = int((np.asarray(out) != np.asarray(elev)).sum())
+    def spy(self, minh, elev):
+        out = orig(self, minh, elev)
+        seen.setdefault("seeds", int((np.asarray(elev) < minh).sum()))
+        seen.setdefault("changed", int((np.asarray(out) != np.asarray(elev)).sum()))
         return out
 
     cwd = os.getcwd()
     os.chdir(tmp_path)
-    seaplex.epsfill = spy
+    seaplex.SEAMesh._epsfillParallel = spy
     model = None
     try:
         model = Model("sph.yml", verbose=False)
         model.runProcesses()
         nsink = int((model.is_sink_local & (model.inIDs == 1)).sum())
     finally:
-        seaplex.epsfill = orig
+        seaplex.SEAMesh._epsfillParallel = orig
         if model is not None:
             model.destroy()
         os.chdir(cwd)

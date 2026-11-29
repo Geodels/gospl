@@ -29,6 +29,7 @@ from gospl.tools.constants import (
 if "READTHEDOCS" not in os.environ:
     from gospl._fortran import mfdrcvrs
     from gospl._fortran import epsfill
+    from gospl._fortran import epsfillpass
     from gospl._fortran import cellslope
     from gospl._fortran import dagorder
     from gospl._fortran import oceansweep
@@ -56,6 +57,9 @@ class SEAMesh(object):
 
         self.coastDist = None
         self.zMat = self._matrix_build_diag(np.zeros(self.lpoints))
+        # halo-exchange Vecs of the parallel eps-fill (`_epsfillParallel`)
+        self._efL = None
+        self._efG = None
         # Marine gravity currents (opt-in `gravity:` block): cumulative deposit
         # thickness, numpy (no PETSc object, nothing to destroy).
         if getattr(self, "gravOn", False):
@@ -165,10 +169,7 @@ class SEAMesh(object):
         else:
             far = self.coastDist > self.offshore
             surf[far] = BOUNDARY_FLOW_SENTINEL
-        fillz = self._gatherGlobalOnRoot(surf)
-        if MPIrank == 0:
-            fillz = epsfill(minh, fillz)
-        fillz = self._scatterFromRoot(fillz)
+        fillz = self._epsfillParallel(minh, surf)
         if far is not None:
             fillz[far] = surf[far]
         self._gW, self._gSink = self._gravAssemble(
@@ -212,6 +213,69 @@ class SEAMesh(object):
         off.destroy()
         W.transpose()
         return W, sink
+
+    def _epsfillParallel(self, sl, z):
+        """
+        Eps-filled surface of ``z`` above ``sl``, computed in parallel: the
+        same result, bit for bit, as gathering ``z`` on rank 0 and running the
+        serial ``epsfill`` (the default until 2026-11-29; ``GOSPL_MARINE_FILL=
+        serial`` selects it again).
+
+        ``epsfill`` keeps the cells below ``sl`` and gives every other cell
+        ``max(z, nearest(lowest neighbour fill))``, ``nearest`` being the next
+        representable double; every step strictly increases the value, so that
+        rule has one solution, whatever the order the cells are visited in.
+        Each rank floods its own cells from its sea cells and from the current
+        values of its ghost cells (Fortran ``epsfillpass``, with the same
+        floating-point operations), then the owned values are copied to the
+        ghosts, and the passes are repeated from the ghosts whose value changed
+        until no value changes anywhere (about one pass per partition boundary
+        a filled path crosses). The serial fill on rank 0 did not scale: 10 s a
+        step at any rank count on the 23.7M-node 5 km sphere, 61 % of the marine
+        stage at 528 ranks.
+
+        Collective (halo exchanges, a logical-or reduction per pass). Uses its
+        own Vecs ``_efL``/``_efG``, not the scratch Vecs.
+
+        :arg sl: cut-off: cells below it are the sea (kept, the flood sources)
+        :arg z: local surface (lpoints), ghost values synchronised
+        :return: local eps-filled surface (lpoints), ghost values synchronised
+        """
+        if os.environ.get("GOSPL_MARINE_FILL", "") == "serial":
+            fillz = self._gatherGlobalOnRoot(z)
+            if MPIrank == 0:
+                fillz = epsfill(sl, fillz)
+            return self._scatterFromRoot(fillz)
+        if self._efL is None:
+            self._efL = self.hLocal.duplicate()
+            self._efG = self.hGlobal.duplicate()
+        z = np.ascontiguousarray(z, dtype=np.float64)
+        big = np.finfo(np.float64).max
+        sea = z < sl
+        fill = np.where(sea, z, big)
+        own = np.ascontiguousarray(self.inIDs, dtype=np.int32)
+        ngb = self.FVmesh_ngbID
+        # first pass: the sea cells next to a cell at or above the cut-off
+        valid = ngb >= 0
+        nb_land = np.zeros(ngb.shape, dtype=bool)
+        nb_land[valid] = ~sea[ngb[valid]]
+        land_ngb = nb_land.any(axis=1)
+        seed = (sea & land_ngb).astype(np.int32)
+        ngbT = np.asfortranarray(ngb.T.astype(np.int32))
+        while True:
+            fill = epsfillpass(sl, z, own, seed, ngbT, fill)
+            self._efL.setArray(fill)
+            self.localToGlobal(self._efL, self._efG)
+            self.dm.globalToLocal(self._efG, self._efL)
+            fnew = self._efL.getArray().copy()
+            changed = fnew != fill
+            seed = changed.astype(np.int32)
+            fill = fnew
+            if not MPI.COMM_WORLD.allreduce(bool(changed.any()), op=MPI.LOR):
+                break
+        out = fill == big
+        fill[out] = z[out]
+        return fill
 
     def _gravReceivers(self, fillz, nrcv, fexp):
         r"""
@@ -896,14 +960,10 @@ class SEAMesh(object):
             hsmth = hl.copy()
             hsmth[self.outletIDs] = BOUNDARY_FLOW_SENTINEL
 
-        # The filled + eps is done on the global grid, serially on rank 0, so
-        # assemble it there from the owned nodes only (hsmth is ghost-synced
-        # via _hillSlope's globalToLocal, so owned values are exact).
-        fillz = self._gatherGlobalOnRoot(hsmth)
-        if MPIrank == 0:
-            fillz = epsfill(minh, fillz)
-        # Send each processor its local rows (not the whole mesh)
-        fillz = self._scatterFromRoot(fillz)
+        # The eps-filled surface, in parallel (`_epsfillParallel`: the same
+        # result as the serial `epsfill` on rank 0 it replaces; hsmth is
+        # ghost-synced via _hillSlope's globalToLocal).
+        fillz = self._epsfillParallel(minh, hsmth)
         if not self.flatModel:
             fillz[self.coastDist > self.offshore] = hl[self.coastDist > self.offshore]
         # Pass `self.gid` for deterministic exact-tie-break on slope —

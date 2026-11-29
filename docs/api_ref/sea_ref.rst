@@ -35,6 +35,7 @@ Class SEAMesh
       ~SEAMesh._gravFloodFraction
       ~SEAMesh._gravNetwork
       ~SEAMesh._gravAssemble
+      ~SEAMesh._epsfillParallel
       ~SEAMesh._gravReceivers
       ~SEAMesh._gravSmooth
       ~SEAMesh._gravSlope
@@ -77,6 +78,7 @@ Private functions
 .. automethod:: sed.seaplex.SEAMesh._gravFloodFraction
 .. automethod:: sed.seaplex.SEAMesh._gravNetwork
 .. automethod:: sed.seaplex.SEAMesh._gravAssemble
+.. automethod:: sed.seaplex.SEAMesh._epsfillParallel
 .. automethod:: sed.seaplex.SEAMesh._gravReceivers
 .. automethod:: sed.seaplex.SEAMesh._gravSmooth
 .. automethod:: sed.seaplex.SEAMesh._gravSlope

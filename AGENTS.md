@@ -36,9 +36,9 @@ agent.
 
 | Task | Command |
 |---|---|
-| Quick check (299 of 332 tests, ~1.5 min) | `pytest tests/ -n 4 -m "not mpi"` |
+| Quick check (340 of 374 tests, a few minutes) | `pytest tests/ -n 4 -m "not mpi"` |
 | One subsystem | `pytest tests/ -m flow` (markers: `tests/README.md`) |
-| Multi-rank guards (~70 s) | `pytest tests/ -m mpi` |
+| Multi-rank guards (34 tests, ~11 min serially, 2026-11-29) | `pytest tests/ -m mpi` |
 | Full suite before a commit | `pytest tests/ -n 4` (CI runs it serially) |
 | Analytical benchmarks (minutes) | `pytest benchmarks/ -m benchmark` |
 | Collective-under-rank-guard lint | `python scripts/lint_mpi_collectives.py` (CI runs it) |
@@ -71,7 +71,7 @@ Both sides hold physical units; the boundary is about **who owns halo synchronis
 - **Forcing maps** (`rainMesh`, `evapMesh`, `sedFacMesh`, `elaMesh`/`iceMesh`/`termMesh`) are local slices (`[locIDs]` at load). Follow `docs/HOW_TO_ADD_FORCING.md` for new ones.
 - **Plate interpolation** (`advect: interp`) builds the KDTree on the whole advected mesh once per plate event, then drops it; it keeps only local `tec_*` rows (local `tec_onIDs`) plus a cached owner-fetch plan (`_tecNeeded`/`_tecRows`/`_tecWant`). With `interp_remap` the barycentric tables read the cell list once as int32 and keep only the cells touching the displaced vertices near the rank's nodes (no whole-mesh centroid tree). `_advectPlates` fetches the surface fields at the source nodes from their owners (no whole-mesh `Allreduce`) and scatters owned rows with `[glIDs]`; `_advectStrati` fetches the layer rows the same way (`_fetchOwnerRows`: memory-scalable AO + one blocked scatter) and applies `stratalRecord`.
 - **Advection schemes** (`upwind`/`iioe1`/`iioe2`) move the stratigraphy semi-Lagrangian (`_advectStratiScheme`: departure point `x - v*dt`, tables built once per tectonic event, then `_fetchOwnerRows` + `stratalRecord` every step; ~3% of run time with a layer every step on 1M nodes). On a cyclic model plate interpolation and the departure points displace nodes exactly around the cylinder (`_cylinderDisplace`).
-- **Serial rank-0 steps** (marine and gravity depression fills, global flexure) gather with `_gatherGlobalOnRoot` and return the result with `_scatterFromRoot` (one `Scatterv` of each rank's `locIDs` rows); never `bcast(full)[self.locIDs]`, which put an `mpoints` array on every rank (2026-11-23).
+- **Serial rank-0 steps** (global flexure; the marine and gravity depression fills until 2026-11-29, now `_epsfillParallel`, `GOSPL_MARINE_FILL=serial` for the old path) gather with `_gatherGlobalOnRoot` and return the result with `_scatterFromRoot` (one `Scatterv` of each rank's `locIDs` rows); never `bcast(full)[self.locIDs]`, which put an `mpoints` array on every rank (2026-11-23).
 - **Guards:** `test_scatter_from_root`, `test_mesh_not_replicated_per_rank`, `test_plate_interp_tables_local`, `test_plate_strata_partition_invariant` (interp + iioe2), `test_scheme_advection_moves_stratigraphy`, the cyclic/sphere advection tests.
 
 **Memory benchmark** (`scripts/mem_profile.py`, flat synthetic meshes, macOS, peak RSS in MB, `dev` @ `3e17a13` vs this branch):
@@ -81,7 +81,7 @@ Both sides hold physical units; the boundary is about **who owns halo synchronis
 | 1M, np=4 | 1475 → 1414 | 2754 → 2494 (−9%) | 3334 → 3150 (−6%) |
 | 2M, np=16 | 1288 → 1096 (−15%) | 1670 → 1527 (−9%) | 3839 → 3822 |
 
-Read it as: the import baseline is ~0.55 GB/rank; the per-rank local cost is ~5–8 kB per local node; the removed whole-mesh part was ~100 B per MESH node per rank at the setup peak (+~30 B held all run), so the saving grows with mesh size and rank count. RSS rarely drops after a free, so attribute memory by per-stage growth, not absolute values. **Rank 0 is now the hotspot:** it builds the serial DMPlex (`createFromCellList` + `distribute`, ~1.8 kB per mesh node; 3.8 GB at 2M) and holds `FVgnID` (`epsfill`) and the pit-spillover graph. Two ways to shrink it were measured:
+Read it as: the import baseline is ~0.55 GB/rank; the per-rank local cost is ~5–8 kB per local node; the removed whole-mesh part was ~100 B per MESH node per rank at the setup peak (+~30 B held all run), so the saving grows with mesh size and rank count. RSS rarely drops after a free, so attribute memory by per-stage growth, not absolute values. **Rank 0 is now the hotspot:** it builds the serial DMPlex (`createFromCellList` + `distribute`, ~1.8 kB per mesh node; 3.8 GB at 2M) and holds `FVgnID` (the vertex-degree check; the marine `epsfill` used it until it went parallel on 2026-11-29) and the pit-spillover graph. Two ways to shrink it were measured:
 - *Parallel construction* via PETSc's HDF5 load (`dm.load` of a `dmplex_storage_version` 3.0.0 file, each rank reading a chunk, then `interpolate()` and a ParMETIS repartition; petsc4py 3.21 does not wrap `DMPlexCreateFromCellListParallelPetsc`): it loads correctly, but every rank pays ~190 B per mesh node during the load (4M nodes: 3.9/2.1/1.5 GB per rank at np=2/4/8 vs 2.3 GB on rank 0 alone serially), i.e. worse per node, and the local conda PETSc cannot ParMETIS-repartition a distributed graph (fails even on a known-good mesh; PT-Scotch shim). Not adopted.
 - *Uninterpolated serial build + parallel interpolate* (`createFromCellList(interpolate=False)`, distribute, then `dm.interpolate()` per partition; vertex points and coordinate order are preserved): rank 0 run peak 3822 → 2881 MB (−25%) at 2M/np=16, others unchanged, partition quality equal (balance, ghost counts). **Rejected (2026-11-11, maintainer decision):** ParMETIS gets a different cell graph, so on irregular meshes the partition differs from `dev` and np>1 results are no longer bitwise equal to earlier runs (np=1 is); bitwise reproducibility with existing runs was preferred over the rank-0 saving. Do not re-propose without that trade-off.
 

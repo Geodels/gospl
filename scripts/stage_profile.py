@@ -31,6 +31,7 @@ _TARGETS = [
     ("gospl.sed.seaplex", "SEAMesh", "_matOcean", "  _matOcean"),
     ("gospl.sed.hillslope", "hillSLP", "_solveSmooth", "    marine smoother solve"),
     ("gospl.sed.seaplex", None, "epsfill", "    epsfill (rank 0 serial)"),
+    ("gospl.sed.seaplex", "SEAMesh", "_epsfillParallel", "    eps-fill (parallel)"),
     ("gospl.mesher.unstructuredmesh", "UnstMesh", "_gatherGlobalOnRoot", "    whole-mesh gather to rank 0"),
     ("gospl.sed.seaplex", "SEAMesh", "_distOcean", "  _distOcean (marine cascade)"),
     ("gospl.sed.seaplex", "SEAMesh", "_depMarineSystem", "  _depMarineSystem (Gmar)"),

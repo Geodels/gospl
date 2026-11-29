@@ -1972,3 +1972,70 @@ def test_groundwater_partition_exact(tmp_path):
     assert dh < 1.0e-3, f"np=1 vs np=3 head differs by {dh:.3e} m"
     de = np.nanmax(np.abs(a["elev"] - b["elev"]))
     assert de < 1.0e-5, f"np=1 vs np=3 elevation differs by {de:.3e} m"
+
+
+_EPSFILL_SCRIPT = r"""
+import json, os, sys
+import numpy as np
+from mpi4py import MPI
+from gospl.model import Model
+comm = MPI.COMM_WORLD
+m = Model(sys.argv[1], verbose=False, showlog=False)
+z = m.hLocal.getArray().copy()
+own = m.inIDs == 1
+allz = np.concatenate(comm.allgather(z[own]))
+out = []
+for q in (0.1, 0.4, 0.7):
+    sl = float(np.quantile(allz, q))
+    os.environ.pop("GOSPL_MARINE_FILL", None)
+    a = m._epsfillParallel(sl, z)
+    os.environ["GOSPL_MARINE_FILL"] = "serial"
+    b = m._epsfillParallel(sl, z)
+    os.environ.pop("GOSPL_MARINE_FILL", None)
+    diff = comm.allreduce(int(np.sum(a != b)), op=MPI.SUM)
+    raised = comm.allreduce(int(np.sum(b[own] != z[own])), op=MPI.SUM)
+    out.append([sl, diff, raised])
+m.destroy()
+if comm.rank == 0:
+    json.dump(out, open(sys.argv[2], "w"))
+"""
+
+
+def test_marine_epsfill_parallel_equals_serial(tmp_path):
+    """
+    Protects: the parallel eps-fill of the marine routing surface
+    (`SEAMesh._epsfillParallel`, Fortran `epsfillpass`, 2026-11-29) gives,
+    bit for bit and on ghost nodes too, the surface of the serial `epsfill`
+    on rank 0 it replaced (at np=3, where filled paths cross partition
+    boundaries and need several passes). The serial fill was the one marine
+    sub-stage that did not scale (10 s a step at any rank count on the 5 km
+    sphere).
+    """
+    import json
+    import shutil
+    import subprocess
+    import sys
+
+    if _petsc4py_abi_mismatch():
+        pytest.skip("petsc4py ABI mismatch (nested mpirun segfault).")
+    if shutil.which("mpirun") is None:
+        pytest.skip("mpirun not on PATH; cannot exercise MPI decomposition.")
+    needed = ["minimal.yml", "mesh.npz", "soiltemp.npz"]
+    if not all((FIXTURES_DIR / f).exists() for f in needed):
+        pytest.skip(f"missing one of {needed} in tests/fixtures.")
+    for f in needed:
+        shutil.copy(FIXTURES_DIR / f, tmp_path / f)
+    script = tmp_path / "_epsfill.py"
+    script.write_text(_EPSFILL_SCRIPT)
+    out = tmp_path / "eps.json"
+    result = subprocess.run(
+        ["mpirun", "-n", "3", sys.executable, str(script), "minimal.yml", str(out)],
+        cwd=tmp_path, timeout=MPI_TIMEOUT, capture_output=True, text=True,
+        env=mpi_child_env())
+    if result.returncode != 0 or not out.exists():
+        pytest.fail(f"mpirun -n 3 failed (rc={result.returncode}):\n{result.stderr[-2000:]}")
+    res = json.load(open(out))
+    assert any(r[2] > 0 for r in res), "the fill raised no cell: test not exercised"
+    for sl, diff, raised in res:
+        assert diff == 0, f"parallel and serial eps-fill differ on {diff} nodes (sl={sl})"
+
