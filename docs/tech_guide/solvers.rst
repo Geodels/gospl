@@ -129,7 +129,17 @@ River incision (stream power law)
      - Newton with the analytic Jacobian (since 2026-11-29,
        ``soil: solver: newton``): each step one drainage-order solve, or with
        ``G > 0`` the coupled elevation/sediment-flux fieldsplit solve
-       (``soilnewton_``, as ``spl_ed_``); backtracking line search, and when
+       (``soilnewton_``, as ``spl_ed_`` but with the lower Schur
+       factorisation and a relative tolerance of 1e-7 since 2026-11-30: a
+       Newton direction needs no more; 473k-node sphere, G = 2: soil erosion
+       -9 % on 4 ranks and -22 % on 12, outer iterations 19-21 -> 17, one
+       step from the same state within 1.3 cm, the Newton tolerance; 1e-6 was
+       as fast but left 1e-5 m differences between processor counts in the
+       Newton result, against 2e-7 m with 1e-7; BiCGStab,
+       GMRES, a multiplicative split, ILU on the flux block, inner GMRES on
+       the Schur complement and drainage-order block solves were tried and
+       gave nothing or less; relative tolerances of 1e-4 and 1e-3 moved the
+       result by metres); backtracking line search, and when
        it fails the same iteration with the erodibility frozen (a Picard
        step: bare-bedrock cells start on the clip of the soil thickness,
        where the Newton derivative is one-sided); converged

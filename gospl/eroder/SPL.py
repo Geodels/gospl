@@ -238,9 +238,22 @@ class SPL(object):
         # the options DB guarded by `hasName`, so they can still be overridden
         # via PETSC_OPTIONS / `-spl_ed_*`.
         opts = petsc4py.PETSc.Options()
+        # Inside the soil Newton solve (`soilnewton_`) each linear solve only
+        # gives a Newton direction: a relative tolerance of 1e-7 and the lower
+        # Schur factorisation (one A00 solve per application instead of two)
+        # are enough, and the iteration converges to the same solution (one
+        # step from the same state within 1.3 cm, the Newton tolerance; 473k-node
+        # sphere with G = 2: soil erosion -9 % on 4 ranks, -22 % on 12, outer
+        # iterations 19-21 -> 17; 2026-11-30). 1e-6 was as fast but left 1e-5 m
+        # partition differences in the Newton result (2e-7 m with 1e-7). The
+        # linear SPL solve (`spl_ed_`) is the final answer and keeps the tight
+        # tolerance and full factorisation.
+        newton = prefix == "soilnewton_"
+        if newton and not opts.hasName(prefix + "ksp_rtol"):
+            opts.setValue(prefix + "ksp_rtol", "1e-7")
         for key, val in (
             (prefix + "pc_fieldsplit_type", "schur"),
-            (prefix + "pc_fieldsplit_schur_fact_type", "full"),
+            (prefix + "pc_fieldsplit_schur_fact_type", "lower" if newton else "full"),
             (prefix + "pc_fieldsplit_schur_precondition", "selfp"),
             # Block solves. They MUST go through the options database: the
             # `subksps[i].setType("preonly")` calls below run before

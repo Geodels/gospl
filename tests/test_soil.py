@@ -520,6 +520,30 @@ def test_soil_newton_failure_last_resort_snes(tmp_path, monkeypatch):
     assert sub and sub[0]["substeps"] in (0, 1), sub
 
 
+def test_soil_newton_coupled_solve_settings(tmp_path, monkeypatch):
+    """
+    Protects: the coupled elevation/flux solves inside the soil Newton
+    (`SPL._coupledSolve` with prefix ``soilnewton_``, G > 0) default to the
+    lower Schur factorisation and a relative tolerance of 1e-7 (2026-11-30:
+    -9 to -22 % of the soil erosion on a 473k-node sphere, same converged
+    solution), while the linear SPL solve (``spl_ed_``) keeps the full
+    factorisation; a user value in the options database is kept.
+    """
+    import petsc4py
+    m = _soil_model(tmp_path, monkeypatch)
+    opts = petsc4py.PETSc.Options()
+    try:
+        assert m.fDepa > 0, "the fixture must have G > 0 to use the coupled solve"
+        m.tEnd = m.tStart + m.dt
+        m.runProcesses()
+        assert opts.getString("soilnewton_pc_fieldsplit_schur_fact_type") == "lower"
+        assert opts.getReal("soilnewton_ksp_rtol") == 1.0e-7
+        if opts.hasName("spl_ed_pc_fieldsplit_schur_fact_type"):
+            assert opts.getString("spl_ed_pc_fieldsplit_schur_fact_type") == "full"
+    finally:
+        m.destroy()
+
+
 def test_soil_lake_mask_uses_fill_tolerance(tmp_path, monkeypatch):
     """
     Protects: the ponded-lake part of the soil's subaqueous mask
