@@ -1068,6 +1068,7 @@ class soilSPL(object):
             ts.setIJacobian(self._evalJacobianSoil, self._dmMat())
             ts.setExactFinalTime(petsc4py.PETSc.TS.ExactFinalTime.MATCHSTEP)
             ts.setMaxSNESFailures(-1)
+            ts.setErrorIfStepFails(False)
             snes = ts.getSNES()
             snes.setType("newtonls")
             snes.setTolerances(rtol=1.0e-8, atol=1.0e-6, stol=0.0, max_it=20)
@@ -1093,10 +1094,58 @@ class soilSPL(object):
         ts.solve(x)
         r = ts.getConvergedReason()
         if r < 0:
-            _rs.record(self, "soil_creep_beuler_failed", reason=int(r))
+            # Both integrators failed on a creep problem that is not stiff for
+            # any sensible input: report the state (a non-finite or extreme
+            # soil thickness, elevation or diffusivity is the usual cause) and
+            # keep the step-start surface (no creep this step) rather than
+            # abort. All quantities are reduced on every rank.
+            self._evalSolutionSoil(0.0, x)
+            diag = self._soilCreepDiagnostics(x)
+            _rs.record(self, "soil_creep_beuler_failed", reason=int(r), **diag)
             if MPIrank == 0:
-                print("[soil] backward Euler creep did not reach the end of the step "
-                      "(reason %d)" % r, flush=True)
+                print("[soil] backward Euler creep failed too (reason %d): no creep "
+                      "this step. State: %s" % (r, diag), flush=True)
+
+    def _soilCreepDiagnostics(self, x):
+        """
+        Collective diagnostics of the soil creep state, printed when both creep
+        integrators fail: non-finite counts and ranges of the elevation, soil
+        thickness, bedrock surface and diffusivity, and the residual 2-norm and
+        max-norm at ``x``.
+
+        :arg x: global Vec, the state to check
+        :return: dict of global values (identical on every rank)
+        """
+        own = self.glIDs
+        h = self.hLocal.getArray()[own]
+        hs = self.Lsoil.getArray()[own]
+        zb = self.lHbed.getArray()[own]
+        cd = np.asarray(self.Cd)[own]
+        loc = np.array([np.sum(~np.isfinite(h)), np.sum(~np.isfinite(hs)),
+                        np.sum(~np.isfinite(zb)), np.sum(~np.isfinite(cd))],
+                       dtype=np.float64)
+        MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, loc, op=MPI.SUM)
+
+        def rng(a):
+            a = a[np.isfinite(a)]
+            lo = np.array([a.min() if a.size else np.inf])
+            hi = np.array([a.max() if a.size else -np.inf])
+            MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, lo, op=MPI.MIN)
+            MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, hi, op=MPI.MAX)
+            return float(lo[0]), float(hi[0])
+
+        f = x.duplicate()
+        z = x.duplicate()
+        z.set(0.0)
+        self._evalFunctionSoil(None, 0.0, x, z, f)
+        fn = f.norm()
+        fi = f.norm(petsc4py.PETSc.NormType.INFINITY)
+        f.destroy()
+        z.destroy()
+        return {"nonfinite_elev": int(loc[0]), "nonfinite_soil": int(loc[1]),
+                "nonfinite_bedrock": int(loc[2]), "nonfinite_Cd": int(loc[3]),
+                "soil_range": rng(hs), "elev_range": rng(h), "Cd_range": rng(cd),
+                "residual_norm": float(fn), "residual_max": float(fi)}
 
     def diffuseSoil(self):
         r"""

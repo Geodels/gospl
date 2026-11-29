@@ -21,6 +21,7 @@ Class soilSPL
       ~soilSPL.erodepSPLsoil
       ~soilSPL.diffuseSoil
       ~soilSPL._soilCreepBEuler
+      ~soilSPL._soilCreepDiagnostics
       ~soilSPL._soilChannelSupply
 
    .. rubric:: Private Methods
@@ -50,6 +51,7 @@ Public functions
 .. automethod:: eroder.soilSPL.soilSPL.erodepSPLsoil
 .. automethod:: eroder.soilSPL.soilSPL.diffuseSoil
 .. automethod:: eroder.soilSPL.soilSPL._soilCreepBEuler
+.. automethod:: eroder.soilSPL.soilSPL._soilCreepDiagnostics
 .. automethod:: eroder.soilSPL.soilSPL._soilChannelSupply
 
 

@@ -458,6 +458,38 @@ def test_soil_creep_falls_back_to_backward_euler(tmp_path, monkeypatch):
     assert np.abs(h_fb - h_ref).max() < 1.0e-2, np.abs(h_fb - h_ref).max()
 
 
+def test_soil_creep_double_failure_keeps_the_surface(tmp_path, monkeypatch):
+    """
+    Protects: when the backward-Euler fallback of the soil creep fails too,
+    `diffuseSoil` keeps the step-start surface (no creep this step), reports
+    the state (`_soilCreepDiagnostics`: non-finite counts, ranges, residual)
+    and the run goes on, instead of aborting with ``DIVERGED_STEP_REJECTED``
+    (the second failure of the 10 km scaling campaign's soil jobs,
+    2026-11-29).
+    """
+    import json
+    m = _soil_model(tmp_path, monkeypatch)
+    summ = tmp_path / "summary.jsonl"
+    from gospl.model import Model
+    m.destroy()
+    m = Model("minimal_soil_strata.yml", verbose=False, showlog=False, summary=str(summ))
+    try:
+        m._ts_soil = _FailingTS()
+        m._ts_soil_be = _FailingTS()
+        m._ts_soil_x = m.tmp1.duplicate()
+        m._ts_soil_f = m.tmp1.duplicate()
+        m.runProcesses()
+        assert np.isfinite(m.hGlobal.getArray()).all()
+        m._ts_soil = None
+        m._ts_soil_be = None
+    finally:
+        m.destroy()
+    ev = [e for l in open(summ) for e in json.loads(l).get("events", [])
+          if e["kind"] == "soil_creep_beuler_failed"]
+    assert ev, "the double failure was not reported"
+    assert ev[0]["nonfinite_soil"] == 0 and "residual_norm" in ev[0]
+
+
 def _nled_model(tmp_path, monkeypatch):
     """The minimal fixture with the non-linear law (n = 1.5) and deposition."""
     import re
