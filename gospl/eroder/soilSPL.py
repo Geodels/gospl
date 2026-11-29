@@ -67,13 +67,6 @@ class soilSPL(object):
         self.soil_pc = getattr(self, "soil_pc", "hypre")
         self.soil_solver = getattr(self, "soil_solver", "newton")
         self.soil_newton_maxit = getattr(self, "soil_newton_maxit", 50)
-        # Newton solve (`_solveSoilNewton`): residual, step, trial and
-        # right-hand-side Vecs, created on first use
-        self._sn_F = None
-        self._sn_dx = None
-        self._sn_x = None
-        self._sn_rhs = None
-        self._sn_zero = None
         self._soilNewtonReason = None
 
         # Cached SNES + helper vectors for the soil-aware SPL solver; created
@@ -449,9 +442,7 @@ class soilSPL(object):
         iterations every step, each with a routing solve, and up to 350 s a
         step).
 
-        Uses the scratch Vecs ``tmp``, ``tmp1``, ``tmpL``, ``hl`` (through the
-        residual) and its own ``_sn_F``, ``_sn_dx``, ``_sn_x``, ``_sn_rhs``,
-        ``_sn_zero``.
+        The iteration is `SPL._newtonSPL` (scratch Vecs listed there).
 
         :arg x: global Vec receiving the solution
         :arg guess: global Vec, starting elevation
@@ -460,75 +451,10 @@ class soilSPL(object):
             fallback (``max(100 rtol, 1e-4)`` relative), ``< 0`` not converged
             (the caller falls back to the SNES solvers).
         """
-        if self._sn_F is None:
-            self._sn_F = self.hGlobal.duplicate()
-            self._sn_dx = self.hGlobal.duplicate()
-            self._sn_x = self.hGlobal.duplicate()
-            self._sn_rhs = self.hGlobal.duplicate()
-            self._sn_zero = self.hGlobal.duplicate()
-        F, dx, xt, rhs = self._sn_F, self._sn_dx, self._sn_x, self._sn_rhs
-        self._sn_zero.set(0.0)
-
-        guess.copy(result=x)
-        self._form_residual_soil(None, x, F)
-        fn = F.norm()
-        f0 = fn
-        maxit = self.soil_newton_maxit
-        for it in range(maxit + 1):
-            if fn <= self.soil_atol or fn <= self.soil_rtol * f0:
-                return 2, it
-            if it == maxit or not np.isfinite(fn):
-                if np.isfinite(fn) and fn <= max(self.soil_rtol * 100.0, 1.0e-4) * f0:
-                    return 3, it
-                return -1, it
-            J = self._soilJacobian(x)
-            F.copy(result=rhs)
-            rhs.scale(-1.0)
-            if self.fDepa > 0:
-                # no flux coupling where the residual clips Qt to zero
-                fdepq = np.where(self._soilQtNeg, 0.0, self.fDep)
-                sol = self._coupledSolve(J, rhs, self._sn_zero, prefix="soilnewton_",
-                                         fdepq=fdepq)
-                sol.copy(result=dx)
-                sol.destroy()
-            else:
-                dx.set(0.0)
-                self._solve_KSP(False, J, rhs, dx, dag=True)
-            J.destroy()
-            # Backtracking line search on ||F|| (Armijo, halving)
-            lam = 1.0
-            accepted = False
-            for _ in range(8):
-                x.copy(result=xt)
-                xt.axpy(lam, dx)
-                self._form_residual_soil(None, xt, F)
-                fnew = F.norm()
-                if np.isfinite(fnew) and fnew <= (1.0 - 1.0e-4 * lam) * fn:
-                    accepted = True
-                    break
-                lam *= 0.5
-            if not accepted:
-                # restore the residual state (nsoilH, ...) at the last iterate
-                self._form_residual_soil(None, x, F)
-                # Stagnation on the non-smooth parts of the residual (receivers
-                # entering or leaving the slope, the soil/bedrock switch): accept
-                # the iterate if it meets the relaxed tolerance of the SNES
-                # fallback, max(100 rtol, 1e-4) relative.
-                if fn <= max(self.soil_rtol * 100.0, 1.0e-4) * f0:
-                    return 3, it
-                return -2, it
-            if os.environ.get("GOSPL_SOIL_NEWTON_TRACE"):
-                # collectives on every rank, the print on rank 0
-                finf = F.norm(petsc4py.PETSc.NormType.INFINITY)
-                neg = int(np.sum(self._soilQtNeg[self.glIDs] & (self.fDep[self.glIDs] > 0))) \
-                    if self.fDepa > 0 else 0
-                neg = MPI.COMM_WORLD.allreduce(neg, op=MPI.SUM)
-                if MPIrank == 0:
-                    print("  [soil newton] it %d |F| %.4e -> %.4e lambda %g |F|inf %.3e "
-                          "Qt<0 land %d" % (it, fn, fnew, lam, finf, neg), flush=True)
-            xt.copy(result=x)
-            fn = fnew
-        return -1, maxit
+        return self._newtonSPL(
+            x, guess, self._form_residual_soil, self._soilJacobian,
+            lambda: self._soilQtNeg, self.soil_rtol, self.soil_atol,
+            self.soil_newton_maxit, "soilnewton_", "soil")
 
     def _adaptiveSubstepSoil(self, x, PA, surfK):
         """
@@ -666,7 +592,7 @@ class soilSPL(object):
         if r < 0:
             self._adaptiveSubstepSoil(x, PA, surfK)
 
-        if os.environ.get("GOSPL_SOIL_COMPARE") and self.soil_solver == "newton":
+        if os.environ.get("GOSPL_NEWTON_COMPARE") and self.soil_solver == "newton":
             # trace only: the same system solved by the ngmres SNES from the
             # same state, and the difference of the two solutions
             if getattr(self, "_cmp_snes", None) is None:
@@ -681,13 +607,13 @@ class soilSPL(object):
             y.axpy(-1.0, x)
             dmax = y.norm(petsc4py.PETSc.NormType.INFINITY)
             y.destroy()
-            self._soilCompareDiff = max(getattr(self, "_soilCompareDiff", 0.0), dmax)
+            self._newtonCompareDiff = max(getattr(self, "_newtonCompareDiff", 0.0), dmax)
             self._form_residual_soil(None, x, self.tmp)
             if MPIrank == 0:
                 print("  [soil compare] ngmres reason %d its %d: max |x_ngmres - x_newton| = %.3e m"
                       % (rc, self._cmp_snes.getIterationNumber(), dmax), flush=True)
 
-        if os.environ.get("GOSPL_SOIL_NEWTON_TRACE"):
+        if os.environ.get("GOSPL_NEWTON_TRACE"):
             # residual at the start and at the solution (the last evaluation
             # is at the solution, so nsoilH stays consistent)
             Ft = self.hGlobal.duplicate()

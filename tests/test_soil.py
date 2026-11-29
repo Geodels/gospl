@@ -223,7 +223,7 @@ def test_soil_hillslope_conservation(minimal_ice_soil_model):
     assert np.max(np.abs(dbed)) < 1.0e-6, "soil creep moved the bedrock (lHbed changed)"
 
 
-@pytest.mark.parametrize("case", ["soil", "soil_ngmres", "nlspl_ed"])
+@pytest.mark.parametrize("case", ["soil", "soil_ngmres", "nlspl_ed", "nlspl_ed_qn"])
 def test_snes_converge_on_the_residual(tmp_path, monkeypatch, case):
     """
     Protects: the soil-aware SPL and the non-linear SPL with deposition
@@ -262,6 +262,8 @@ def test_snes_converge_on_the_residual(tmp_path, monkeypatch, case):
         text = (FIXTURES_DIR / "minimal.yml").read_text()
         text = text.replace("    m: 0.5", "    n: 1.5\n    m: 0.5", 1)
         text = re.sub(r"    G: [0-9.e+-]+", "    G: 1.", text)
+        if case == "nlspl_ed_qn":
+            text = text.replace("    n: 1.5\n", "    n: 1.5\n    solver: qn\n", 1)
         yml = "nled.yml"
         (tmp_path / yml).write_text(text)
         attr = "_snes_ed"
@@ -272,6 +274,11 @@ def test_snes_converge_on_the_residual(tmp_path, monkeypatch, case):
             assert m.soil_solver == "newton"
             assert m._soilNewtonReason in (2, 3), (
                 f"soil Newton stopped with reason {m._soilNewtonReason}")
+            return
+        if case == "nlspl_ed":
+            assert m.nlspl_solver == "newton"
+            assert m._nlNewtonReason in (2, 3), (
+                f"non-linear SPL Newton stopped with reason {m._nlNewtonReason}")
             return
         snes = getattr(m, attr)
         assert snes is not None
@@ -356,16 +363,110 @@ def test_soil_newton_matches_snes(tmp_path, monkeypatch):
     """
     Protects: the Newton soil solve (default since 2026-11-29) finds the same
     solution as the ``ngmres`` SNES it replaced, on the same system and from
-    the same state (``GOSPL_SOIL_COMPARE`` solves both each step), to the
+    the same state (``GOSPL_NEWTON_COMPARE`` solves both each step), to the
     SNES tolerance; and it converges on the residual.
     """
-    monkeypatch.setenv("GOSPL_SOIL_COMPARE", "1")
+    monkeypatch.setenv("GOSPL_NEWTON_COMPARE", "1")
     m = _soil_model(tmp_path, monkeypatch)
     try:
         m.runProcesses()
         assert m._soilNewtonReason in (2, 3)
-        assert getattr(m, "_soilCompareDiff", None) is not None
-        assert m._soilCompareDiff < 1.0e-2, m._soilCompareDiff
+        assert getattr(m, "_newtonCompareDiff", None) is not None
+        assert m._newtonCompareDiff < 1.0e-2, m._newtonCompareDiff
+    finally:
+        m.destroy()
+
+
+def _nled_model(tmp_path, monkeypatch):
+    """The minimal fixture with the non-linear law (n = 1.5) and deposition."""
+    import re
+    import shutil
+
+    from gospl.model import Model
+
+    monkeypatch.chdir(tmp_path)
+    for f in ("mesh.npz", "soiltemp.npz"):
+        shutil.copy(FIXTURES_DIR / f, tmp_path / f)
+    text = (FIXTURES_DIR / "minimal.yml").read_text()
+    text = text.replace("    m: 0.5", "    n: 1.5\n    m: 0.5", 1)
+    text = re.sub(r"    G: [0-9.e+-]+", "    G: 1.", text)
+    (tmp_path / "nled.yml").write_text(text)
+    return Model("nled.yml", verbose=False, showlog=False)
+
+
+def test_nlspl_newton_jacobian(tmp_path, monkeypatch):
+    """
+    Protects: `nlSPL._edJacobian` is the derivative of the transport-limited
+    non-linear SPL residual (`_form_residual_ed`), checked against finite
+    differences without the deposition term (the Jacobian leaves out the flux
+    ``Qt``, which the coupled solve carries). A wrong slope exponent or
+    coefficient fails it; with it the Newton solve converges in 2 iterations
+    on a global mesh (2026-11-29). The check runs inside a step, after the
+    solve: the residual needs ``fMati``, which the step frees afterwards.
+    """
+    m = _nled_model(tmp_path, monkeypatch)
+    errs = []
+    orig = m._solveNL_ed
+
+    def solve_then_check():
+        orig()
+        if errs:
+            return
+        x = m._snes_ed_x
+        keep, keepK = m.fDep, m.Kbr
+        m.fDep = np.zeros_like(keep)
+        # a stronger law so that the slope term, not the identity, dominates
+        m.Kbr = keepK * 1.0e4
+        rng = np.random.default_rng(0)
+        J = m._edJacobian(x)
+        v = x.duplicate()
+        v.setArray(rng.standard_normal(x.getLocalSize()) * 1.0e-3)
+        Jv = x.duplicate()
+        J.mult(v, Jv)
+        F0, F1, xe = x.duplicate(), x.duplicate(), x.duplicate()
+        m._form_residual_ed(None, x, F0)
+        eps = 1.0e-4
+        x.copy(result=xe)
+        xe.axpy(eps, v)
+        m._form_residual_ed(None, xe, F1)
+        # the erosion part only (the identity part is exact by construction)
+        va = v.getArray()
+        fd = (F1.getArray() - F0.getArray()) / eps - va
+        jv = Jv.getArray() - va
+        errs.append((np.abs(fd).max(), np.abs(jv - fd)))
+        for vec in (J, v, Jv, F0, F1, xe):
+            vec.destroy()
+        m.fDep, m.Kbr = keep, keepK
+        # the step reads the eroded thickness from tmp, which the residual used
+        m.tmp.waxpy(-1.0, m.hOld, x)
+
+    m._solveNL_ed = solve_then_check
+    try:
+        m.runProcesses()
+        assert errs, "the non-linear SPL with deposition did not run"
+        scale, adiff = errs[0]
+        assert scale > 0.0
+        err = adiff / scale
+        assert np.median(err) < 1.0e-4, np.median(err)   # FD truncation ~2e-6
+        assert (err > 1.0e-3).mean() < 0.01, (err > 1.0e-3).mean()
+    finally:
+        m.destroy()
+
+
+def test_nlspl_newton_matches_snes(tmp_path, monkeypatch):
+    """
+    Protects: the Newton solve of the non-linear SPL with deposition (default
+    since 2026-11-29) finds the same solution as the ``qn`` SNES it replaced,
+    on the same system and from the same state (``GOSPL_NEWTON_COMPARE``
+    solves both each step), to the SNES tolerance.
+    """
+    monkeypatch.setenv("GOSPL_NEWTON_COMPARE", "1")
+    m = _nled_model(tmp_path, monkeypatch)
+    try:
+        m.runProcesses()
+        assert m._nlNewtonReason in (2, 3)
+        assert getattr(m, "_newtonCompareDiff", None) is not None
+        assert m._newtonCompareDiff < 1.0e-2, m._newtonCompareDiff
     finally:
         m.destroy()
 

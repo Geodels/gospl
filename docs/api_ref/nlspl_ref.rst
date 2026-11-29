@@ -27,6 +27,7 @@ Class nlSPL
       ~nlSPL._form_residual_ed
       ~nlSPL._monitor
       ~nlSPL._form_jacobian
+      ~nlSPL._edJacobian
       ~nlSPL._build_ed_snes
       ~nlSPL._solveNL_ed
       ~nlSPL._solveNL
@@ -45,6 +46,7 @@ Private functions
 .. automethod:: eroder.nlSPL.nlSPL._form_residual_ed
 .. automethod:: eroder.nlSPL.nlSPL._monitor
 .. automethod:: eroder.nlSPL.nlSPL._form_jacobian
+.. automethod:: eroder.nlSPL.nlSPL._edJacobian
 .. automethod:: eroder.nlSPL.nlSPL._build_ed_snes
 .. automethod:: eroder.nlSPL.nlSPL._solveNL_ed
 .. automethod:: eroder.nlSPL.nlSPL._solveNL

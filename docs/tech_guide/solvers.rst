@@ -109,12 +109,22 @@ River incision (stream power law)
    * - non-linear SPL (``spl: n != 1``), no deposition
      - SNES ``nrichardson`` with the analytic Jacobian
      -
-   * - non-linear SPL with deposition (``nlspled_``)
-     - SNES ``qn`` (L-BFGS), ``ngmres`` + ``pcType`` fallback (``nlspledfb_``)
-     - ``spl: solver: ngmres`` makes the multigrid-preconditioned solver the
-       primary; ``spl: pcType``, ``rtol``, ``atol``, ``maxIter``. Not yet
-       measured on the regional margin (the soil SNES, which had the same
-       default, now uses ``ngmres``: see below).
+   * - non-linear SPL with deposition (``spl: n != 1, G > 0``)
+     - Newton with the analytic Jacobian (since 2026-11-29,
+       ``spl: solver: newton``, `SPL._newtonSPL` as for the soil law): each
+       iteration the coupled elevation/sediment-flux fieldsplit solve
+       (``nlsplnewton_``, as ``spl_ed_``), backtracking line search,
+       converged on the residual (``rtol``, ``atol``), at most
+       ``newtonMaxIter`` (50); on failure the SNES pair below
+     - ``spl: solver: qn`` (SNES L-BFGS, ``nlspled_``, the default until
+       2026-11-29) with ``ngmres`` fallback (``nlspledfb_``), or ``ngmres``.
+       On a 370,830-node sphere (``G = 2``, dt 50 kyr, 4 ranks), ``n = 1.5``:
+       ``qn`` took 297 to 350 iterations (each with a routing solve) and the
+       erosion 15 to 20 s a step, Newton 2 iterations and 0.53 s (step 22 s
+       -> 2.8 s), the solutions 1.6 mm apart (the ``qn`` tolerance);
+       ``n = 0.8``: Newton 5 to 8 iterations, ``qn`` 463 iterations or no
+       convergence in 500. ``GOSPL_NEWTON_COMPARE=1`` solves both every step
+       and prints the difference.
    * - soil-aware SPL (``soil:``)
      - Newton with the analytic Jacobian (since 2026-11-29,
        ``soil: solver: newton``): each step one drainage-order solve, or with
@@ -135,8 +145,8 @@ River incision (stream power law)
        ``soil_generation`` margin Newton takes 4 to 5 iterations (the same
        wall time as ``ngmres``). Both solve the same residual: from the same
        state the solutions differ by 1 mm, the ``ngmres`` tolerance
-       (``GOSPL_SOIL_COMPARE=1`` checks it at every step;
-       ``GOSPL_SOIL_NEWTON_TRACE=1`` prints the Newton iterations).
+       (``GOSPL_NEWTON_COMPARE=1`` checks it at every step;
+       ``GOSPL_NEWTON_TRACE=1`` prints the Newton iterations).
 
 
 Hillslope and soil diffusion

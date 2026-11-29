@@ -40,6 +40,14 @@ class SPL(object):
         self.newH = self.hGlobal.duplicate()
         self.EbLocal.set(0.)
 
+        # Work Vecs of the Newton solves of the soil-aware and non-linear laws
+        # (`_newtonSPL`), created on first use
+        self._sn_F = None
+        self._sn_dx = None
+        self._sn_x = None
+        self._sn_rhs = None
+        self._sn_zero = None
+
         return
 
     def _eroMats(self, hOldArray):
@@ -296,6 +304,116 @@ class SPL(object):
         rhs_vec.destroy()
 
         return out
+
+    def _newtonSPL(self, x, guess, residual, jacobian, qtneg, rtol, atol,
+                   maxit, prefix, tag):
+        """
+        Newton solve of an implicit stream-power residual into ``x``, shared by
+        the soil-aware law (`soilSPL._solveSoilNewton`) and the non-linear
+        law with deposition (`nlSPL._solveNL_ed`).
+
+        Each iteration solves :math:`J \\delta = -F` with the Jacobian given by
+        ``jacobian``: in drainage order (`_solve_KSP`, ``dag=True``) without
+        deposition, or with the coupled erosion-deposition solve
+        (`_coupledSolve`, the upstream sediment flux as the second field) with
+        ``G > 0``, its flux coupling dropped where the residual clips the flux
+        to zero (``qtneg``); then a backtracking line search on the residual
+        2-norm. The Jacobians have the receiver-stencil structure of the linear
+        stream power matrix.
+
+        Stops on the residual 2-norm (``atol``, or ``rtol`` relative to the
+        start), or, when the line search stagnates on the non-smooth parts of
+        the residual (receivers entering or leaving the slope, a switch of
+        erodibility) or ``maxit`` is reached, accepts the iterate within the
+        relaxed tolerance of the SNES fallbacks, ``max(100 rtol, 1e-4)``
+        relative.
+
+        The residual uses the scratch Vecs ``tmp``, ``tmp1``, ``tmpL``, ``hl``;
+        the solve its own ``_sn_F``, ``_sn_dx``, ``_sn_x``, ``_sn_rhs``,
+        ``_sn_zero`` (shared by the two laws). ``GOSPL_NEWTON_TRACE=1`` prints
+        each iteration.
+
+        :arg x: global Vec receiving the solution
+        :arg guess: global Vec, starting elevation
+        :arg residual: ``residual(snes, h, F)`` filling the global Vec ``F``
+        :arg jacobian: ``jacobian(h)`` returning an assembled matrix whose
+            diagonal includes ``fDep`` (as the erosion matrix of
+            `_coupledSolve`)
+        :arg qtneg: callable returning the local mask of the clipped flux at
+            the last residual evaluation (used with ``G > 0``)
+        :arg rtol: relative tolerance
+        :arg atol: absolute tolerance
+        :arg maxit: maximum number of iterations
+        :arg prefix: PETSc options prefix of the coupled solve
+        :arg tag: label of the trace lines
+
+        :return: ``(reason, iterations)``: ``2`` converged, ``3`` accepted
+            within the relaxed tolerance, ``< 0`` not converged (the caller
+            falls back to its SNES solvers).
+        """
+        if self._sn_F is None:
+            self._sn_F = self.hGlobal.duplicate()
+            self._sn_dx = self.hGlobal.duplicate()
+            self._sn_x = self.hGlobal.duplicate()
+            self._sn_rhs = self.hGlobal.duplicate()
+            self._sn_zero = self.hGlobal.duplicate()
+        F, dx, xt, rhs = self._sn_F, self._sn_dx, self._sn_x, self._sn_rhs
+        self._sn_zero.set(0.0)
+        relaxed = max(rtol * 100.0, 1.0e-4)
+        trace = bool(os.environ.get("GOSPL_NEWTON_TRACE"))
+
+        guess.copy(result=x)
+        residual(None, x, F)
+        fn = F.norm()
+        f0 = fn
+        for it in range(maxit + 1):
+            if fn <= atol or fn <= rtol * f0:
+                return 2, it
+            if it == maxit or not np.isfinite(fn):
+                if np.isfinite(fn) and fn <= relaxed * f0:
+                    return 3, it
+                return -1, it
+            J = jacobian(x)
+            F.copy(result=rhs)
+            rhs.scale(-1.0)
+            if self.fDepa > 0:
+                # no flux coupling where the residual clips the flux to zero
+                fdepq = np.where(qtneg(), 0.0, self.fDep)
+                sol = self._coupledSolve(J, rhs, self._sn_zero, prefix=prefix,
+                                         fdepq=fdepq)
+                sol.copy(result=dx)
+                sol.destroy()
+            else:
+                dx.set(0.0)
+                self._solve_KSP(False, J, rhs, dx, dag=True)
+            J.destroy()
+            # Backtracking line search on ||F|| (Armijo, halving)
+            lam = 1.0
+            accepted = False
+            for _ in range(8):
+                x.copy(result=xt)
+                xt.axpy(lam, dx)
+                residual(None, xt, F)
+                fnew = F.norm()
+                if np.isfinite(fnew) and fnew <= (1.0 - 1.0e-4 * lam) * fn:
+                    accepted = True
+                    break
+                lam *= 0.5
+            if not accepted:
+                # restore the residual state at the last iterate
+                residual(None, x, F)
+                if fn <= relaxed * f0:
+                    return 3, it
+                return -2, it
+            if trace:
+                # collectives on every rank, the print on rank 0
+                finf = F.norm(petsc4py.PETSc.NormType.INFINITY)
+                if MPIrank == 0:
+                    print("  [%s newton] it %d |F| %.4e -> %.4e lambda %g |F|inf %.3e"
+                          % (tag, it, fn, fnew, lam, finf), flush=True)
+            xt.copy(result=x)
+            fn = fnew
+        return -1, maxit
 
     def _getEroDepRate(self):
         r"""

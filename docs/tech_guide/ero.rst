@@ -220,6 +220,20 @@ The ``TFQMR`` (transpose-free QMR (quasi minimal residual)) KSP solver is used t
    elevation block. The block settings go through the PETSc options database
    (prefix ``spl_ed_``), so they can be overridden from the command line.
 
+   With a non-linear slope law (:math:`\mathrm{n \neq 1}`) the same equation
+   is non-linear in the elevation. Since November 2026 it is solved by Newton's
+   method: the Jacobian of the slope term,
+   :math:`\mathrm{n\,\kappa P^d (\bar{P}A)^m S^{n-1}}` times the slope
+   coefficients of each receiver, has the structure of the linear erosion
+   matrix, so each Newton iteration is one solve of the coupled system above
+   with that Jacobian in place of the erosion matrix, followed by a
+   backtracking line search. It takes 2 iterations for
+   :math:`\mathrm{n = 1.5}` and 5 to 8 for :math:`\mathrm{n = 0.8}` on a
+   370,830-node global mesh with a 50 kyr step, where the quasi-Newton SNES
+   used before took 300 to 500 (the erosion step went from 15 to 20 s to
+   0.5 s on 4 processors, for the same solution). ``spl: solver: qn`` selects
+   the former solver, which is also Newton's fallback (:ref:`solvers`).
+
 
 Dynamic soil
 ^^^^^^^^^^^^^

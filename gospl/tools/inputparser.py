@@ -518,14 +518,21 @@ class ReadYaml(object):
             self.fDepa = splDict.get("G", 0.0)
             self.spl_m = splDict.get("m", 0.5)
             self.spl_n = splDict.get("n", 1.0)
-            # Non-linear SPL (spl_n != 1) SNES controls. The transport-limited
-            # (G>0) solver is otherwise a bare ngmres accelerator that stalls on
-            # the stiff residual, so the primary defaults to 'qn' (L-BFGS) with
-            # the same complementary-fallback robustness net as the soil solver.
+            # Non-linear SPL (spl_n != 1) with deposition (G > 0): 'newton'
+            # (default since 2026-11-29: Newton with the analytic Jacobian,
+            # `nlSPL._edJacobian` + `SPL._newtonSPL`, the SNES pair as its
+            # fallback), 'qn' (L-BFGS, the default until then) or 'ngmres';
+            # with 'qn' or 'ngmres' the other is the fallback.
             self.snes_maxit = int(splDict.get("maxIter", 500))
             self.snes_rtol = float(splDict.get("rtol", 1.0e-6))
             self.snes_atol = float(splDict.get("atol", 1.0e-6))
-            self.nlspl_solver = str(splDict.get("solver", "qn"))
+            self.nlspl_solver = str(splDict.get("solver", "newton")).lower()
+            if self.nlspl_solver not in ("newton", "qn", "ngmres"):
+                raise ValueError(
+                    "spl: solver must be 'newton', 'qn' or 'ngmres' (got %r)."
+                    % self.nlspl_solver
+                )
+            self.nlspl_newton_maxit = int(splDict.get("newtonMaxIter", 50))
             self.nlspl_pc = str(splDict.get("pcType", "hypre"))
         except KeyError:
             self.K = 1.0e-12
@@ -536,7 +543,8 @@ class ReadYaml(object):
             self.snes_maxit = 500
             self.snes_rtol = 1.0e-6
             self.snes_atol = 1.0e-6
-            self.nlspl_solver = "qn"
+            self.nlspl_solver = "newton"
+            self.nlspl_newton_maxit = 50
             self.nlspl_pc = "hypre"
 
         return

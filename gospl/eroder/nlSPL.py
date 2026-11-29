@@ -33,7 +33,9 @@ class nlSPL(object):
         self.snes_rtol = getattr(self, "snes_rtol", 1.0e-6)
         self.snes_atol = getattr(self, "snes_atol", 1.0e-6)
         self.snes_maxit = getattr(self, "snes_maxit", 500)
-        self.nlspl_solver = getattr(self, "nlspl_solver", "qn")
+        self.nlspl_solver = getattr(self, "nlspl_solver", "newton")
+        self.nlspl_newton_maxit = getattr(self, "nlspl_newton_maxit", 50)
+        self._nlNewtonReason = None
         self.nlspl_pc = getattr(self, "nlspl_pc", "hypre")
 
         # Cached SNES + helper vectors for the two non-linear solvers; created
@@ -108,6 +110,7 @@ class nlSPL(object):
         self._solve_KSP(True, self.fMati, self.tmp1, self.tmp, dag=True)
         self.dm.globalToLocal(self.tmp, self.tmpL)
         Qt = self.tmpL.getArray()
+        self._splQtNeg = Qt < 0.
         Qt[Qt < 0.] = 0.
 
         # Residuals based on the equation
@@ -166,6 +169,41 @@ class nlSPL(object):
 
         return True
 
+    def _edJacobian(self, x):
+        """
+        Jacobian of the transport-limited non-linear SPL residual
+        (`_form_residual_ed`) at the global elevation ``x``, without the
+        dependence of the upstream flux ``Qt`` (the coupled solve carries it)
+        and of the clip ``Qt >= 0``:
+
+        .. math::
+
+            J_{ii} = (1 - f_{dep}) + K_i\\, n S_i^{n-1} \\sum_k w_k / d_k,
+            \\qquad J_{ik} = -K_i\\, n S_i^{n-1} w_k / d_k
+
+        (``K_i`` the dt-scaled ``Kbr``), on the receivers below the node; zero
+        where the slope is zero. Only owned rows are set.
+
+        Uses the scratch local Vec ``hl``.
+
+        :arg x: global Vec, current elevation
+        :return: assembled PETSc matrix (the caller destroys it); its diagonal
+            includes ``fDep``, as the erosion matrix of `SPL._coupledSolve`.
+        """
+        self.dm.globalToLocal(x, self.hl)
+        h = self.hl.getArray()
+        S, coeffs = local_spl_coeff(self.flowDir, h, self.rcvIDi,
+                                    self.distRcvi, self.wghtVali)
+        n = self.spl_n
+        dSn = np.zeros_like(S)
+        up = S > 0.0
+        dSn[up] = n * S[up] ** (n - 1.0)
+        g = self.Kbr * dSn
+        diag = (1.0 - self.fDep) + g * coeffs[:, 0] + self.fDep
+        off = g[:, None] * coeffs[:, 1:]
+        return self._receiverMatrix(diag, self.rcvIDi[:, : self.flowDir],
+                                    off[:, : self.flowDir], owned_only=True)
+
     def _build_ed_snes(self, primary=True):
         """
         Construct (and return) the transport-limited SPL SNES and its residual
@@ -190,13 +228,14 @@ class nlSPL(object):
 
         if primary:
             prefix = "nlspled_"
-            solver = self.nlspl_solver
+            # with the Newton solve first, the SNES pair is its fallback
+            solver = "qn" if self.nlspl_solver == "newton" else self.nlspl_solver
             snes.setTolerances(rtol=self.snes_rtol, atol=self.snes_atol,
                                max_it=self.snes_maxit,
                                stol=0.0)
         else:
             prefix = "nlspledfb_"
-            solver = "ngmres" if self.nlspl_solver == "qn" else "qn"
+            solver = "qn" if self.nlspl_solver == "ngmres" else "ngmres"
             snes.setTolerances(rtol=max(self.snes_rtol * 100.0, 1.0e-4),
                                atol=self.snes_atol,
                                max_it=max(2 * self.snes_maxit, 200),
@@ -276,12 +315,49 @@ class nlSPL(object):
         if self.flatModel:
             self.fDep[self.outletIDs] = 0.
 
+        if self._snes_ed_x is None:
+            self._snes_ed_x = self.hGlobal.duplicate()
+        x = self._snes_ed_x
+
+        if self.nlspl_solver == "newton":
+            # Newton with the analytic Jacobian (`SPL._newtonSPL`); the SNES
+            # pair below only when it does not converge
+            r, its = self._newtonSPL(
+                x, self.hGlobal, self._form_residual_ed, self._edJacobian,
+                lambda: self._splQtNeg, self.snes_rtol, self.snes_atol,
+                self.nlspl_newton_maxit, "nlsplnewton_", "nlspl")
+            self._nlNewtonReason = r
+            if r >= 0 and os.environ.get("GOSPL_NEWTON_COMPARE"):
+                # check only: the same system solved by the SNES from the step
+                # start, and the largest difference of the two solutions
+                if self._snes_ed is None:
+                    self._snes_ed, self._snes_ed_f = self._build_ed_snes(primary=True)
+                y = x.duplicate()
+                self.hGlobal.copy(result=y)
+                self._snes_ed.solve(None, y)
+                y.axpy(-1.0, x)
+                dmax = y.norm(petsc4py.PETSc.NormType.INFINITY)
+                y.destroy()
+                self._form_residual_ed(None, x, self.tmp)
+                self._newtonCompareDiff = max(getattr(self, "_newtonCompareDiff", 0.0), dmax)
+                if MPIrank == 0:
+                    print("  [nlspl compare] SNES reason %d its %d: max |x_snes - x_newton| = %.3e m"
+                          % (self._snes_ed.getConvergedReason(),
+                             self._snes_ed.getIterationNumber(), dmax), flush=True)
+            if r >= 0:
+                _rs.record(self, "nlspl_newton", its=int(its), relaxed=bool(r == 3))
+                self.tmp.waxpy(-1.0, self.hOld, x)
+                safe_garbage_cleanup()
+                return
+            _rs.record(self, "nlspl_newton_failed", reason=int(r), its=int(its))
+            if MPIrank == 0:
+                print("Non-linear SPL (transport): Newton solve did not converge "
+                      "(reason %d after %d its); SNES fallback." % (r, its), flush=True)
+
         if self._snes_ed is None:
             self._snes_ed, self._snes_ed_f = self._build_ed_snes(primary=True)
-            self._snes_ed_x = self.hGlobal.duplicate()
 
         snes = self._snes_ed
-        x = self._snes_ed_x
         self.hGlobal.copy(result=x)
         snes.solve(None, x)
         r = snes.getConvergedReason()

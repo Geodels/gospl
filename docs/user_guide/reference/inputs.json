@@ -331,12 +331,21 @@
    },
    {
     "key": "solver",
-    "unit": "- (qn | ngmres)",
-    "default": "qn",
-    "meaning": "Primary non-linear solver (n != 1); the other is the automatic fallback.",
-    "range": "qn",
+    "unit": "- (newton | qn | ngmres)",
+    "default": "newton",
+    "meaning": "Solver of the non-linear SPL with deposition (n != 1, G > 0): Newton with the analytic Jacobian (the SNES pair is its fallback), or one of the SNES solvers (the other is then the fallback).",
+    "range": "newton",
     "resolution": "none",
     "notes": ""
+   },
+   {
+    "key": "newtonMaxIter",
+    "unit": "- (iterations)",
+    "default": "50",
+    "meaning": "Maximum iterations of the Newton solve of the non-linear SPL with deposition; the SNES fallback takes over beyond.",
+    "range": "20 to 100",
+    "resolution": "none",
+    "notes": "2 iterations for n = 1.5, 5 to 8 for n = 0.8 on a global mesh with a 50 kyr step."
    },
    {
     "key": "pcType",

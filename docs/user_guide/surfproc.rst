@@ -49,16 +49,16 @@ Stream Power Law parameters
 
             **The land hillslope diffusivity (``hillslopeKa``) is the exception.** Hillslope diffusion also acts on the channel cells, which are one cell wide, so the flux the neighbouring cells deliver into a river grows as the cells shrink and steepens the channels more on finer meshes. In a test (20 x 20 km block uplifted at 1 mm/yr, ``K: 4.e-5``, ``m: 0.5``, steady state), the channel steepness was 25 (= U/K) at 200, 100 and 50 m spacing without diffusion, but 30.5, 41.6 and 66.4 with ``hillslopeKa: 0.2`` (mean elevation 77, 121 and 203 m). Set ``channelQ`` to remove this effect: with ``channelQ: 1.e6`` the channel steepness of the same test was 25.1, 25.2 and 25.4 at the three spacings (mean elevation 70, 87 and 116 m). Without it, choose ``hillslopeKa`` for the resolution of the mesh you use and check that the channel steepness is not inflated; values measured at the hillslope scale (about 0.01 m²/yr) are a reasonable start on fine meshes.
 
-        When ``n`` is **not** equal to 1.0 the SPL is solved with a non-linear PETSc ``SNES`` (the linear ``n == 1`` case uses a direct Krylov solve and needs none of the controls below). The transport-limited (``G > 0``) solver is the dominant cost of such a run, and its behaviour can be tuned (all optional):
+        When ``n`` is **not** equal to 1.0 the SPL is non-linear (the linear ``n == 1`` case uses a direct Krylov solve and needs none of the controls below). With deposition (``G > 0``) it is solved by Newton's method (the default since November 2026), with a PETSc ``SNES`` as its fallback; its behaviour can be tuned (all optional):
 
-        f. ``maxIter`` is the maximum number of non-linear iterations (default ``500``),
-        g. ``rtol`` / ``atol`` are the relative / absolute convergence tolerances (default ``1.e-6``),
-        h. ``pcType`` is the preconditioner for the ``ngmres`` Krylov solve (default ``'hypre'`` BoomerAMG),
-        i. ``solver`` selects the primary non-linear solver: ``'qn'`` (default, limited-memory quasi-Newton / L-BFGS) or ``'ngmres'`` (accelerator + multigrid preconditioner).
+        f. ``solver`` selects the solver: ``'newton'`` (default: Newton with the analytic Jacobian, each iteration one coupled erosion-deposition solve), ``'qn'`` (limited-memory quasi-Newton / L-BFGS, the default until November 2026) or ``'ngmres'``; with ``'newton'`` the SNES pair is the fallback, with ``'qn'`` or ``'ngmres'`` the other one is,
+        g. ``newtonMaxIter`` is the maximum number of Newton iterations (default ``50``),
+        h. ``rtol`` / ``atol`` are the relative / absolute convergence tolerances on the residual (default ``1.e-6``),
+        i. ``maxIter`` is the maximum number of SNES iterations (default ``500``) and ``pcType`` the preconditioner of the ``ngmres`` solver (default ``'hypre'``).
 
         .. tip::
 
-            ``solver: 'qn'`` is the default because on a global model it converged the transport-limited solve in well under 50 iterations versus ~200 for ``ngmres`` (each iteration is also cheaper), cutting the erosion phase by an order of magnitude at the **same** tolerance and solution. Whichever primary solver is chosen, goSPL automatically retries a stalled timestep with the complementary solver before continuing.
+            Newton converges in 2 iterations for ``n = 1.5`` and 5 to 8 for ``n = 0.8`` on a 370,830-node global mesh with a 50 kyr step, where ``'qn'`` needed 300 to 500 iterations (each with a sediment-routing solve): the erosion step went from 15 to 20 s to about 0.5 s on 4 processors, for the same solution (within 2 mm, the SNES tolerance). If the Newton solve does not converge, goSPL retries the step with the SNES solvers before continuing.
 
 
 Hillslope and marine deposition parameters
