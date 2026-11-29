@@ -174,8 +174,12 @@ branch in ``~/gospl-nov26``; change the branch and the names as needed.
     export PYTHONNOUSERSITE=1
     python3 -m venv --system-site-packages ~/gospl-nov26
     source ~/gospl-nov26/bin/activate
-    python3 -m pip install --no-cache-dir numpy ninja meson meson_python mpi4py \
+    # "numpy<2": Gadi's petsc4py 3.21 is built against numpy 1.x; without the
+    # pin, pyshtools (through astropy) upgrades numpy, scipy, pandas and
+    # matplotlib to numpy-2 versions inside the venv.
+    python3 -m pip install --no-cache-dir "numpy<2" ninja meson meson_python mpi4py \
         netCDF4 h5py vtk xarray ruamel.yaml numpy-indexed pyshtools
+    python3 -m pip check
 
     # 3. Clone the branch and build it (this compiles the Fortran kernels)
     cd ~
@@ -193,7 +197,11 @@ system Python's site-packages), never in the clone or in ``~/.local`` (see the
 note on user site-packages above): a package that only ``~/.local`` provides
 fails in the jobs with ``ModuleNotFoundError`` (``No module named 'mpi4py'``).
 To repair such a venv, run step 2's ``pip install`` again with
-``PYTHONNOUSERSITE=1`` exported. With an
+``PYTHONNOUSERSITE=1`` exported. If numpy 2 got into the venv (``petsc4py
+3.21.3 requires numpy<2`` from ``pip``, or an import error mentioning numpy 2),
+remove the venv's copies so the system ones are used again:
+``python3 -m pip uninstall -y numpy scipy pandas matplotlib contourpy``, then
+``python3 -m pip check``. With an
 existing clone, ``git fetch && git checkout <branch> && git pull`` followed by
 the same ``pip install`` line does the same. Rebuild (step 3) after every
 ``git pull`` that changes the Fortran kernels (``fortran/``).
