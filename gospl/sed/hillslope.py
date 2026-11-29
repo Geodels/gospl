@@ -53,8 +53,10 @@ class hillSLP(object):
         self.dexp = 0.05
         self.minDiff = 1.e-4
 
-        self.mat = self.dm.createMatrix()
-        self.mat.setOption(self.mat.Option.NEW_NONZERO_LOCATIONS, True)
+        # Jacobian matrix of the TS integrators (marine `ts`, soil creep),
+        # created on first use (`_dmMat`): dm.createMatrix() preallocates the
+        # whole mesh adjacency, 8.6 s at 5.9M nodes, for runs that never use it.
+        self.mat = None
 
         self.h = self.hGlobal.duplicate()
         self.hl = self.hLocal.duplicate()
@@ -151,6 +153,19 @@ class hillSLP(object):
                 self._hillDelivL = np.zeros((self.lpoints, self.litNb))
 
         return
+
+    def _dmMat(self):
+        """
+        The Jacobian matrix of the TS integrators (marine ``ts`` solver, soil
+        creep), a ``dm.createMatrix()`` with the mesh adjacency, created on
+        first use and kept for the run (destroyed in ``destroy_DMPlex``).
+
+        :return: the matrix (``self.mat``)
+        """
+        if self.mat is None:
+            self.mat = self.dm.createMatrix()
+            self.mat.setOption(self.mat.Option.NEW_NONZERO_LOCATIONS, True)
+        return self.mat
 
     def _litNodeShares(self, eroded):
         """
@@ -1607,7 +1622,7 @@ class hillSLP(object):
 
         t0 = process_time()
 
-        self.mat.zeroEntries()
+        self._dmMat().zeroEntries()
 
         self.Cd = np.zeros(self.lpoints)
         self.Cd[mask] = Cd_val
@@ -1624,7 +1639,7 @@ class hillSLP(object):
             ts = petsc4py.PETSc.TS().create(comm=petsc4py.PETSc.COMM_WORLD)
             ts.setType("rosw")
             ts.setIFunction(self._evalFunctionMardDiff, self.tmp1)
-            ts.setIJacobian(self._evalJacobianMardDiff, self.mat)
+            ts.setIJacobian(self._evalJacobianMardDiff, self._dmMat())
             ts.setExactFinalTime(petsc4py.PETSc.TS.ExactFinalTime.MATCHSTEP)
             ts.setMaxSNESFailures(-1)
             # A failed step returns a negative converged reason instead of

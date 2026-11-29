@@ -1086,7 +1086,7 @@ class soilSPL(object):
             # arkimex: IMEX Runge-Kutta schemes | rosw: Rosenbrock W-schemes
             ts.setType("rosw")
             ts.setIFunction(self._evalFunctionSoil, self.tmp1)
-            ts.setIJacobian(self._evalJacobianSoil, self.mat)
+            ts.setIJacobian(self._evalJacobianSoil, self._dmMat())
             ts.setExactFinalTime(petsc4py.PETSc.TS.ExactFinalTime.MATCHSTEP)
             # Allow an unlimited number of failures (step rejected and retried)
             ts.setMaxSNESFailures(-1)

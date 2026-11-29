@@ -12,6 +12,7 @@ Class hillSLP
    .. autosummary::
 
       ~hillSLP.__init__
+      ~hillSLP._dmMat
 
    .. rubric:: Public Methods
 
@@ -64,6 +65,7 @@ Public functions
 Private functions
 ---------------------
 
+.. automethod:: sed.hillslope.hillSLP._dmMat
 .. automethod:: sed.hillslope.hillSLP._hillSlope
 .. automethod:: sed.hillslope.hillSLP._buildDiffMat
 .. automethod:: sed.hillslope.hillSLP._channelMask

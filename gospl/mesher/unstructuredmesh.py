@@ -1407,7 +1407,8 @@ class UnstMesh(object):
         self.lgmap_row.destroy()
         self.dm.destroy()
         self.zMat.destroy()
-        self.mat.destroy()
+        if self.mat is not None:
+            self.mat.destroy()
 
         # Cached KSP/SNES/TS helpers (created lazily on first use)
         for name in (
