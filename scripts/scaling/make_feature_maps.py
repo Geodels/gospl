@@ -12,7 +12,7 @@ coordinates of a global mesh (no other data needed):
 Written next to the mesh as ``features.npz``; the overlays in ``variants/``
 read it as ``@MESH@/features``.
 
-    python make_feature_maps.py /scratch/do20/new_scaling/vars_10/mesh.npz [...]
+    python make_feature_maps.py /scratch/do20/$USER/new_scaling/vars_10/mesh.npz [...]
 """
 
 import os

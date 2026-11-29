@@ -402,13 +402,12 @@ Reproducing
 (details in its ``README.md``). Install the goSPL version to measure in a
 virtual environment of its own (:ref:`installHPC.branch`), put the inputs of
 the sweeps (``scripts/scaling/inputs/input_10km.yml``, ``input_8km.yml``,
-``input_5km.yml``, written for ``/scratch/do20/new_scaling``: edit the paths
-for another folder) and the mesh folders ``vars_10/``, ``vars_8/``,
+``input_5km.yml``, whose paths are relative to their folder) and the mesh folders ``vars_10/``, ``vars_8/``,
 ``vars_5/`` in one folder, then:
 
 .. code-block:: bash
 
-    cd /scratch/do20/new_scaling
+    cd /scratch/do20/$USER/new_scaling
     cp ~/gospl-nov26-src/scripts/scaling/inputs/input_*km.yml .
     python3 ~/gospl-nov26-src/scripts/scaling/make_feature_maps.py vars_*/mesh.npz
 

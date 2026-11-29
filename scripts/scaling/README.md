@@ -13,7 +13,7 @@ enabled with `Model(..., profile=True)` or YAML `output: profile: true`).
 | `campaign.sh` | The three global meshes of the user guide (10, 8, 5 km) at the rank counts of the published sweeps, for one or more variants (`default`, `reuseflow`, `fast`, `nodag`). |
 | `make_feature_maps.py` | Builds `features.npz` next to a global mesh (provenance classes, sea-surface temperature, pelagic carbonate rain from the node coordinates) for the feature variants. |
 | `variants/*.yml` | Overlays merged into the input for the feature variants (`--overlay`). |
-| `inputs/input_<res>km.yml` | The inputs of the published sweeps, with absolute paths to `/scratch/do20/new_scaling`. |
+| `inputs/input_<res>km.yml` | The inputs of the published sweeps, with paths relative to their folder (put them next to `vars_<res>/`). |
 | `feature_cost.py` | Cost of each feature variant against the default at the same rank counts. |
 | `compare_published.py` | Compares a new sweep with the sweep published in the user guide (`docs/user_guide/scaling/scaling_<res>km.csv`): same number of steps, set-up step included, plus the new median step and memory of rank 0 and the other ranks. |
 | `analyze_scaling.py` | Reads all `scaling_p*.json`, computes speedup/efficiency, writes CSV + Markdown + plots to `results/scaling/`. |
@@ -82,9 +82,9 @@ code:
    python3 -c "import gospl; print(gospl.__version__, gospl.__file__)"
    ```
 
-2. **Put the data in `/scratch/do20/new_scaling`**: the inputs of the
-   published sweeps with absolute paths to that folder
-   (`scripts/scaling/inputs/input_10km.yml`, `input_8km.yml`, `input_5km.yml`;
+2. **Put the data in one folder on `/scratch/do20`** (here `/scratch/do20/$USER/new_scaling`): the inputs of the
+   published sweeps (`scripts/scaling/inputs/input_10km.yml`, `input_8km.yml`,
+   `input_5km.yml`, with paths relative to their folder;
    the June 2026 originals are in the git history) and the mesh folders
    `vars_10/`, `vars_8/`, `vars_5/` (`mesh.npz`, 0.4 to 1.6 GB). Then build the
    maps of the feature variants next to each mesh (provenance classes,
@@ -92,7 +92,7 @@ code:
    coordinates):
 
    ```bash
-   cd /scratch/do20/new_scaling
+   cd /scratch/do20/$USER/new_scaling
    cp ~/gospl-nov26-src/scripts/scaling/inputs/input_*km.yml .
    python3 ~/gospl-nov26-src/scripts/scaling/make_feature_maps.py vars_*/mesh.npz
    ```
@@ -104,7 +104,7 @@ code:
 3. **Check the submission, then submit** (from the data folder):
 
    ```bash
-   cd /scratch/do20/new_scaling
+   cd /scratch/do20/$USER/new_scaling
    export GOSPL_VENV=$HOME/gospl-nov26/bin/activate
    C=~/gospl-nov26-src/scripts/scaling/campaign.sh
    DRYRUN=1 $C                  # print the qsub commands
@@ -166,7 +166,7 @@ code:
 ```bash
 SCALING_PROJECT=do20 GOSPL_VENV=$HOME/gospl-nov26/bin/activate RES=10km STEPS=6 \
 WALLTIME_MAP="16=01:30:00,24=01:00:00" WALLTIME=00:30:00 \
-    ./submit_sweep.sh /scratch/do20/new_scaling/input_10km.yml 16 24 48 96 144
+    ./submit_sweep.sh /scratch/do20/$USER/new_scaling/input_10km.yml 16 24 48 96 144
 ```
 
 Counts above 48 must be whole nodes (96, 144, ...). `DEPEND=1` chains the jobs

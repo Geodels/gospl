@@ -11,7 +11,7 @@
 #             groundwater, soil, reuseflow ...) on one mesh at a few rank
 #             counts, against the same model without them.
 #
-# Run it on a Gadi login node from the data folder (/scratch/do20/new_scaling)
+# Run it on a Gadi login node from the data folder (/scratch/do20/$USER/new_scaling)
 # that holds input_10km.yml, input_8km.yml, input_5km.yml (scripts/scaling/
 # inputs/), the mesh folders vars_10/, vars_8/, vars_5/ and, for the feature
 # variants, their features.npz (make_feature_maps.py):
