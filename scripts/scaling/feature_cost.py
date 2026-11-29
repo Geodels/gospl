@@ -53,7 +53,9 @@ def main(argv=None):
     if "default" not in data:
         raise SystemExit("no scaling_%s_default/ in %s" % (a.res, a.folder))
     base = data["default"]
-    ranks = sorted(set(p for v in data.values() for p in v) & set(base))
+    # the rank counts of the feature runs (the default sweep may have more)
+    feat = set(p for v, recs in data.items() if v != "default" for p in recs)
+    ranks = sorted((feat or set(base)) & set(base))
     lines = ["# Feature cost, %s mesh" % a.res, "",
              "Median step time (s) and ratio to the model without the feature, "
              "same rank count; memory in GB (rank 0 / largest other rank).", ""]

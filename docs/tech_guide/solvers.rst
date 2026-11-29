@@ -170,16 +170,26 @@ Hillslope and soil diffusion
      - SNES ``qn``
      - bare ``ngmres`` aborted on fine meshes; ``hillnl_`` options.
    * - soil diffusion
-     - TS ``rosw`` (Rosenbrock), each stage solved with GMRES + ``gasm``
-       (atol 1e-3 m); if it gives up (``DIVERGED_STEP_REJECTED``), the step
+     - TS ``rosw`` (Rosenbrock), each stage solved with GMRES + hypre
+       BoomerAMG (``gasm`` without hypre; ``gasm`` until 2026-11-29),
+       atol 1e-3 m; if it gives up (``DIVERGED_STEP_REJECTED``), the step
        is redone by backward Euler and every later step too (since
        2026-11-29, ``soilbe_``: 10 sub-steps, each solved by Newton with
-       GMRES + ``gasm``, halved when Newton fails)
+       GMRES and the same preconditioner, halved when Newton fails)
      - do not set the stage solve to ``preonly``: a Rosenbrock scheme needs
        each stage solved. Without the fallback the failed TS aborted every
        soil run of the 10 km global scaling campaign in its third step. On a
        370,830-node sphere at 4 ranks backward Euler takes 1.2 s a step
-       against 0.4 s for ``rosw`` (whole step 8.8 s against 8.1 s).
+       against 0.4 s for ``rosw`` (whole step 8.8 s against 8.1 s). With
+       GASM both integrators failed every step from the third on in the
+       10 km global soil runs at 48 to 192 ranks (the state was finite and
+       the creep residual tiny, so the stage solves failed); BoomerAMG is
+       not faster at 6 ranks (creep 47.6 s against 44.4 s a step on the
+       5.9M-node mesh) and was chosen for robustness at high rank counts.
+       When a creep integrator fails, the run summary records the reasons
+       and iteration counts of its SNES and KSP. BoomerAMG was also tried
+       for the Picard marine diffusion and was slower there (marine
+       diffusion 20.8 s against 15.3 s a step, 10 km mesh, 6 ranks).
 
 
 Marine and lake deposition

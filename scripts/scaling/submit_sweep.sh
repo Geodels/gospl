@@ -34,6 +34,7 @@
 #           OUTDIR and the job names, e.g. VARIANT=reuseflow
 #   YAMLSET ';'-separated SECTION.KEY=VALUE edits of the input for this
 #           variant, e.g. YAMLSET="domain.reuseflow=true"
+#   STAGES   1 to also time the sub-stages (marine routing, diffusion, ...)
 #   OVERLAYS ';'-separated YAML files merged into the input (absolute
 #           paths), e.g. OVERLAYS="$PWD/variants/gravity.yml"
 #   GOSPL_ENV ';'-separated NAME=VALUE environment settings, e.g.
@@ -157,6 +158,7 @@ for n in "${RANKS[@]}"; do
     vargs="RANKS=$n,INPUT=$INPUT_ABS,STEPS=$STEPS,IO=$IO,MODE=$MODE,OUTDIR=$OUTDIR,DRIVER=$HERE/run_scaling.py"
     [ -n "$YAMLSET" ] && vargs="$vargs,YAMLSET=$YAMLSET"
     [ -n "$OVERLAYS" ] && vargs="$vargs,OVERLAYS=$OVERLAYS"
+    [ "${STAGES:-0}" = "1" ] && vargs="$vargs,STAGES=1"
     [ -n "$GOSPL_ENV" ] && vargs="$vargs,GOSPL_ENV=$GOSPL_ENV"
     [ -n "${CONTAINER:-}" ] && vargs="$vargs,CONTAINER=$CONTAINER"
     [ -n "${GOSPL_VENV:-}" ] && vargs="$vargs,GOSPL_VENV=$GOSPL_VENV"

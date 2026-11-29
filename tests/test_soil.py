@@ -412,6 +412,16 @@ def test_newton_falls_back_to_the_alternative_direction(tmp_path, monkeypatch):
         m.destroy()
 
 
+class _StubSolver:
+    """SNES/KSP stand-in: a failed solve with zero iterations."""
+    def getConvergedReason(self):
+        return -3
+    def getIterationNumber(self):
+        return 0
+    def getKSP(self):
+        return _StubSolver()
+
+
 class _FailingTS:
     """Stand-in for the soil creep TS whose solve gives up (the converged
     reason of DIVERGED_STEP_REJECTED), to exercise the fallback."""
@@ -423,6 +433,12 @@ class _FailingTS:
         return -5
     def getStepRejections(self):
         return 10
+    def getSNESFailures(self):
+        return 10
+    def getKSPIterations(self):
+        return 0
+    def getSNES(self):
+        return _StubSolver()
 
 
 def test_soil_creep_falls_back_to_backward_euler(tmp_path, monkeypatch):
@@ -488,6 +504,7 @@ def test_soil_creep_double_failure_keeps_the_surface(tmp_path, monkeypatch):
           if e["kind"] == "soil_creep_beuler_failed"]
     assert ev, "the double failure was not reported"
     assert ev[0]["nonfinite_soil"] == 0 and "residual_norm" in ev[0]
+    assert "snes_reason" in ev[0] and "ksp_reason" in ev[0]
 
 
 def _nled_model(tmp_path, monkeypatch):

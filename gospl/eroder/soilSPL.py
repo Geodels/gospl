@@ -936,8 +936,19 @@ class soilSPL(object):
                 ch = self._soilChan[self.glIDs]
                 vals_2d[ch, 0] = a
                 vals_2d[ch, 1:] = 0.0
-            for i, row in enumerate(self.glIDs):
-                B.setValuesLocal(row, cols_2d[i], vals_2d[i])
+            # One local-CSR block for the owned rows (ghost rows left empty),
+            # the missing neighbours (-1) dropped as setValuesLocal drops
+            # them: the same entries as the former row-by-row loop, which cost
+            # seconds a call in Python on large partitions.
+            keep = cols_2d >= 0
+            counts = np.zeros(self.lpoints, dtype=petsc4py.PETSc.IntType)
+            counts[self.glIDs] = keep.sum(axis=1)
+            order = np.argsort(self.glIDs, kind="stable")
+            indptr = np.zeros(self.lpoints + 1, dtype=petsc4py.PETSc.IntType)
+            np.cumsum(counts, out=indptr[1:])
+            idx = cols_2d[order][keep[order]].astype(petsc4py.PETSc.IntType)
+            val = vals_2d[order][keep[order]]
+            B.setValuesLocalCSR(indptr, idx, val)
             B.assemble()
 
             if A != B:
@@ -1048,6 +1059,24 @@ class soilSPL(object):
             self._hillDelivProv[ids, self.source_class[ids]] += rate[ids]
         return
 
+    @staticmethod
+    def _soilCreepPC(pc):
+        """
+        Preconditioner of the soil creep stage solves: hypre BoomerAMG when
+        PETSc has hypre (since 2026-11-29), GASM otherwise. The creep matrix is
+        the time shift plus a diffusion operator, which algebraic multigrid
+        solves in a few iterations at any rank count; with GASM (one subdomain
+        per rank) both creep integrators failed every step of the 10 km global
+        scaling runs at 48 to 192 ranks.
+
+        :arg pc: PETSc PC of the stage KSP
+        """
+        if petsc4py.PETSc.Sys.hasExternalPackage("hypre"):
+            pc.setType("hypre")
+            pc.setHYPREType("boomeramg")
+        else:
+            pc.setType("gasm")
+
     def _soilCreepBEuler(self, x):
         """
         Soil creep over the step by backward Euler, the fallback of the
@@ -1074,8 +1103,8 @@ class soilSPL(object):
             snes.setTolerances(rtol=1.0e-8, atol=1.0e-6, stol=0.0, max_it=20)
             ksp = snes.getKSP()
             ksp.setType("gmres")
-            ksp.setTolerances(rtol=1.0e-8, atol=1.0e-12, max_it=1000)
-            ksp.getPC().setType("gasm")
+            ksp.setTolerances(rtol=1.0e-8, atol=1.0e-10, max_it=1000)
+            self._soilCreepPC(ksp.getPC())
             ts.setOptionsPrefix("soilbe_")
             # fixed sub-steps, halved on a failed Newton solve (petsc4py 3.21
             # has no TSAdapt accessor: through the options database)
@@ -1099,12 +1128,33 @@ class soilSPL(object):
             # soil thickness, elevation or diffusivity is the usual cause) and
             # keep the step-start surface (no creep this step) rather than
             # abort. All quantities are reduced on every rank.
+            st = self._tsSolverState(ts)
             self._evalSolutionSoil(0.0, x)
             diag = self._soilCreepDiagnostics(x)
+            diag.update(st)
             _rs.record(self, "soil_creep_beuler_failed", reason=int(r), **diag)
             if MPIrank == 0:
                 print("[soil] backward Euler creep failed too (reason %d): no creep "
                       "this step. State: %s" % (r, diag), flush=True)
+
+    @staticmethod
+    def _tsSolverState(ts):
+        """
+        Last convergence reasons and iteration counts of a TS's SNES and KSP
+        (the same on every rank), to tell which solve made the TS fail.
+
+        :arg ts: PETSc TS
+        :return: dict
+        """
+        snes = ts.getSNES()
+        ksp = snes.getKSP()
+        return {"ts_rejected": int(ts.getStepRejections()),
+                "ts_snes_failures": int(ts.getSNESFailures()),
+                "snes_reason": int(snes.getConvergedReason()),
+                "snes_its": int(snes.getIterationNumber()),
+                "ksp_reason": int(ksp.getConvergedReason()),
+                "ksp_its": int(ksp.getIterationNumber()),
+                "ksp_total_its": int(ts.getKSPIterations())}
 
     def _soilCreepDiagnostics(self, x):
         """
@@ -1207,9 +1257,8 @@ class soilSPL(object):
             # converge it instead, same GASM preconditioner (2026-11).
             ksp = snes.getKSP()
             ksp.setType("gmres")
-            ksp.setTolerances(rtol=1.0e-8, atol=1.0e-12, max_it=1000)
-            pc = ksp.getPC()
-            pc.setType("gasm")
+            ksp.setTolerances(rtol=1.0e-8, atol=1.0e-10, max_it=1000)
+            self._soilCreepPC(ksp.getPC())
             ts.setFromOptions()
             self._ts_soil = ts
             self._ts_soil_x = self.tmp1.duplicate()
@@ -1259,9 +1308,11 @@ class soilSPL(object):
                         % (ts.getConvergedReason(), ts.getStepRejections()),
                         flush=True,
                     )
+                st = self._tsSolverState(ts)
                 _rs.record(self, "soil_creep_fallback",
-                           reason=int(ts.getConvergedReason()),
-                           rejected=int(ts.getStepRejections()))
+                           reason=int(ts.getConvergedReason()), **st)
+                if MPIrank == 0:
+                    print("[soil] creep TS solvers at the failure: %s" % st, flush=True)
                 self._soilCreepFallback = True
                 self._evalSolutionSoil(tstart, x)
                 self._soilCreepBEuler(x)

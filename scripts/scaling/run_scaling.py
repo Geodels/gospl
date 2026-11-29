@@ -62,6 +62,53 @@ def _peak_rss_mb():
     return rss / 1024.0
 
 
+def _install_stage_timers():
+    """Wrap the methods listed in scripts/stage_profile.py (``_TARGETS``) with
+    wall-clock timers accumulating into a dict (this rank's totals)."""
+    import functools
+    import importlib
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+    from stage_profile import _TARGETS
+    T = {}
+
+    def timed(label, f):
+        @functools.wraps(f)
+        def g(*a, **k):
+            t = time.perf_counter()
+            try:
+                return f(*a, **k)
+            finally:
+                T[label] = T.get(label, 0.0) + time.perf_counter() - t
+        return g
+
+    order = []
+    for modname, clsname, name, label in _TARGETS:
+        mod = importlib.import_module(modname)
+        if clsname is None:
+            if hasattr(mod, name):
+                setattr(mod, name, timed(label, getattr(mod, name)))
+                order.append(label)
+            continue
+        cls = getattr(mod, clsname, None)
+        if cls is not None and name in cls.__dict__:
+            setattr(cls, name, timed(label, cls.__dict__[name]))
+            order.append(label)
+    return T, order
+
+
+def _stage_summary(all_T, order, nsteps):
+    """Per-step sub-stage times: rank 0, max and mean over ranks."""
+    if not all_T:
+        return None
+    out = {}
+    for label in order:
+        vals = [t.get(label, 0.0) / nsteps for t in all_T]
+        if any(vals):
+            out[label.strip()] = {"rank0": vals[0], "max": max(vals),
+                                  "mean": sum(vals) / len(vals)}
+    return out
+
+
 def _parse_scalar(text):
     """A YAML scalar ('true', '1e-3', 'picard', ...) as Python."""
     from ruamel.yaml import YAML
@@ -206,6 +253,13 @@ def main(argv=None):
         "replaced by the folder of the input mesh (domain: npdata). "
         "The feature variants are in variants/.",
     )
+    parser.add_argument(
+        "--stages",
+        action="store_true",
+        help="also time the sub-stages of scripts/stage_profile.py (marine "
+        "routing, cascade, diffusion, sediment and flow solves, SPL, ...) and "
+        "store them in the record (rank 0, max and mean over ranks, s/step)",
+    )
     args = parser.parse_args(argv)
 
     comm = MPI.COMM_WORLD
@@ -223,6 +277,11 @@ def main(argv=None):
         if os.path.exists(steps_file):
             os.remove(steps_file)
     comm.Barrier()
+
+    # ---- optional sub-stage timers (scripts/stage_profile.py targets) --------
+    stage_T, stage_order = None, []
+    if args.stages:
+        stage_T, stage_order = _install_stage_timers()
 
     # ---- model construction (counts as "init", measured separately) ----------
     t0 = MPI.Wtime()
@@ -275,9 +334,12 @@ def main(argv=None):
 
     # ---- timed run -----------------------------------------------------------
     comm.Barrier()
+    if stage_T is not None:
+        stage_T.clear()
     t0 = MPI.Wtime()
     model.runProcesses()
     run_wall = MPI.Wtime() - t0
+    all_stages = comm.gather(stage_T, root=0) if stage_T is not None else None
 
     # Phase breakdown (collective: every rank calls reduce()). Tolerate gospl
     # builds that predate the wall-clock profiler (no `model.profiler`): the
@@ -340,6 +402,7 @@ def main(argv=None):
             "step_median_s": later[len(later) // 2] if later else None,
             "steady_wall_s": sum(step_wall[1:]) if len(step_wall) > 1 else None,
             "step_phases": [r.get("phases", {}) for r in steps],
+            "stages": _stage_summary(all_stages, stage_order, max(len(step_wall), 1)),
             "phases": {k: v for k, v in stats.items() if k != "__meta__"},
         }
         path = os.path.join(outdir, "scaling_%s.json" % tag)

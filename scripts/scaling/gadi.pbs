@@ -31,6 +31,7 @@
 #           as --yaml
 #   OVERLAYS ';'-separated YAML files merged into the input (feature
 #           variants, scripts/scaling/variants/), passed as --overlay
+#   STAGES  1 to time the sub-stages too (run_scaling.py --stages)
 #   GOSPL_ENV ';'-separated NAME=VALUE environment settings for the run
 #           (e.g. "GOSPL_FLOW_DAG=0" to time a fallback path)
 #
@@ -80,6 +81,7 @@ if [ ! -f "$DRIVER" ]; then
 fi
 
 YAML_ARGS=()
+[ "${STAGES:-0}" = "1" ] && YAML_ARGS+=(--stages)
 if [ -n "$YAMLSET" ]; then
     IFS=';' read -r -a _sets <<< "$YAMLSET"
     for kv in "${_sets[@]}"; do

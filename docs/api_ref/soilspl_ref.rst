@@ -20,8 +20,10 @@ Class soilSPL
       ~soilSPL.updateSoilThickness
       ~soilSPL.erodepSPLsoil
       ~soilSPL.diffuseSoil
+      ~soilSPL._soilCreepPC
       ~soilSPL._soilCreepBEuler
       ~soilSPL._soilCreepDiagnostics
+      ~soilSPL._tsSolverState
       ~soilSPL._soilChannelSupply
 
    .. rubric:: Private Methods
@@ -50,8 +52,10 @@ Public functions
 .. automethod:: eroder.soilSPL.soilSPL.updateSoilThickness
 .. automethod:: eroder.soilSPL.soilSPL.erodepSPLsoil
 .. automethod:: eroder.soilSPL.soilSPL.diffuseSoil
+.. automethod:: eroder.soilSPL.soilSPL._soilCreepPC
 .. automethod:: eroder.soilSPL.soilSPL._soilCreepBEuler
 .. automethod:: eroder.soilSPL.soilSPL._soilCreepDiagnostics
+.. automethod:: eroder.soilSPL.soilSPL._tsSolverState
 .. automethod:: eroder.soilSPL.soilSPL._soilChannelSupply
 
 
