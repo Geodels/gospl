@@ -20,6 +20,7 @@ from gospl.tools.constants import MISSING_DATA_SENTINEL
 
 if "READTHEDOCS" not in os.environ:
     from gospl._fortran import globalngbhs
+    from gospl._fortran import freeglobalngbhs
     from gospl._fortran import definetin
     from gospl._fortran import setcurvedmesh
     from gospl._fortran import updatearea
@@ -330,8 +331,11 @@ class UnstMesh(object):
             del loadData
         self.mpoints = MPI.COMM_WORLD.bcast(npts, root=0)
 
-        # Get global mesh vertex neighbors (rank 0 owns the table; `epsfill` is
-        # serial). `nover` is the number of vertices whose degree exceeds the 12
+        # Global mesh vertex neighbours on rank 0, for the degree check below;
+        # the table is freed right after it (`freeglobalngbhs`: 13 integers per
+        # mesh node, ~1.2 GB on a 23.7M-node mesh) and rebuilt only by the
+        # serial marine fill fallback (`SEAMesh._epsfillParallel` with
+        # GOSPL_MARINE_FILL=serial). `nover` is the number of vertices whose degree exceeds the 12
         # slots the Fortran table provides: their extra connections are dropped,
         # which silently breaks the marine routing surface, so treat it as a
         # fatal input-mesh error. The count is bcast (collective on every rank)
@@ -339,6 +343,8 @@ class UnstMesh(object):
         nover = 0
         if MPIrank == 0:
             nover = globalngbhs(self.mpoints, mCells.astype(int))
+            freeglobalngbhs()
+        self._globalNgbBuilt = False
         nover = MPI.COMM_WORLD.bcast(nover, root=0)
         if nover > 0:
             raise ValueError(

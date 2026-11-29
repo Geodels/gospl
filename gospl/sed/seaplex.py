@@ -30,6 +30,7 @@ if "READTHEDOCS" not in os.environ:
     from gospl._fortran import mfdrcvrs
     from gospl._fortran import epsfill
     from gospl._fortran import epsfillpass
+    from gospl._fortran import globalngbhs
     from gospl._fortran import cellslope
     from gospl._fortran import dagorder
     from gospl._fortran import oceansweep
@@ -244,6 +245,12 @@ class SEAMesh(object):
         if os.environ.get("GOSPL_MARINE_FILL", "") == "serial":
             fillz = self._gatherGlobalOnRoot(z)
             if MPIrank == 0:
+                if not getattr(self, "_globalNgbBuilt", False):
+                    # the whole-mesh neighbour table is freed after the
+                    # set-up's degree check: rebuild it from the mesh file
+                    with np.load(self.meshFile) as data:
+                        globalngbhs(self.mpoints, data[self.infoCells].astype(int))
+                    self._globalNgbBuilt = True
                 fillz = epsfill(sl, fillz)
             return self._scatterFromRoot(fillz)
         if self._efL is None:

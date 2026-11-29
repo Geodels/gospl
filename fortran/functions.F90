@@ -2818,6 +2818,23 @@ subroutine globalngbhs(nt, cells, nover, n)
 
 end subroutine globalngbhs
 
+subroutine freeglobalngbhs()
+!*****************************************************************************
+! Free the global vertex-neighbour table built by globalngbhs (13 integers per
+! MESH node on rank 0). Only the serial marine fill (epsfill, the
+! GOSPL_MARINE_FILL=serial fallback) reads it, and it rebuilds the table first
+! (2026-11-30).
+
+  use meshparams
+  implicit none
+
+  if(allocated(FVgnID)) deallocate(FVgnID)
+  if(allocated(FVgnNb)) deallocate(FVgnNb)
+
+  return
+
+end subroutine freeglobalngbhs
+
 subroutine epsfill(sl, elev, fillz, nb)
 !*****************************************************************************
 ! Perform pit filling using a priority queue approach following Barnes (2015).

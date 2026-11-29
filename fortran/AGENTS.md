@@ -17,7 +17,7 @@ The input `.npz` supplies `v` (coords), `c` (triangles), `z` (elevation). Two in
 | Table | Built by | Scope | Walked by |
 |---|---|---|---|
 | `FVnID`/`FVnNb` (+ `FVnIDfNb`, `FVeLgt`, …) | `definetin` (per rank, on the local mesh) | **per-partition**, the FV stencil | every FV operator, `mfdreceivers`/`mfdrcvrs`, hillslope, advection |
-| `FVgnID`/`FVgnNb` | `globalngbhs` (**rank 0 only**, on the whole mesh) | **global**, input-mesh ids | `epsfill` only |
+| `FVgnID`/`FVgnNb` | `globalngbhs` (**rank 0 only**, on the whole mesh; freed by `freeglobalngbhs` right after the set-up's degree check since 2026-11-30, rebuilt by the serial-fill fallback) | **global**, input-mesh ids | `epsfill` only |
 
 `globalngbhs` now bound-checks: excess connections are dropped rather than written past the end, it returns `nover` (count of over-degree vertices), and it clamps `FVgnNb` to 12 so the table stays walkable. `_buildMesh` `bcast`s `nover` (the call is rank-0-only, so a rank-local raise would deadlock np>1) and every rank raises the same `ValueError`. **`definetin` has the same 12-slot cap and is NOT bound-checked** — if you ever need to accept higher-degree meshes, both must be widened together, plus `mfdreceivers`'s 12 flow directions. Degree is ≤8 on every mesh goSPL generates; an externally refined triangulation is the risk case.
 
