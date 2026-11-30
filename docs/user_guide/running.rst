@@ -175,6 +175,44 @@ agrees:
 
     GOSPL_UNDRAINED_CAP=0.02 mpirun -np 144 gospl -i input.yml -v
 
+.. _running_partitioner:
+
+PETSc options: the mesh partitioner
+-----------------------------------
+
+goSPL reads PETSc's options database, so PETSc settings can be changed without
+editing the code, through the ``PETSC_OPTIONS`` environment variable. The
+``gospl`` command rejects PETSc options given after its own arguments
+("unrecognized arguments"); a Python script that calls ``Model`` accepts them on
+its command line, since goSPL hands ``sys.argv`` to PETSc.
+
+The most useful one at scale is the **partitioner** that splits the mesh between
+the MPI processes. goSPL selects ParMETIS and then reads the options, so
+``-petscpartitioner_type`` overrides it:
+
+.. code-block:: bash
+
+    # PT-Scotch instead of ParMETIS (add -petscpartitioner_view to print the one used)
+    PETSC_OPTIONS="-petscpartitioner_type ptscotch" mpirun -np 96 gospl -i input.yml
+
+    # the same from a Python script
+    mpirun -np 96 python run_model.py -petscpartitioner_type ptscotch
+
+Accepted types are those of PETSc's ``PetscPartitioner`` that your PETSc build
+includes: ``parmetis`` (the default), ``ptscotch``, ``simple`` (contiguous blocks,
+for tests) and ``shell``. Things to know before changing it:
+
+- A different partitioner gives a different partition, so a run on several
+  processes matches an earlier ParMETIS run only to the solver tolerances, not
+  bit for bit (a run on one process is unaffected).
+- The partitioning itself is a small part of the set-up: about 2.8 of 32 s on a
+  2.6M-node sphere at 8 processes, against 9 s for the serial mesh build and
+  10 s for distributing it (November 2026). Another partitioner changes the
+  balance of the parts more than the set-up time.
+- The type must be compiled into your PETSc (``ptscotch`` is in the conda-forge
+  PETSc; check a cluster's PETSc module with ``-petscpartitioner_view``, which
+  prints the type actually used).
+
 Post-processing & utility commands
 ----------------------------------
 

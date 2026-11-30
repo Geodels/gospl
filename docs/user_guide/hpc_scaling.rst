@@ -578,7 +578,10 @@ and the full summaries (with the phase times) in ``scaling_<N>km.csv`` there.
   0.91 GB at 528), since no whole-mesh array is kept on every rank.
 * **Set-up** (model initialisation, not in the step times) takes about 150,
   240 and 680 s for the 10, 8 and 5 km meshes at every rank count: it is the
-  serial mesh build and partition on rank 0.
+  serial mesh build and partition on rank 0. The partitioner (ParMETIS by
+  default) can be changed with ``PETSC_OPTIONS="-petscpartitioner_type
+  ptscotch"`` (:ref:`running_partitioner`); the partitioning itself is only a
+  small part of the set-up.
 
 **Cost of the processes and options** (10 km mesh, median step against the
 same model without them, 48, 96 and 192 ranks):
