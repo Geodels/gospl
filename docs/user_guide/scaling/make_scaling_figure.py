@@ -12,6 +12,13 @@ Drop in ``scaling_8km.csv`` / ``scaling_5km.csv`` and re-run; the figure picks u
 every resolution automatically. Output: ``docs/images/scaling_hpc.png``.
 
     python docs/user_guide/scaling/make_scaling_figure.py
+
+The re-measured sweeps of November 2026 (``nov2026/``, speed-up and efficiency
+on the median step) give ``docs/images/scaling_hpc_nov2026.png``:
+
+    python docs/user_guide/scaling/make_scaling_figure.py \\
+        --csv-dir docs/user_guide/scaling/nov2026 \\
+        --out docs/images/scaling_hpc_nov2026.png --no-phases
 """
 
 import os
@@ -147,10 +154,19 @@ def phase_figure(files):
 
 
 def main():
-    files = sorted(glob.glob(os.path.join(HERE, "scaling_*km.csv")),
+    import argparse
+    global OUT
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--csv-dir", default=HERE, help="folder of the scaling_<N>km.csv summaries")
+    ap.add_argument("--out", default=None, help="speed-up/efficiency figure (default scaling_hpc.png)")
+    ap.add_argument("--no-phases", action="store_true", help="do not write the per-phase figure")
+    a = ap.parse_args()
+    if a.out:
+        OUT = os.path.abspath(a.out)
+    files = sorted(glob.glob(os.path.join(a.csv_dir, "scaling_*km.csv")),
                    key=lambda f: -int("".join(c for c in os.path.basename(f) if c.isdigit())))
     if not files:
-        raise SystemExit("no scaling_<N>km.csv files in %s" % HERE)
+        raise SystemExit("no scaling_<N>km.csv files in %s" % a.csv_dir)
 
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.5, 5.2))
     all_p = set()
@@ -206,7 +222,8 @@ def main():
     plt.close(fig)
     print("wrote", OUT)
 
-    phase_figure(files)
+    if not a.no_phases:
+        phase_figure(files)
 
 
 if __name__ == "__main__":

@@ -94,16 +94,29 @@ How the benchmark is run
 Results
 -------
 
-.. figure:: ../images/scaling_hpc.png
+.. figure:: ../images/scaling_hpc_nov2026.png
    :width: 100%
    :align: center
    :alt: goSPL strong-scaling speedup and parallel efficiency vs MPI ranks.
 
    Strong-scaling **speedup** (a) and **parallel efficiency** (b) versus MPI
-   rank count, for the three global meshes above. Markers are measured points;
-   dashed lines are the ideal (each sweep is baselined to its own smallest
-   feasible rank count — 16, 24 and 96 for the 10, 8 and 5 km meshes — so the
-   three curves have different ideal references).
+   rank count, for the three global meshes above, with the code of November
+   2026 (median step time; sweeps of :ref:`hpc_scaling_nov2026`). Markers are
+   measured points; dashed lines are the ideal (each sweep is baselined to its
+   own smallest feasible rank count, 16, 24 and 96 for the 10, 8 and 5 km
+   meshes, so the three curves have different ideal references). The same
+   figure for the published sweeps is ``docs/images/scaling_hpc.png``.
+
+At the largest rank counts the speed-up is 10.3 at 288 ranks for the 10 km
+mesh (efficiency 0.57), 12.7 at 384 for the 8 km mesh (0.79) and 4.8 at 528
+against 96 for the 5 km mesh (0.87). The efficiency is lower than in the
+published sweeps at the largest counts because every phase got faster except
+two fixed costs, the depression filling and the global flexure (see *Where the
+time goes*); the time per step is 2.5 to 3.7 times shorter at every rank count.
+
+The tables below are the **published sweeps** (before November 2026, wall time
+of a 3-step run with the set-up step); the re-measured values are in
+:ref:`hpc_scaling_nov2026`.
 
 **10 km mesh (5.9 M nodes), baseline = 16 ranks:**
 
@@ -279,6 +292,10 @@ Results
 
 Reading the results
 -------------------
+
+These remarks are on the published sweeps (the tables above); what changed with
+the November 2026 code is in *Where the time goes* and
+:ref:`hpc_scaling_nov2026`.
 
 * **Near-ideal to ~100 ranks.** Efficiency holds around 0.88–0.92 out to 96
   ranks (a 5.3× speedup), i.e. the compute-heavy phases — sediment routing
