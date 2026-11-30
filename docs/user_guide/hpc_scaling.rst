@@ -95,17 +95,18 @@ Results
 -------
 
 .. figure:: ../images/scaling_hpc_nov2026.png
-   :width: 100%
+   :width: 60%
    :align: center
-   :alt: goSPL strong-scaling speedup and parallel efficiency vs MPI ranks.
+   :alt: goSPL strong-scaling speedup vs MPI ranks.
 
-   Strong-scaling **speedup** (a) and **parallel efficiency** (b) versus MPI
-   rank count, for the three global meshes above, with the code of November
-   2026 (median step time; sweeps of :ref:`hpc_scaling_nov2026`). Markers are
-   measured points; dashed lines are the ideal (each sweep is baselined to its
-   own smallest feasible rank count, 16, 24 and 96 for the 10, 8 and 5 km
-   meshes, so the three curves have different ideal references). The same
-   figure for the published sweeps is ``docs/images/scaling_hpc.png``.
+   Strong-scaling **speedup** versus MPI rank count, for the three global
+   meshes above, with the code of November 2026 (median step time; sweeps of
+   :ref:`hpc_scaling_nov2026`, whose table gives the parallel efficiency).
+   Markers are measured points; dashed lines are the ideal (each sweep is
+   baselined to its own smallest feasible rank count, 16, 24 and 96 for the
+   10, 8 and 5 km meshes, so the three curves have different ideal
+   references). The figure for the published sweeps, with their efficiency,
+   is ``docs/images/scaling_hpc.png``.
 
 At the largest rank counts the speed-up is 10.3 at 288 ranks for the 10 km
 mesh (efficiency 0.57), 12.7 at 384 for the 8 km mesh (0.79) and 4.8 at 528

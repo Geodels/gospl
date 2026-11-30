@@ -18,7 +18,7 @@ on the median step) give ``docs/images/scaling_hpc_nov2026.png``:
 
     python docs/user_guide/scaling/make_scaling_figure.py \\
         --csv-dir docs/user_guide/scaling/nov2026 \\
-        --out docs/images/scaling_hpc_nov2026.png --no-phases
+        --out docs/images/scaling_hpc_nov2026.png --no-phases --speedup-only
 """
 
 import os
@@ -160,6 +160,8 @@ def main():
     ap.add_argument("--csv-dir", default=HERE, help="folder of the scaling_<N>km.csv summaries")
     ap.add_argument("--out", default=None, help="speed-up/efficiency figure (default scaling_hpc.png)")
     ap.add_argument("--no-phases", action="store_true", help="do not write the per-phase figure")
+    ap.add_argument("--speedup-only", action="store_true",
+                    help="draw the speed-up panel only (no efficiency panel)")
     a = ap.parse_args()
     if a.out:
         OUT = os.path.abspath(a.out)
@@ -168,7 +170,11 @@ def main():
     if not files:
         raise SystemExit("no scaling_<N>km.csv files in %s" % a.csv_dir)
 
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.5, 5.2))
+    if a.speedup_only:
+        fig, ax1 = plt.subplots(1, 1, figsize=(6.6, 5.2))
+        ax2 = None
+    else:
+        fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.5, 5.2))
     all_p = set()
     baselines = set()
     max_eff = 1.0
@@ -182,7 +188,8 @@ def main():
         st = STYLE.get(km, dict(color="0.3", marker="D"))
         lbl = MESH.get(km, "%d km" % km)
         ax1.plot(p, sp, "-", **st, label=lbl, lw=1.8, ms=6, mec="white", mew=0.6)
-        ax2.plot(p, eff, "-", **st, label=lbl, lw=1.8, ms=6, mec="white", mew=0.6)
+        if ax2 is not None:
+            ax2.plot(p, eff, "-", **st, label=lbl, lw=1.8, ms=6, mec="white", mew=0.6)
 
     pmin, pmax = min(all_p), max(all_p)
 
@@ -202,10 +209,19 @@ def main():
     ax1.set_yticklabels(["%g" % v for v in yt])
     ax1.set_xlabel("MPI ranks (cores)")
     ax1.set_ylabel("speedup  (relative to smallest run)")
-    ax1.set_title("(a) Strong-scaling speedup")
+    ax1.set_title("Strong-scaling speedup" if ax2 is None else "(a) Strong-scaling speedup")
     ax1.legend(frameon=True, framealpha=0.9)
 
     # --- parallel efficiency (semilog-x) ---
+    if ax2 is None:
+        fig.tight_layout()
+        os.makedirs(os.path.dirname(OUT), exist_ok=True)
+        fig.savefig(OUT, bbox_inches="tight")
+        plt.close(fig)
+        print("wrote", OUT)
+        if not a.no_phases:
+            phase_figure(files)
+        return
     ax2.axhline(1.0, ls="--", color="0.55", lw=1.0, zorder=0, label="ideal (100 %)")
     ax2.set_xscale("log", base=2)
     ax2.set_xticks(lticks)
