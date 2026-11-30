@@ -77,7 +77,10 @@ mesh ``c``       yes        triangular cells (routing connectivity)
                             (point-in-polygon of the source shapefiles; outside
                             vertices get a background class — not -1)
 goSPL output     yes        ``elev`` + ``erodep`` series (via ``GosplOutput``)
-``area``         no         Voronoi cell area; default 1
+``area``         no         area per vertex; default 1 in the Python API, the
+                            triangle-based area (:func:`~gospl.analyse.provenance.vertex_area`)
+                            in ``gospl-provenance`` when ``--cells`` is given
+                            (since December 2026), so volumes are in m3
 ``basin_id``     no         sink-basin label per vertex (-1 = not a sink) —
                             needed **only** for the per-basin roll-up
 ``cu_weight``    no         copper fertility per class — for the Cu layer
@@ -91,13 +94,26 @@ Outputs
 
 Results are written **per output step** so the provenance evolution is preserved:
 
-- ``<prefix>.h5`` — HDF5 with ``/mesh/{coords,cells}`` and a ``/step_<s>/`` group
-  per step holding ``fractions`` (per-class composition), ``dominant`` (the
-  leading source), ``distance`` (mean transport distance) and ``cu_fraction``;
-- ``<prefix>.xdmf`` — an XDMF temporal wrapper so the HDF5 opens directly in
-  **ParaView** as a time series (per-step dominant source, distance, Cu fraction
-  and each source's ``frac_class<c>`` contribution);
-- ``<prefix>_basins.csv`` — per-basin % through time.
+- ``<prefix>.h5``: HDF5 with ``/mesh/{coords,cells}`` and a ``/step_<s>/`` group
+  per step holding ``fractions`` (share of each class in all the deposit so
+  far), ``dominant`` (the leading source, -1 where nothing was deposited),
+  ``step_fractions`` and ``step_dominant`` (the same for the deposit of that
+  step only), ``distance`` (mean transport distance, m), ``deposit``
+  (cumulative deposited thickness, m), ``rock`` (the source class map used for
+  the step) and ``cu_fraction``. Shares ignore round-off: a node with less than
+  1 nm of deposit counts as no deposit;
+- ``<prefix>.xdmf``: an XDMF temporal wrapper so the HDF5 opens directly in
+  **ParaView** as a time series (every field above, with each class's
+  ``frac_class<c>`` and ``step_frac_class<c>``);
+- ``<prefix>_classes.csv``: per step and class, the fresh bedrock eroded, the
+  sediment deposited and exported (left the domain, or into sinks the
+  routing does not see) during the step, and the deposit stored at its end
+  (volumes, m3 with ``--cells``). In the first step the bedrock eroded equals
+  deposited + exported for each class; later, recycled deposit adds to the
+  last two;
+- ``<prefix>_basins.csv``: per-basin % through time (with ``--basins``);
+- ``<prefix>_grids/provenance_<s>.nc``: regular NetCDF grids, with ``--grid``
+  (see below).
 
 Running it
 ----------
@@ -124,6 +140,96 @@ From a **Jupyter notebook**, drive the API directly::
         t.step(reader.field(s, "elev"), reader.field(s, "erodep"))
     pct = t.basin_percentages()          # {basin: % per source class}
     frac = t.pixel_fractions()           # per-node composition
+
+Source maps that change through time
+------------------------------------
+
+A geological map often changes through the run: plate reconstructions (e.g.
+Pandora) give one map per time slice, and the surface geology evolves as units
+are exhumed or buried. The tracker follows it with **one tracker for the whole
+run whose map is replaced before each step**: fresh bedrock eroded during a
+step takes the class exposed then, while sediment deposited earlier keeps the
+class it was given and carries it when it is eroded again. Do not run each
+step as an independent run: the deposits stored at the start of a step, which
+carry this memory, would be lost.
+
+From a terminal, give one map per output step, in time order, with ``--maps``
+instead of ``--source``::
+
+    gospl-provenance --mesh-npz mesh.npz:v --cells mesh.npz:c \
+        --h5dir run/h5 --steps 0:100 \
+        --maps "geology/geol_*Ma.nc" --map-var rock \
+        --grid 0.25 --out-prefix prov/rocks
+
+**Map formats.** Each map can be
+
+- a **regular NetCDF grid** (``.nc``): the variable ``--map-var`` is sampled at
+  each mesh vertex from the *nearest* grid cell, since rock types are
+  categories and must never be interpolated
+  (:func:`~gospl.analyse.provenance.sample_grid_codes`). A global mesh is
+  sampled in longitude/latitude (``--map-x``/``--map-y``, default ``lon``/``lat``;
+  a 0 to 360 grid is handled), a flat mesh with the x, y of its vertices in the
+  grid's coordinates (``--map-x x --map-y y``);
+- an ``.npz`` array ``--map-key`` with **one code per vertex** of the input
+  mesh (the ``npdata`` ordering);
+- an ``.npz`` array with **one code per triangle** of the input mesh
+  (``--map-per-cell``): each vertex takes the most common code of the
+  triangles around it (:func:`~gospl.analyse.provenance.cell_to_vertex_classes`).
+
+The codes can be any numbers (e.g. lithology codes of the maps): one lookup
+built from all the maps numbers them ``0..K-2`` in increasing order, so a code
+keeps its class at every step, and vertices without data (NaN or
+``--map-nodata``) get the last class, "other". The lookup is written to
+``<prefix>_classes.txt`` and stored in the HDF5 (``class_code``).
+
+**Pairing maps and steps.** Output step ``s`` closes the interval that starts
+at output ``s-1``. ``--map-at start`` (default) uses the map of the start of
+each interval (map ``s-1`` for the erosion between outputs ``s-1`` and ``s``),
+``--map-at end`` the map of its end; with N output steps, ``start`` needs N-1
+maps and ``end`` N (the first is skipped). Maps are matched to steps by their
+order, so list or name them in time order (``geol_000.nc``, ``geol_001.nc``,
+...).
+
+**NetCDF grids.** ``--grid SPACING`` (degrees for a global mesh) also writes
+``<prefix>_grids/provenance_<s>.nc`` per step on a regular grid built with the
+``gospl-grid`` machinery (:func:`~gospl.analyse.provenance.grid_provenance`):
+``rock``, ``dominant`` and ``step_dominant`` from the nearest node (classes),
+``distance`` and ``deposit`` interpolated in the triangles, and the shares
+``fractions``/``step_fractions`` (dimension ``class``, with the ``class_code``
+coordinate) interpolated and renormalised to sum to one, NaN where there is no
+deposit. ``--grid-latlim`` crops the polar rows. ``--cells`` must come from the
+same file as ``--mesh-npz``.
+
+In Python, the same loop::
+
+    import glob
+    import numpy as np
+    from gospl.analyse.provenance import (GosplOutput, ProvenanceTracker,
+                                          read_class_maps, vertex_area)
+    m = np.load("mesh.npz"); v, c = m["v"], m["c"]
+    maps, codes = read_class_maps(sorted(glob.glob("geology/geol_*.nc")), v, c,
+                                  var="rock")
+    reader = GosplOutput("run/h5", v)
+    t = ProvenanceTracker(v, maps[0], len(codes) + 1, cells=c,
+                          area=vertex_area(v, c))
+    for i, s in enumerate(range(101)):
+        t.source_class = maps[max(i - 1, 0)]       # map of the interval's start
+        t.step(reader.field(s, "elev"), reader.field(s, "erodep"))
+        # t.step_bedrock / t.step_dep / t.step_exported: this step, per class
+
+**Reading the results.** ``rock`` shows the map used at each step;
+``step_dominant`` and ``step_frac_class<c>`` where each rock's sediment was laid
+down during that step, ``dominant`` and ``frac_class<c>`` the make-up of the
+whole deposit so far, ``distance`` how far it travelled. The class budget in
+``<prefix>_classes.csv`` gives, per rock type and step, how much was eroded,
+deposited, exported and stored: the time series of each rock's fate.
+
+**Caveats.** As for a single map, the tracker sees the net erosion and
+deposition between two outputs (not each model step), so a map per output step
+is the finest the geology can change; a map that changes between outputs is
+seen only at the outputs. The run's outputs must use the same input mesh as
+the maps (goSPL keeps its vertices fixed and moves the fields with the plates,
+so this holds with plate motion).
 
 Performance
 -----------

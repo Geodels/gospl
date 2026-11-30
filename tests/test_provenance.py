@@ -190,3 +190,140 @@ def test_write_xdmf(tmp_path):
     assert "prov.h5:/mesh/coords" in text and "prov.h5:/mesh/cells" in text
     assert "/step_0/dominant" in text and "/step_5/cu_fraction" in text
     assert 'Name="frac_class0"' in text and 'Name="frac_class1"' in text
+
+
+# --------------------------------------------------------------------------- #
+# Source maps that change through time (2026-12-01)
+# --------------------------------------------------------------------------- #
+
+def test_cell_to_vertex_classes_majority():
+    """A vertex takes the most common code of its triangles (NaN ignored)."""
+    cells = np.array([[0, 1, 2], [0, 2, 3], [0, 3, 1]])
+    codes = np.array([7.0, 7.0, np.nan])
+    out = prov.cell_to_vertex_classes(codes, cells, 5)
+    assert out[0] == 7.0 and out[1] == 7.0 and out[2] == 7.0 and out[3] == 7.0
+    assert np.isnan(out[4])                         # in no triangle
+
+
+def test_read_class_maps_shared_lookup(tmp_path):
+    """One code -> class lookup over all the maps: a code keeps its class at
+    every step, missing values go to the last class ("other")."""
+    coords = np.zeros((4, 3))
+    np.savez(tmp_path / "m0.npz", rock=np.array([30.0, 10.0, 10.0, np.nan]))
+    np.savez(tmp_path / "m1.npz", rock=np.array([20.0, 30.0, 10.0, 10.0]))
+    maps, codes = prov.read_class_maps([tmp_path / "m0.npz", tmp_path / "m1.npz"], coords)
+    assert list(codes) == [10.0, 20.0, 30.0]
+    assert list(maps[0]) == [2, 0, 0, 3]            # NaN -> class 3 ("other")
+    assert list(maps[1]) == [1, 2, 0, 0]
+
+
+def test_tracker_source_map_changes_between_steps():
+    """Fresh bedrock takes the map current at each step; sediment deposited
+    earlier keeps its class when it is eroded again (one tracker per run)."""
+    coords, elev, nbr = _chain()
+    t = prov.ProvenanceTracker(coords, np.zeros(5, dtype=int), n_classes=2,
+                               neighbours=nbr)
+    t.step(elev, np.zeros(5))
+    t.step(elev, np.array([-1.0, 0.0, 1.0, 0.0, 0.0]))     # node 0 class 0 -> node 2
+    assert np.allclose(t.step_bedrock, [1.0, 0.0])
+    t.source_class = np.ones(5, dtype=int)                 # the map changes
+    # node 0 erodes 1 m of fresh bedrock (now class 1); node 2 re-erodes its
+    # 1 m deposit (class 0); both settle at node 3
+    t.step(elev, np.array([-2.0, 0.0, 0.0, 2.0, 0.0]))
+    assert np.allclose(t.step_bedrock, [0.0, 1.0])
+    assert np.allclose(t.step_dep[3], [1.0, 1.0])
+    assert np.allclose(t.pixel_fractions()[3], [0.5, 0.5])
+
+
+def _fake_run(d, nx=6, ny=5, nsteps=3):
+    """A small flat triangulated grid draining to x = 0, with goSPL-like
+    single-partition outputs (elev, erodep) for nsteps steps."""
+    h5py = pytest.importorskip("h5py")
+    xs, ys = np.meshgrid(np.arange(nx, dtype=float), np.arange(ny, dtype=float))
+    v = np.column_stack([xs.ravel() * 1000.0, ys.ravel() * 1000.0, np.zeros(nx * ny)])
+    cells = []
+    for j in range(ny - 1):
+        for i in range(nx - 1):
+            a = j * nx + i
+            cells += [[a, a + 1, a + nx + 1], [a, a + nx + 1, a + nx]]
+    c = np.array(cells)
+    np.savez(d / "mesh.npz", v=v, c=c)
+    h5 = d / "h5"
+    h5.mkdir()
+    with h5py.File(h5 / "topology.p0.h5", "w") as f:
+        f["coords"] = v
+    elev = 10.0 * xs.ravel() + 0.1 * ys.ravel()
+    ed = np.zeros(nx * ny)
+    for s in range(nsteps):
+        with h5py.File(h5 / ("gospl.%d.p0.h5" % s), "w") as f:
+            f["elev"] = elev[:, None]
+            f["erodep"] = ed[:, None].copy()
+        up = xs.ravel() >= nx - 2                        # erode the high side
+        low = xs.ravel() <= 1                            # deposit near the outlet
+        ed = ed - 0.5 * up + 0.5 * up.sum() / low.sum() * low * 0.6
+    return v, c
+
+
+def test_cli_maps_end_to_end(tmp_path):
+    """`gospl-provenance --maps`: one map per step, class lookup, per-step
+    outputs, class budget (step 1: fresh bedrock = deposited + exported per
+    class, nothing to recycle yet), XDMF, and NetCDF grids when available."""
+    import csv
+    import xml.etree.ElementTree as ET
+    h5py = pytest.importorskip("h5py")
+    v, c = _fake_run(tmp_path)
+    for s in range(3):                                  # rock code shifts each step
+        np.savez(tmp_path / ("geol_%d.npz" % s),
+                 rock=100.0 + 10.0 * ((v[:, 1] // 1000.0 + s) % 3))
+    grid = []
+    try:
+        import xarray  # noqa: F401
+        import netCDF4  # noqa: F401
+        grid = ["--grid", "500"]
+    except ImportError:
+        pass
+    m = str(tmp_path / "mesh.npz")
+    rc = prov.main(["--mesh-npz", m + ":v", "--cells", m + ":c",
+                    "--h5dir", str(tmp_path / "h5"), "--steps", "0:2",
+                    "--maps", str(tmp_path / "geol_*.npz"), "--map-key", "rock",
+                    "--method", "python", "--out-prefix", str(tmp_path / "out/p")] + grid)
+    assert rc == 0
+    with h5py.File(tmp_path / "out/p.h5", "r") as h:
+        for name in ("rock", "fractions", "step_fractions", "dominant",
+                     "step_dominant", "distance", "deposit"):
+            assert name in h["step_2"]
+        f = h["step_2/step_fractions"][:]
+        on = f.sum(1) > 0
+        assert on.any() and np.allclose(f[on].sum(1), 1.0) and f.min() >= 0.0
+        assert h["class_code"].shape == (4,)            # 3 codes + "other"
+    rows = list(csv.DictReader(open(tmp_path / "out/p_classes.csv")))
+    for r in (r for r in rows if r["step"] == "1"):
+        assert np.isclose(float(r["bedrock_eroded"]),
+                          float(r["deposited"]) + float(r["exported"]), rtol=1e-6)
+    assert sum(float(r["bedrock_eroded"]) for r in rows) > 0.0
+    ET.parse(tmp_path / "out/p.xdmf")
+    assert 'Name="step_frac_class0"' in open(tmp_path / "out/p.xdmf").read()
+    if grid:
+        import xarray as xr
+        ds = xr.open_dataset(tmp_path / "out/p_grids/provenance_2.nc")
+        tot = ds.fractions.sum("class", skipna=False)
+        assert np.allclose(tot.values[np.isfinite(tot.values)], 1.0)
+
+
+def test_sample_grid_codes_nearest(tmp_path):
+    """NetCDF maps are sampled at the nearest grid cell (no interpolation of
+    the codes), in lon/lat on a sphere."""
+    xr = pytest.importorskip("xarray")
+    pytest.importorskip("netCDF4")
+    lon = np.array([-90.0, 0.0, 90.0])
+    lat = np.array([-45.0, 0.0, 45.0])
+    rock = np.array([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]])
+    xr.Dataset({"rock": (("lat", "lon"), rock)},
+               coords={"lon": lon, "lat": lat}).to_netcdf(tmp_path / "g.nc")
+    R = 6.371e6
+    def xyz(lo, la):
+        lo, la = np.radians(lo), np.radians(la)
+        return [R * np.cos(la) * np.cos(lo), R * np.cos(la) * np.sin(lo), R * np.sin(la)]
+    v = np.array([xyz(10.0, 5.0), xyz(80.0, 40.0), xyz(-70.0, -30.0)])
+    out = prov.sample_grid_codes(tmp_path / "g.nc", v, var="rock")
+    assert list(out) == [5.0, 9.0, 1.0]

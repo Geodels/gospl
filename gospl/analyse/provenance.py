@@ -338,6 +338,11 @@ class ProvenanceTracker:
         self._dep_dist = np.zeros(self.npoints)                  # Σ dist·vol deposited
         self._dep_vol = np.zeros(self.npoints)                   # Σ vol deposited
         self.exported = np.zeros(self.n_classes)                 # left via outlets
+        # Results of the last step (for per-step outputs and budgets): fresh
+        # bedrock eroded per class, deposit per node and class, export per class.
+        self.step_bedrock = np.zeros(self.n_classes)
+        self.step_dep = np.zeros((self.npoints, self.n_classes))
+        self.step_exported = np.zeros(self.n_classes)
         self._erodep_prev = None
 
     def step(self, elev, erodep):
@@ -347,10 +352,21 @@ class ProvenanceTracker:
         :arg elev: (npoints,) surface elevation at this step (filled elevation
             preferred — ``fillFA``'s surface — so routing has no spurious pits).
         :arg erodep: (npoints,) cumulative erosion-deposition at this step.
+
+        Fresh bedrock eroded during the step takes the class in
+        ``self.source_class`` at the time of the call, so a geological map that
+        changes through time is followed by setting ``source_class`` before each
+        step (one tracker for the whole run: the deposits keep their classes).
+        The step's results are kept in ``step_bedrock`` (fresh bedrock eroded
+        per class), ``step_dep`` (deposit per node and class) and
+        ``step_exported`` (per class), in volume units (m3 with ``area``).
         """
         erodep = np.asarray(erodep, dtype=np.float64)
         if self._erodep_prev is None:
             self._erodep_prev = erodep.copy()
+            self.step_bedrock[:] = 0.0
+            self.step_dep[:] = 0.0
+            self.step_exported[:] = 0.0
             return
         vol = (erodep - self._erodep_prev) * self.area          # +dep / -ero (m^3)
         self._erodep_prev = erodep.copy()
@@ -365,6 +381,8 @@ class ProvenanceTracker:
         eroded = recycled
         bed = E - take
         np.add.at(eroded, (np.arange(self.npoints), self.source_class), bed)
+        self.step_bedrock = np.bincount(self.source_class, weights=bed,
+                                        minlength=self.n_classes).astype(np.float64)
 
         # 2. Route downstream and 3. deposit where the model does.
         elev = np.asarray(elev, dtype=np.float64)
@@ -381,6 +399,8 @@ class ProvenanceTracker:
         self._dep_dist += dist_inc
         self._dep_vol += vol_inc
         self.exported += exp_inc
+        self.step_dep = dep_inc
+        self.step_exported = np.asarray(exp_inc, dtype=np.float64).copy()
 
     # ----- results -----
 
@@ -478,6 +498,234 @@ def classes_from_shapefile(
     return out, mapping
 
 
+def vertex_area(coords, cells):
+    """
+    Area attached to each vertex: one third of the area of the triangles around
+    it (m2 for a mesh in metres). Used as the tracker's ``area`` so volumes and
+    per-basin totals are in m3.
+
+    :arg coords: (npoints, 2|3) vertex coordinates.
+    :arg cells: (ntri, 3) triangles.
+    """
+    xyz = np.asarray(coords, dtype=np.float64)
+    if xyz.shape[1] == 2:
+        xyz = np.column_stack([xyz, np.zeros(len(xyz))])
+    cells = np.asarray(cells, dtype=np.int64)
+    a = 0.5 * np.linalg.norm(np.cross(xyz[cells[:, 1]] - xyz[cells[:, 0]],
+                                      xyz[cells[:, 2]] - xyz[cells[:, 0]]), axis=1)
+    area = np.zeros(len(xyz))
+    for j in range(3):
+        np.add.at(area, cells[:, j], a / 3.0)
+    return area
+
+
+def _is_sphere(coords):
+    xyz = np.asarray(coords, dtype=np.float64)
+    if xyz.shape[1] < 3 or np.allclose(xyz[:, 2], 0.0):
+        return False
+    r = np.linalg.norm(xyz, axis=1)
+    return bool(r.std() < 1.0e-3 * r.mean())
+
+
+def cell_to_vertex_classes(cell_codes, cells, npoints):
+    """
+    One code per vertex from one code per triangle: the most common code of
+    the triangles around the vertex (ties go to the lower code; NaN codes are
+    ignored, a vertex with none gets NaN).
+
+    :arg cell_codes: (ntri,) code per triangle of ``cells``.
+    :arg cells: (ntri, 3) triangles.
+    :arg npoints: number of vertices.
+    :return: (npoints,) float codes.
+    """
+    cell_codes = np.asarray(cell_codes, dtype=np.float64)
+    ok = np.isfinite(cell_codes)
+    codes, inv = np.unique(cell_codes[ok], return_inverse=True)
+    votes = np.zeros((npoints, max(len(codes), 1)), dtype=np.int32)
+    cc = np.asarray(cells)[ok]
+    for j in range(3):
+        np.add.at(votes, (cc[:, j], inv), 1)
+    out = codes[votes.argmax(axis=1)] if len(codes) else np.full(npoints, np.nan)
+    out = np.asarray(out, dtype=np.float64)
+    out[votes.sum(axis=1) == 0] = np.nan
+    return out
+
+
+def sample_grid_codes(path, coords, var="rock", xname="lon", yname="lat",
+                      nodata=None):
+    """
+    Codes of a regular NetCDF grid at the mesh vertices, from the NEAREST grid
+    cell (rock types are categories: never interpolate them). A global mesh
+    (a sphere) is sampled in longitude/latitude (degrees; a 0-360 grid is
+    handled), a flat mesh with its x, y in the grid's coordinates. Needs
+    ``xarray`` and a NetCDF backend.
+
+    :arg path: NetCDF file.
+    :arg coords: (npoints, 2|3) vertex coordinates (the input mesh ``v``).
+    :arg var: variable holding the codes.
+    :arg xname, yname: coordinate names of the grid.
+    :arg nodata: code meaning "no data" (NaN values are always no data).
+    :return: (npoints,) float codes, NaN for no data.
+    """
+    import xarray as xr
+
+    xyz = np.asarray(coords, dtype=np.float64)
+    ds = xr.open_dataset(path)
+    da = ds[var].squeeze(drop=True)
+    if _is_sphere(xyz):
+        r = np.linalg.norm(xyz, axis=1)
+        y = np.degrees(np.arcsin(np.clip(xyz[:, 2] / r, -1.0, 1.0)))
+        x = np.degrees(np.arctan2(xyz[:, 1], xyz[:, 0]))
+        if float(ds[xname].max()) > 180.0:
+            x = np.mod(x, 360.0)
+    else:
+        x, y = xyz[:, 0], xyz[:, 1]
+    vals = da.sel({xname: xr.DataArray(x), yname: xr.DataArray(y)},
+                  method="nearest").values.astype(np.float64)
+    ds.close()
+    if nodata is not None:
+        vals[vals == nodata] = np.nan
+    return vals
+
+
+def read_class_maps(files, coords, cells=None, var="rock", key="rock",
+                    per_cell=False, xname="lon", yname="lat", nodata=None):
+    """
+    Source-class maps through time, one per file, on the mesh vertices, with
+    ONE code -> class lookup for all of them, so a rock code keeps its class
+    at every step. Codes are numbered in increasing order (classes
+    ``0..K-2``) and vertices without data get the last class, "other".
+
+    Each file is either a NetCDF grid (``.nc``, :func:`sample_grid_codes`,
+    nearest cell) or an ``.npz`` array ``key`` with one code per vertex, or per
+    triangle of ``cells`` with ``per_cell`` (:func:`cell_to_vertex_classes`).
+
+    :return: ``(maps, codes)``: a list of (npoints,) int class arrays and the
+        array of codes of classes ``0..K-2`` (class ``K-1 = len(codes)`` is
+        "other"), so ``n_classes = len(codes) + 1``.
+    """
+    npts = len(coords)
+    raw = []
+    for f in files:
+        if str(f).endswith(".nc"):
+            a = sample_grid_codes(f, coords, var=var, xname=xname, yname=yname,
+                                  nodata=nodata)
+        else:
+            a = np.load(f)[key].astype(np.float64).ravel()
+            if nodata is not None:
+                a[a == nodata] = np.nan
+            if per_cell:
+                if cells is None or len(a) != len(cells):
+                    raise ValueError("%s: one value per triangle expected" % f)
+                a = cell_to_vertex_classes(a, cells, npts)
+            elif len(a) != npts:
+                raise ValueError("%s: %d values for %d vertices" % (f, len(a), npts))
+        raw.append(a)
+    codes = np.unique(np.concatenate([a[np.isfinite(a)] for a in raw]))
+    other = len(codes)
+    maps = []
+    for a in raw:
+        cl = np.full(npts, other, dtype=np.int64)
+        ok = np.isfinite(a)
+        cl[ok] = np.searchsorted(codes, a[ok])
+        maps.append(cl)
+    return maps, codes
+
+
+def grid_provenance(prefix, mesh, h5dir, steps=None, spacing=None, latlim=None,
+                    outdir=None, vkey="v", ckey="c", file_base="gospl"):
+    """
+    Regular NetCDF grids of the provenance results (``<prefix>.h5``), one file
+    per step, ``<outdir>/provenance_<step>.nc``, on a longitude/latitude grid
+    for a global mesh (``spacing`` in degrees) or the mesh x, y otherwise, built
+    once with the ``gospl-grid`` machinery
+    (:class:`gospl.analyse.gridexport.GridBuilder`). Classes (``rock``,
+    ``dominant``, ``step_dominant``; -1 = no deposit) take the nearest mesh
+    node; ``distance``, ``deposit`` and the per-class shares ``fractions`` /
+    ``step_fractions`` (dimension ``class``) are interpolated in the
+    triangles, the shares renormalised to sum to one (NaN where there is no
+    deposit). Needs ``xarray`` and a NetCDF backend.
+
+    :return: list of the files written.
+    """
+    import os
+
+    import h5py
+    import xarray as xr
+    from scipy.spatial import cKDTree
+
+    from gospl.analyse.gridexport import GridBuilder, _nearest_mesh_node
+
+    outdir = outdir or (prefix + "_grids")
+    os.makedirs(outdir, exist_ok=True)
+    gb = GridBuilder(h5dir, mesh, vkey=vkey, ckey=ckey, spacing=spacing,
+                     latlim=latlim, file_base=file_base)
+    gx, gy = np.meshgrid(gb.xs, gb.ys)
+    if gb.geographic:
+        near = _nearest_mesh_node(gb.tree, gx, gy, R=gb.R)[0]
+        xn, yn = "lon", "lat"
+    else:
+        near = cKDTree(np.column_stack([gb.x, gb.y])).query(
+            np.column_stack([gx.ravel(), gy.ravel()]))[1]
+        xn, yn = "x", "y"
+    near = np.asarray(near).reshape(gx.shape)
+    shape = gx.shape
+
+    def interp(vals):
+        return np.asarray(gb._raster(np.asarray(vals, dtype=np.float64))).reshape(shape)
+
+    written = []
+    with h5py.File(prefix + ".h5", "r") as h:
+        have = sorted(int(k.split("_")[1]) for k in h if k.startswith("step_"))
+        steps = have if steps is None else [s for s in steps if s in have]
+        codes = h["class_code"][:].astype(str) if "class_code" in h else None
+        for s in steps:
+            g = h["step_%d" % s]
+            K = g["fractions"].shape[1]
+            dv = {}
+            for name in ("rock", "dominant", "step_dominant"):
+                if name in g:
+                    dv[name] = ((yn, xn), g[name][:][near].astype(np.int32))
+            for name, units in (("distance", "m"), ("deposit", "m")):
+                if name in g:
+                    dv[name] = ((yn, xn), interp(g[name][:]).astype(np.float32),
+                                {"units": units})
+            for name in ("fractions", "step_fractions"):
+                if name not in g:
+                    continue
+                f = g[name][:]
+                fg = np.stack([interp(f[:, k]) for k in range(K)])
+                tot = fg.sum(axis=0)
+                fg = np.where(tot > 1.0e-6, fg / np.where(tot > 0, tot, 1.0), np.nan)
+                dv[name] = (("class", yn, xn), fg.astype(np.float32))
+            coords = {xn: gb.xs, yn: gb.ys, "class": np.arange(K)}
+            if codes is not None and len(codes) == K:
+                coords["class_code"] = ("class", codes)
+            ds = xr.Dataset(dv, coords=coords)
+            ds.attrs["step"] = s
+            out = os.path.join(outdir, "provenance_%d.nc" % s)
+            ds.to_netcdf(out)
+            written.append(out)
+    return written
+
+
+def _shares(dep, area, floor=1.0e-9):
+    """
+    Per-node shares of each class in a deposit ``dep`` (npoints, n_classes,
+    volumes), for the outputs: the routing sweep leaves round-off negatives
+    (about 1e-10 of a node's deposit), so negative entries are dropped, and a
+    node whose deposit is thinner than ``floor`` (m, deposit / area) counts as
+    no deposit (its shares would be ratios of round-off). Returns the shares
+    and the mask of nodes with a deposit.
+    """
+    d = np.maximum(dep, 0.0)
+    tot = d.sum(axis=1)
+    has = tot > floor * np.asarray(area, dtype=np.float64)
+    out = np.zeros_like(d)
+    out[has] = d[has] / tot[has, None]
+    return out, has
+
+
 def _isnull(v):
     try:
         return bool(np.isnan(v))
@@ -572,8 +820,27 @@ def main(argv=None):
     p.add_argument("--file-base", default="gospl", help="output file base name")
     p.add_argument("--steps", required=True,
                    help="output steps, inclusive range 'a:b' or comma list")
-    p.add_argument("--source", required=True, type=_spec,
-                   help="per-vertex source-class array, file.npz:key (int)")
+    p.add_argument("--source", default=None, type=_spec,
+                   help="per-vertex source-class array, file.npz:key (int); "
+                        "or --maps for a map per step")
+    p.add_argument("--maps", nargs="+", default=None,
+                   help="source maps through time, one per output step in time "
+                        "order: glob patterns or files (.nc grid, or .npz)")
+    p.add_argument("--map-at", choices=["start", "end"], default="start",
+                   help="map of the start (default) or the end of each output interval")
+    p.add_argument("--map-var", default="rock", help="NetCDF variable of the maps")
+    p.add_argument("--map-key", default="rock", help="npz key of the maps")
+    p.add_argument("--map-per-cell", action="store_true",
+                   help="npz maps hold one code per triangle (needs --cells)")
+    p.add_argument("--map-x", default="lon", help="x/longitude name of the NetCDF grids")
+    p.add_argument("--map-y", default="lat", help="y/latitude name of the NetCDF grids")
+    p.add_argument("--map-nodata", type=float, default=None,
+                   help="code meaning 'no data' in the maps")
+    p.add_argument("--grid", type=float, default=None, metavar="SPACING",
+                   help="also write NetCDF grids at this spacing (degrees on a "
+                        "global mesh; needs --cells from the same file as --mesh-npz)")
+    p.add_argument("--grid-latlim", type=float, default=None,
+                   help="crop |latitude| of the grids (default 89.9)")
     p.add_argument("--n-classes", type=int, default=None)
     p.add_argument("--basins", type=_spec, default=None,
                    help="per-vertex sink-basin id array file.npz:key (-1 = none)")
@@ -588,6 +855,8 @@ def main(argv=None):
     p.add_argument("--out-prefix", required=True)
     args = p.parse_args(argv)
 
+    import os as _os
+    _os.makedirs(_os.path.dirname(_os.path.abspath(args.out_prefix)), exist_ok=True)
     mp, mk = args.mesh_npz
     coords = np.load(mp)[mk]
     cells = None
@@ -600,9 +869,38 @@ def main(argv=None):
     else:
         steps = [int(x) for x in args.steps.split(",")]
 
-    sp, sk = args.source
-    source_class = np.load(sp)[sk].astype(np.int64)
-    n_classes = args.n_classes or int(source_class.max() + 1)
+    if (args.source is None) == (args.maps is None):
+        p.error("give one of --source (one map) or --maps (a map per step)")
+    steps = list(steps)
+    maps, codes = None, None
+    if args.maps is not None:
+        import glob as _glob
+        files = []
+        for m in args.maps:
+            hits = sorted(_glob.glob(m))
+            files += hits if hits else [m]
+        off = 0 if args.map_at == "start" else 1
+        need = max(len(steps) - 1, 1) + off
+        if len(files) < need:
+            p.error("%d steps need %d maps with --map-at %s, got %d"
+                    % (len(steps), need, args.map_at, len(files)))
+        maps, codes = read_class_maps(
+            files[:need], coords, cells, var=args.map_var, key=args.map_key,
+            per_cell=args.map_per_cell, xname=args.map_x, yname=args.map_y,
+            nodata=args.map_nodata)
+        source_class = maps[0]
+        n_classes = len(codes) + 1
+        with open(args.out_prefix + "_classes.txt", "w") as fh:
+            fh.write("class code\n")
+            for i, cde in enumerate(codes):
+                fh.write("%d %g\n" % (i, cde))
+            fh.write("%d other (no data)\n" % len(codes))
+        print("%d maps, %d classes (+ 'other'), lookup in %s_classes.txt"
+              % (len(files[:need]), len(codes), args.out_prefix))
+    else:
+        sp, sk = args.source
+        source_class = np.load(sp)[sk].astype(np.int64)
+        n_classes = args.n_classes or int(source_class.max() + 1)
     basin_id = None
     if args.basins is not None:
         bp, bk = args.basins
@@ -614,8 +912,9 @@ def main(argv=None):
     import h5py
 
     reader = GosplOutput(args.h5dir, coords, file_base=args.file_base)
+    area = vertex_area(coords, cells) if cells is not None else None
     t = ProvenanceTracker(
-        coords, source_class, n_classes, cells=cells,
+        coords, source_class, n_classes, cells=cells, area=area,
         basin_id=basin_id, cu_weight=cu_weight,
         routing=args.routing, flow_exp=args.flow_exp, method=args.method,
     )
@@ -623,22 +922,41 @@ def main(argv=None):
     # Per-step output: one HDF5 holding the cumulative provenance state after
     # each step (so the evolution is saved and can be viewed in ParaView), and a
     # per-basin time series CSV.
-    steps = list(steps)
-    basin_rows = []
+    basin_rows, class_rows = [], []
     with h5py.File(args.out_prefix + ".h5", "w") as h:
         g = h.create_group("mesh")
         g["coords"] = coords
         if cells is not None:
             g["cells"] = cells
         h["steps"] = np.asarray(steps)
-        for s in steps:
+        if codes is not None:
+            h["class_code"] = np.array(["%g" % cde for cde in codes] + ["other"], dtype="S")
+        for i, s in enumerate(steps):
+            if maps is not None:
+                t.source_class = maps[i - 1 + off] if i > 0 else maps[0]
             t.step(reader.field(s, args.elev_field), reader.field(s, "erodep"))
             grp = h.create_group("step_%d" % s)
-            frac = t.pixel_fractions().astype("float32")
-            grp.create_dataset("fractions", data=frac, compression="gzip")
+            grp.create_dataset("rock", data=t.source_class.astype("int32"), compression="gzip")
+            sdep = t.step_dep
+            sfrac, shas = _shares(sdep, t.area)
+            grp.create_dataset("step_fractions", data=sfrac.astype("float32"), compression="gzip")
+            grp.create_dataset(
+                "step_dominant",
+                data=np.where(shas, sfrac.argmax(1), -1).astype("int32"),
+                compression="gzip",
+            )
+            grp.create_dataset("deposit", data=(t.dep.sum(axis=1) / t.area).astype("float32"),
+                               compression="gzip")
+            if i > 0:
+                stored = t.pile.sum(axis=0)
+                for k in range(n_classes):
+                    class_rows.append((s, k, t.step_bedrock[k], sdep[:, k].sum(),
+                                       t.step_exported[k], stored[k]))
+            frac, has = _shares(t.dep, t.area)
+            grp.create_dataset("fractions", data=frac.astype("float32"), compression="gzip")
             grp.create_dataset(
                 "dominant",
-                data=np.where(frac.sum(1) > 0, frac.argmax(1), -1).astype("int32"),
+                data=np.where(has, frac.argmax(1), -1).astype("int32"),
                 compression="gzip",
             )
             grp.create_dataset(
@@ -654,12 +972,26 @@ def main(argv=None):
                     basin_rows.append((s, b, pct))
     print("wrote %s.h5 (%d steps)" % (args.out_prefix, len(steps)))
 
+    with open(args.out_prefix + "_classes.csv", "w") as fh:
+        fh.write("step,class,bedrock_eroded,deposited,exported,stored\n")
+        for r in class_rows:
+            fh.write("%d,%d,%.6e,%.6e,%.6e,%.6e\n" % r)
+    print("wrote %s_classes.csv (per-step volume per class)" % args.out_prefix)
+
     if cells is not None:
         write_xdmf(
             args.out_prefix, len(coords), len(cells), coords.shape[1],
-            n_classes, steps, cu_weight is not None,
+            n_classes, steps, cu_weight is not None, full=True,
         )
         print("wrote %s.xdmf (open in ParaView)" % args.out_prefix)
+
+    if args.grid is not None:
+        if cells is None or args.cells[0] != mp:
+            p.error("--grid needs --cells from the same file as --mesh-npz")
+        out = grid_provenance(args.out_prefix, mp, args.h5dir, steps=steps,
+                              spacing=args.grid, latlim=args.grid_latlim,
+                              vkey=mk, ckey=args.cells[1], file_base=args.file_base)
+        print("wrote %d NetCDF grids in %s_grids/" % (len(out), args.out_prefix))
 
     if basin_id is not None:
         with open(args.out_prefix + "_basins.csv", "w") as fh:
@@ -670,7 +1002,7 @@ def main(argv=None):
     return 0
 
 
-def write_xdmf(prefix, npoints, ncells, geom_dim, n_classes, steps, has_cu):
+def write_xdmf(prefix, npoints, ncells, geom_dim, n_classes, steps, has_cu, full=False):
     """
     Write an XDMF temporal-collection wrapper for the provenance HDF5 so the
     per-step results open as a time series in ParaView (it references the
@@ -678,7 +1010,10 @@ def write_xdmf(prefix, npoints, ncells, geom_dim, n_classes, steps, has_cu):
 
     Exposes, per step: ``dominant`` source (scalar), ``distance``, optional
     ``cu_fraction``, and each source's contribution ``frac_class<c>`` (a
-    HyperSlab column of the ``fractions`` array).
+    HyperSlab column of the ``fractions`` array). With ``full`` (the
+    ``gospl-provenance`` command), also the source map used for the step
+    (``rock``), the deposit thickness (``deposit``) and the composition of the
+    step's own deposit (``step_dominant``, ``step_frac_class<c>``).
     """
     import os
 
@@ -693,17 +1028,17 @@ def write_xdmf(prefix, npoints, ncells, geom_dim, n_classes, steps, has_cu):
             '       </Attribute>\n' % (name, dtype, prec, npoints, base, path)
         )
 
-    def _frac_col(c, sp):
+    def _frac_col(c, sp, ds="fractions", nm="frac_class"):
         # HyperSlab selecting column c of the (npoints, n_classes) fractions.
         return (
-            '       <Attribute Name="frac_class%d" AttributeType="Scalar" Center="Node">\n'
+            '       <Attribute Name="%s%d" AttributeType="Scalar" Center="Node">\n'
             '        <DataItem ItemType="HyperSlab" Dimensions="%d 1">\n'
             '         <DataItem Dimensions="3 2" Format="XML">0 %d 1 1 %d 1</DataItem>\n'
             '         <DataItem Format="HDF" NumberType="Float" Precision="4" '
-            'Dimensions="%d %d">%s:/step_%d/fractions</DataItem>\n'
+            'Dimensions="%d %d">%s:/step_%d/%s</DataItem>\n'
             '        </DataItem>\n'
             '       </Attribute>\n'
-            % (c, npoints, c, npoints, npoints, n_classes, base, sp)
+            % (nm, c, npoints, c, npoints, npoints, n_classes, base, sp, ds)
         )
 
     lines = [
@@ -731,6 +1066,12 @@ def write_xdmf(prefix, npoints, ncells, geom_dim, n_classes, steps, has_cu):
             lines.append(_scalar("cu_fraction", "/step_%d/cu_fraction" % s))
         for c in range(n_classes):
             lines.append(_frac_col(c, s))
+        if full:
+            lines.append(_scalar("rock", "/step_%d/rock" % s, dtype="Int"))
+            lines.append(_scalar("deposit", "/step_%d/deposit" % s))
+            lines.append(_scalar("step_dominant", "/step_%d/step_dominant" % s, dtype="Int"))
+            for c in range(n_classes):
+                lines.append(_frac_col(c, s, "step_fractions", "step_frac_class"))
         lines.append('   </Grid>\n')
     lines.append('  </Grid>\n </Domain>\n</Xdmf>\n')
     with open(prefix + ".xdmf", "w") as f:

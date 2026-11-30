@@ -434,8 +434,11 @@ Sediment provenance — ``gospl-provenance``
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 Source-to-sink attribution (per-basin / per-pixel source mix, transport
-distance, optional Cu-fertility layer) → HDF5 + XDMF + CSV. See
-:ref:`provenance <provenance>` for the inputs and ``--cu-weights``.
+distance, optional Cu-fertility layer, per-class budget) → HDF5 + XDMF + CSV,
+and regular NetCDF grids with ``--grid``. The source map can change through
+time (one map per output step, ``--maps``, from NetCDF grids or per-vertex or
+per-triangle arrays). See :ref:`provenance <provenance>` for the inputs,
+``--cu-weights`` and the time-varying maps.
 
 ELA maps from paleo-temperature — ``gospl-ela``
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

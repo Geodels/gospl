@@ -127,6 +127,11 @@ Sediment provenance — ``gospl-provenance``
 .. autofunction:: analyse.provenance.steepest_receivers
 .. autofunction:: analyse.provenance.downhill_edges
 .. autofunction:: analyse.provenance.classes_from_shapefile
+.. autofunction:: analyse.provenance.read_class_maps
+.. autofunction:: analyse.provenance.sample_grid_codes
+.. autofunction:: analyse.provenance.cell_to_vertex_classes
+.. autofunction:: analyse.provenance.vertex_area
+.. autofunction:: analyse.provenance.grid_provenance
 .. autofunction:: analyse.provenance.write_xdmf
 
 
