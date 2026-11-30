@@ -113,7 +113,15 @@ Results are written **per output step** so the provenance evolution is preserved
   last two;
 - ``<prefix>_basins.csv``: per-basin % through time (with ``--basins``);
 - ``<prefix>_grids/provenance_<s>.nc``: regular NetCDF grids, with ``--grid``
-  (see below).
+  (see below);
+- ``DIR/*.vtu`` and ``DIR/provenance.pvd``, with ``--vtu-out DIR``: one ``.vtu``
+  file per step on the run's mesh (needs the triangles: ``--cells``, or the
+  ``--vtu`` input), with ``rock``, ``dominant``, ``step_dominant``,
+  ``distance``, ``deposit``, ``cu_fraction`` and each class's share as
+  ``frac_<code>`` and ``step_frac_<code>`` point data, named after the rock
+  codes of the maps (``frac_120``); the files take the names of the input
+  ``.vtu`` files (``250.vtu`` ...), else ``provenance_<s>.vtu``, and the model
+  time when it is known. ParaView opens the ``.pvd`` as a time series.
 
 Running it
 ----------
@@ -175,7 +183,8 @@ file, and the results are identical to those from the HDF5 outputs. With the map
         --grid 0.25 --out-prefix prov/rocks
 
 The per-node results are then on the points of the ``.vtu`` files, in their
-order. On a 1.48M-point global mesh a step takes a few seconds.
+order, and ``--vtu-out prov/vtu`` writes them back as ``.vtu`` files with the
+same names, to open next to the run in ParaView. On a 1.48M-point global mesh a step takes a few seconds.
 
 **Map formats.** Each map can be
 

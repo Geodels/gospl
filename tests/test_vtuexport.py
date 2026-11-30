@@ -79,3 +79,36 @@ def test_provenance_same_from_h5_and_vtu(tmp_path):
         for s in range(3):
             for k in ("fractions", "deposit", "dominant"):
                 assert np.array_equal(a["step_%d/%s" % (s, k)][:], b["step_%d/%s" % (s, k)][:])
+
+
+def test_provenance_results_as_vtu(tmp_path):
+    """`gospl-provenance --vtu-out`: one .vtu per step on the run's mesh, named
+    like the input .vtu files, with the class shares as frac_<code> arrays (the
+    rock codes of the maps) and a .pvd; with decimal input names the steps'
+    values are stored in the HDF5 (step_value), which must not be taken for a
+    step group (it broke the .vtu and NetCDF exports)."""
+    pytest.importorskip("h5py")
+    vtk = pytest.importorskip("vtk")
+    from vtk.util.numpy_support import vtk_to_numpy
+    import h5py
+    v, c = _run(tmp_path)
+    vx.export_vtu(str(tmp_path / "mesh.npz"), str(tmp_path / "h5"),
+                  str(tmp_path / "vtu"), name="{myr:g}.vtu", verbose=False)
+    for s in range(3):
+        np.savez(tmp_path / ("geol_%d.npz" % s), rock=100.0 + 10.0 * ((v[:, 1] // 1000.0 + s) % 3))
+    assert prov.main(["--vtu", str(tmp_path / "vtu" / "*.vtu"),
+                      "--maps", str(tmp_path / "geol_*.npz"), "--map-key", "rock",
+                      "--method", "python", "--out-prefix", str(tmp_path / "p/r"),
+                      "--vtu-out", str(tmp_path / "pv")]) == 0
+    names = sorted(p.name for p in (tmp_path / "pv").glob("*.vtu"))
+    assert names == ["250.5.vtu", "250.vtu", "251.vtu"]
+    pvd = (tmp_path / "pv" / "provenance.pvd").read_text()
+    assert pvd.index('file="250.vtu"') < pvd.index('file="250.5.vtu"')
+    r = vtk.vtkXMLUnstructuredGridReader()
+    r.SetFileName(str(tmp_path / "pv" / "251.vtu"))
+    r.Update()
+    pd = r.GetOutput().GetPointData()
+    names = {pd.GetArrayName(i) for i in range(pd.GetNumberOfArrays())}
+    assert {"rock", "dominant", "deposit", "frac_100", "frac_120", "step_frac_110"} <= names
+    with h5py.File(tmp_path / "p/r.h5", "r") as h:
+        assert np.array_equal(vtk_to_numpy(pd.GetArray("frac_110")), h["step_2/fractions"][:, 1])

@@ -648,6 +648,68 @@ def read_class_maps(files, coords, cells=None, var="rock", key="rock",
     return maps, codes
 
 
+def provenance_to_vtu(prefix, outdir, coords, cells, steps=None, names=None,
+                      times=None, pvd="provenance.pvd"):
+    """
+    The provenance results (``<prefix>.h5``) as one ``.vtu`` file per step on
+    the run's mesh, with a ``.pvd`` collection for ParaView. Point data:
+    ``rock``, ``dominant``, ``step_dominant`` (classes, -1 = no deposit),
+    ``distance`` and ``deposit`` (m), ``cu_fraction`` when present, and one
+    array per class for the shares in the cumulative and in the step's deposit,
+    ``frac_<code>`` and ``step_frac_<code>`` (``<code>`` the rock code of the
+    class when the maps gave codes, the class number otherwise).
+
+    :arg prefix: output prefix of ``gospl-provenance`` (reads ``<prefix>.h5``).
+    :arg outdir: folder for the ``.vtu`` files.
+    :arg coords, cells: the run's mesh (vertices in the order of the results).
+    :arg steps: steps to write (default all).
+    :arg names: ``{step: file name}`` (default ``provenance_<step>.vtu``).
+    :arg times: ``{step: time}`` stored in the files and the ``.pvd``.
+    :return: list of the files written.
+    """
+    import os
+
+    import h5py
+
+    from gospl.analyse.vtuexport import write_vtu
+
+    os.makedirs(outdir, exist_ok=True)
+    written, entries = [], []
+    with h5py.File(prefix + ".h5", "r") as h:
+        have = sorted(int(k[5:]) for k in h if k.startswith("step_") and k[5:].isdigit())
+        steps = have if steps is None else [s for s in steps if s in have]
+        codes = None
+        if "class_code" in h:
+            codes = [c.decode() if isinstance(c, bytes) else str(c) for c in h["class_code"][:]]
+        for s in steps:
+            g = h["step_%d" % s]
+            K = g["fractions"].shape[1]
+            lab = codes if codes is not None and len(codes) == K else [str(k) for k in range(K)]
+            data = {}
+            for n in ("rock", "dominant", "step_dominant", "distance", "deposit", "cu_fraction"):
+                if n in g:
+                    data[n] = g[n][:]
+            for n, pre in (("fractions", "frac_"), ("step_fractions", "step_frac_")):
+                if n in g:
+                    f = g[n][:]
+                    for k in range(K):
+                        data[pre + lab[k].replace(" ", "_").replace("(", "").replace(")", "")] = f[:, k]
+            fname = (names or {}).get(s, "provenance_%d.vtu" % s)
+            t = (times or {}).get(s)
+            path = os.path.join(outdir, fname)
+            write_vtu(path, coords, cells, data, time=t)
+            written.append(path)
+            entries.append((t if t is not None else s, fname))
+    if pvd:
+        with open(os.path.join(outdir, pvd), "w") as f:
+            f.write('<?xml version="1.0"?>\n<VTKFile type="Collection" version="0.1">\n'
+                    ' <Collection>\n')
+            for t, fname in entries:
+                f.write('  <DataSet timestep="%.10g" file="%s"/>\n' % (t, fname))
+            f.write(' </Collection>\n</VTKFile>\n')
+    return written
+
+
 def grid_provenance(prefix, mesh, h5dir, steps=None, spacing=None, latlim=None,
                     outdir=None, vkey="v", ckey="c", file_base="gospl"):
     """
@@ -692,7 +754,7 @@ def grid_provenance(prefix, mesh, h5dir, steps=None, spacing=None, latlim=None,
 
     written = []
     with h5py.File(prefix + ".h5", "r") as h:
-        have = sorted(int(k.split("_")[1]) for k in h if k.startswith("step_"))
+        have = sorted(int(k[5:]) for k in h if k.startswith("step_") and k[5:].isdigit())
         steps = have if steps is None else [s for s in steps if s in have]
         codes = h["class_code"][:].astype(str) if "class_code" in h else None
         for s in steps:
@@ -965,6 +1027,9 @@ def main(argv=None):
     p.add_argument("--grid", type=float, default=None, metavar="SPACING",
                    help="also write NetCDF grids at this spacing (degrees on a "
                         "global mesh; needs --cells from the same file as --mesh-npz)")
+    p.add_argument("--vtu-out", default=None, metavar="DIR",
+                   help="also write the results as one .vtu per step in DIR (+ a .pvd); "
+                        "named like the input .vtu files with --vtu, else provenance_<step>.vtu")
     p.add_argument("--grid-latlim", type=float, default=None,
                    help="crop |latitude| of the grids (default 89.9)")
     p.add_argument("--n-classes", type=int, default=None)
@@ -1140,6 +1205,21 @@ def main(argv=None):
             n_classes, steps, cu_weight is not None, full=True,
         )
         print("wrote %s.xdmf (open in ParaView)" % args.out_prefix)
+
+    if args.vtu_out is not None:
+        if cells is None:
+            p.error("--vtu-out needs the mesh triangles (--cells, or --vtu)")
+        names, times = None, None
+        if args.vtu is not None:
+            names = {s: _os.path.basename(reader.files[s]) for s in steps}
+            times = {s: reader.values[s] for s in steps}
+        else:
+            from gospl.analyse.gridexport import _read_time
+            times = {s: _read_time(args.h5dir, args.file_base, s) for s in steps}
+            times = {s: t for s, t in times.items() if t is not None}
+        out = provenance_to_vtu(args.out_prefix, args.vtu_out, coords, cells, steps=steps,
+                                names=names, times=times)
+        print("wrote %d .vtu files and provenance.pvd in %s" % (len(out), args.vtu_out))
 
     if args.grid is not None:
         if args.vtu is not None:
