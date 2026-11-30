@@ -161,6 +161,20 @@ instead of ``--source``::
         --maps "geology/geol_*Ma.nc" --map-var rock \
         --grid 0.25 --out-prefix prov/rocks
 
+**A run given as .vtu files.** When the run is available as merged VTK files
+(one ``.vtu`` per output on the same mesh, for example ``250.vtu`` ...
+``1000.vtu``), give them with ``--vtu`` instead of ``--mesh-npz``/``--cells``/
+``--h5dir``: the mesh (points and triangles) comes from the first file, ``elev``
+and ``erodep`` from each, and the steps are numbered from the file names (not
+alphabetically: ``1000.vtu`` comes after ``999.vtu``). Only those two arrays are
+read from each file. With the maps stored as an array of the same files::
+
+    gospl-provenance --vtu "run/*.vtu" --maps "run/*.vtu" --map-var geology \
+        --grid 0.25 --out-prefix prov/rocks
+
+The per-node results are then on the points of the ``.vtu`` files, in their
+order. On a 1.48M-point global mesh a step takes a few seconds.
+
 **Map formats.** Each map can be
 
 - a **regular NetCDF grid** (``.nc``): the variable ``--map-var`` is sampled at
@@ -170,11 +184,14 @@ instead of ``--source``::
   sampled in longitude/latitude (``--map-x``/``--map-y``, default ``lon``/``lat``;
   a 0 to 360 grid is handled), a flat mesh with the x, y of its vertices in the
   grid's coordinates (``--map-x x --map-y y``);
+- a ``.vtu`` file on the run's mesh with a point-data or cell-data array
+  ``--map-var`` (cell data, one value per triangle, turned into one class per
+  vertex as below);
 - an ``.npz`` array ``--map-key`` with **one code per vertex** of the input
-  mesh (the ``npdata`` ordering);
+  mesh (the ``npdata`` ordering, or the points of the ``.vtu`` files);
 - an ``.npz`` array with **one code per triangle** of the input mesh
-  (``--map-per-cell``): each vertex takes the most common code of the
-  triangles around it (:func:`~gospl.analyse.provenance.cell_to_vertex_classes`).
+  (``--map-per-cell``; the triangles of the ``.vtu`` files with ``--vtu``): each
+  vertex takes the most common code of the triangles around it (:func:`~gospl.analyse.provenance.cell_to_vertex_classes`).
 
 The codes can be any numbers (e.g. lithology codes of the maps): one lookup
 built from all the maps numbers them ``0..K-2`` in increasing order, so a code
@@ -187,8 +204,8 @@ at output ``s-1``. ``--map-at start`` (default) uses the map of the start of
 each interval (map ``s-1`` for the erosion between outputs ``s-1`` and ``s``),
 ``--map-at end`` the map of its end; with N output steps, ``start`` needs N-1
 maps and ``end`` N (the first is skipped). Maps are matched to steps by their
-order, so list or name them in time order (``geol_000.nc``, ``geol_001.nc``,
-...).
+order: by the number in their names when they all have one (``geol_250.nc``
+... ``geol_1000.nc``), alphabetically otherwise.
 
 **NetCDF grids.** ``--grid SPACING`` (degrees for a global mesh) also writes
 ``<prefix>_grids/provenance_<s>.nc`` per step on a regular grid built with the

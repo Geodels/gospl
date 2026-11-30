@@ -597,8 +597,10 @@ def read_class_maps(files, coords, cells=None, var="rock", key="rock",
     ``0..K-2``) and vertices without data get the last class, "other".
 
     Each file is either a NetCDF grid (``.nc``, :func:`sample_grid_codes`,
-    nearest cell) or an ``.npz`` array ``key`` with one code per vertex, or per
-    triangle of ``cells`` with ``per_cell`` (:func:`cell_to_vertex_classes`).
+    nearest cell), a ``.vtu`` file on the same mesh with a point-data or
+    cell-data array ``var`` (cell data: :func:`cell_to_vertex_classes` with the
+    file's triangles), or an ``.npz`` array ``key`` with one code per vertex,
+    or per triangle of ``cells`` with ``per_cell``.
 
     :return: ``(maps, codes)``: a list of (npoints,) int class arrays and the
         array of codes of classes ``0..K-2`` (class ``K-1 = len(codes)`` is
@@ -610,6 +612,20 @@ def read_class_maps(files, coords, cells=None, var="rock", key="rock",
         if str(f).endswith(".nc"):
             a = sample_grid_codes(f, coords, var=var, xname=xname, yname=yname,
                                   nodata=nodata)
+        elif str(f).endswith(".vtu"):
+            d = _read_vtu(f, (var,), (var,), mesh=True)
+            if d[var] is not None and len(d[var]) == npts:
+                a = d[var]
+            elif d[var] is not None and len(d[var]) == len(d["cells"]):
+                a = d[var]
+                if nodata is not None:
+                    a[a == nodata] = np.nan
+                a = cell_to_vertex_classes(a, d["cells"], npts)
+            else:
+                raise ValueError("%s: no point or cell array %r on %d points"
+                                 % (f, var, npts))
+            if nodata is not None:
+                a[a == nodata] = np.nan
         else:
             a = np.load(f)[key].astype(np.float64).ravel()
             if nodata is not None:
@@ -733,6 +749,97 @@ def _isnull(v):
         return v is None
 
 
+def _read_vtu(path, point_arrays=(), cell_arrays=(), mesh=False):
+    """
+    Read a VTK unstructured-grid file (``.vtu``, triangles), loading only the
+    requested point and cell arrays (the others are not decompressed).
+
+    :return: dict with ``points`` and ``cells`` (when ``mesh``) and the arrays
+        by name (``None`` when absent).
+    """
+    import vtk
+    from vtk.util.numpy_support import vtk_to_numpy
+
+    r = vtk.vtkXMLUnstructuredGridReader()
+    r.SetFileName(str(path))
+    r.UpdateInformation()
+    r.GetPointDataArraySelection().DisableAllArrays()
+    r.GetCellDataArraySelection().DisableAllArrays()
+    for n in point_arrays:
+        r.GetPointDataArraySelection().EnableArray(n)
+    for n in cell_arrays:
+        r.GetCellDataArraySelection().EnableArray(n)
+    r.Update()
+    g = r.GetOutput()
+    out = {}
+    if mesh:
+        out["points"] = vtk_to_numpy(g.GetPoints().GetData()).astype(np.float64)
+        conn = vtk_to_numpy(g.GetCells().GetConnectivityArray())
+        offs = vtk_to_numpy(g.GetCells().GetOffsetsArray())
+        if not np.all(np.diff(offs) == 3):
+            raise ValueError("%s: only triangle meshes are supported" % path)
+        out["cells"] = conn.reshape(-1, 3).astype(np.int64)
+    for n in point_arrays:
+        a = g.GetPointData().GetArray(n)
+        out[n] = None if a is None else vtk_to_numpy(a).astype(np.float64).reshape(-1)
+    for n in cell_arrays:
+        a = g.GetCellData().GetArray(n)
+        out[n] = None if a is None else vtk_to_numpy(a).astype(np.float64).reshape(-1)
+    return out
+
+
+def _vtu_step(path):
+    """Step number of a ``.vtu`` file from the digits of its name (``250.vtu``,
+    ``gospl_0250.vtu`` -> 250)."""
+    import os
+    import re
+    d = re.findall(r"\d+", os.path.splitext(os.path.basename(str(path)))[0])
+    if not d:
+        raise ValueError("no step number in the file name %s" % path)
+    return int(d[-1])
+
+
+class VtuOutput:
+    """
+    Reader of a goSPL run given as merged ``.vtu`` files, one per output, all
+    on the same mesh (the same points in the same order): the mesh comes from
+    the first file, the fields from each, and the steps are numbered from the
+    file names (``250.vtu`` ... ``1000.vtu``). Only the arrays asked for are
+    read; the last file read is kept, so asking for ``elev`` then ``erodep`` of
+    a step reads it once.
+
+    :arg files: the ``.vtu`` files (any order; sorted by step number).
+    :arg fields: point arrays to read at each step.
+    """
+
+    def __init__(self, files, fields=("elev", "erodep")):
+        files = sorted(files, key=_vtu_step)
+        self.files = {_vtu_step(f): f for f in files}
+        if len(self.files) != len(files):
+            raise ValueError("two .vtu files have the same step number")
+        self.steps = sorted(self.files)
+        self.fields = tuple(fields)
+        first = _read_vtu(self.files[self.steps[0]], self.fields, mesh=True)
+        self.coords, self.cells = first["points"], first["cells"]
+        self.npoints = len(self.coords)
+        self._cache = (self.steps[0], first)
+
+    def field(self, step, name):
+        """Point array ``name`` (npoints,) of the file of ``step``."""
+        if self._cache[0] != step:
+            names = tuple(dict.fromkeys(self.fields + (name,)))
+            self._cache = (step, _read_vtu(self.files[step], names))
+        a = self._cache[1].get(name)
+        if a is None:
+            a = _read_vtu(self.files[step], (name,))[name]
+            if a is None:
+                raise KeyError("%s: no point array %r" % (self.files[step], name))
+        if len(a) != self.npoints:
+            raise ValueError("%s has %d points, the first file %d: the files must "
+                             "share the mesh" % (self.files[step], len(a), self.npoints))
+        return a
+
+
 class GosplOutput:
     """
     Reader that reassembles **global** per-vertex fields from goSPL's
@@ -811,24 +918,31 @@ def main(argv=None):
     import argparse
 
     p = argparse.ArgumentParser(description="goSPL sediment provenance attribution")
-    p.add_argument("--mesh-npz", required=True, type=_spec,
+    p.add_argument("--mesh-npz", default=None, type=_spec,
                    help="global input mesh coords, as file.npz:key (e.g. mesh.npz:v)")
+    p.add_argument("--vtu", nargs="+", default=None,
+                   help="the run as merged .vtu files, one per output (glob patterns "
+                        "or files), instead of --mesh-npz/--cells/--h5dir; steps are "
+                        "numbered from the file names (250.vtu -> 250)")
     p.add_argument("--cells", type=_spec, default=None,
                    help="global mesh cells, as file.npz:key (e.g. mesh.npz:c)")
-    p.add_argument("--h5dir", required=True,
+    p.add_argument("--h5dir", default=None,
                    help="goSPL output h5/ directory (partitioned files)")
     p.add_argument("--file-base", default="gospl", help="output file base name")
-    p.add_argument("--steps", required=True,
-                   help="output steps, inclusive range 'a:b' or comma list")
+    p.add_argument("--steps", default=None,
+                   help="output steps, inclusive range 'a:b' or comma list "
+                        "(with --vtu: default all the files)")
     p.add_argument("--source", default=None, type=_spec,
                    help="per-vertex source-class array, file.npz:key (int); "
                         "or --maps for a map per step")
     p.add_argument("--maps", nargs="+", default=None,
-                   help="source maps through time, one per output step in time "
-                        "order: glob patterns or files (.nc grid, or .npz)")
+                   help="source maps through time, one per output step: glob patterns "
+                        "or files (.nc grid, .vtu array, or .npz), ordered by the number "
+                        "in their names (geol_250.nc ... geol_1000.nc)")
     p.add_argument("--map-at", choices=["start", "end"], default="start",
                    help="map of the start (default) or the end of each output interval")
-    p.add_argument("--map-var", default="rock", help="NetCDF variable of the maps")
+    p.add_argument("--map-var", default="rock",
+                   help="NetCDF variable, or .vtu point/cell array, of the maps")
     p.add_argument("--map-key", default="rock", help="npz key of the maps")
     p.add_argument("--map-per-cell", action="store_true",
                    help="npz maps hold one code per triangle (needs --cells)")
@@ -857,28 +971,55 @@ def main(argv=None):
 
     import os as _os
     _os.makedirs(_os.path.dirname(_os.path.abspath(args.out_prefix)), exist_ok=True)
-    mp, mk = args.mesh_npz
-    coords = np.load(mp)[mk]
-    cells = None
-    if args.cells is not None:
-        cp, ck = args.cells
-        cells = np.load(cp)[ck]
-    if ":" in args.steps and args.steps.count(":") == 1 and "," not in args.steps:
-        a, b = (int(x) for x in args.steps.split(":"))
-        steps = range(a, b + 1)
+    import glob as _glob
+
+    def _expand(pats):
+        out = []
+        for m in pats:
+            hits = sorted(_glob.glob(m))
+            out += hits if hits else [m]
+        return out
+
+    def _parse_steps(txt):
+        if ":" in txt and txt.count(":") == 1 and "," not in txt:
+            a, b = (int(x) for x in txt.split(":"))
+            return list(range(a, b + 1))
+        return [int(x) for x in txt.split(",")]
+
+    if args.vtu is not None:
+        if args.mesh_npz is not None or args.h5dir is not None:
+            p.error("give either --vtu or --mesh-npz/--h5dir, not both")
+        reader = VtuOutput(_expand(args.vtu), fields=(args.elev_field, "erodep"))
+        coords, cells = reader.coords, reader.cells
+        steps = reader.steps
+        if args.steps is not None:
+            keep = set(_parse_steps(args.steps))
+            steps = [s for s in steps if s in keep]
+        mp = mk = None
+        print("%d .vtu files (steps %d to %d), %d points, %d triangles"
+              % (len(steps), steps[0], steps[-1], len(coords), len(cells)))
     else:
-        steps = [int(x) for x in args.steps.split(",")]
+        if args.mesh_npz is None or args.h5dir is None or args.steps is None:
+            p.error("give --mesh-npz, --h5dir and --steps (or --vtu)")
+        mp, mk = args.mesh_npz
+        coords = np.load(mp)[mk]
+        cells = None
+        if args.cells is not None:
+            cp, ck = args.cells
+            cells = np.load(cp)[ck]
+        steps = _parse_steps(args.steps)
+        reader = None
 
     if (args.source is None) == (args.maps is None):
         p.error("give one of --source (one map) or --maps (a map per step)")
     steps = list(steps)
     maps, codes = None, None
     if args.maps is not None:
-        import glob as _glob
-        files = []
-        for m in args.maps:
-            hits = sorted(_glob.glob(m))
-            files += hits if hits else [m]
+        files = _expand(args.maps)
+        try:                       # 250.vtu ... 1000.vtu: by number, not alphabetically
+            files = sorted(files, key=_vtu_step)
+        except ValueError:
+            pass
         off = 0 if args.map_at == "start" else 1
         need = max(len(steps) - 1, 1) + off
         if len(files) < need:
@@ -911,7 +1052,8 @@ def main(argv=None):
 
     import h5py
 
-    reader = GosplOutput(args.h5dir, coords, file_base=args.file_base)
+    if reader is None:
+        reader = GosplOutput(args.h5dir, coords, file_base=args.file_base)
     area = vertex_area(coords, cells) if cells is not None else None
     t = ProvenanceTracker(
         coords, source_class, n_classes, cells=cells, area=area,
@@ -986,11 +1128,18 @@ def main(argv=None):
         print("wrote %s.xdmf (open in ParaView)" % args.out_prefix)
 
     if args.grid is not None:
-        if cells is None or args.cells[0] != mp:
-            p.error("--grid needs --cells from the same file as --mesh-npz")
-        out = grid_provenance(args.out_prefix, mp, args.h5dir, steps=steps,
+        if args.vtu is not None:
+            # the grid geometry is built from an npz of the mesh
+            mp = args.out_prefix + "_mesh.npz"
+            np.savez(mp, v=coords, c=cells)
+            mk, ck, h5d = "v", "c", _os.path.dirname(_os.path.abspath(args.out_prefix))
+        else:
+            if cells is None or args.cells[0] != mp:
+                p.error("--grid needs --cells from the same file as --mesh-npz")
+            ck, h5d = args.cells[1], args.h5dir
+        out = grid_provenance(args.out_prefix, mp, h5d, steps=steps,
                               spacing=args.grid, latlim=args.grid_latlim,
-                              vkey=mk, ckey=args.cells[1], file_base=args.file_base)
+                              vkey=mk, ckey=ck, file_base=args.file_base)
         print("wrote %d NetCDF grids in %s_grids/" % (len(out), args.out_prefix))
 
     if basin_id is not None:

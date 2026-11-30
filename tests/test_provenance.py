@@ -327,3 +327,56 @@ def test_sample_grid_codes_nearest(tmp_path):
     v = np.array([xyz(10.0, 5.0), xyz(80.0, 40.0), xyz(-70.0, -30.0)])
     out = prov.sample_grid_codes(tmp_path / "g.nc", v, var="rock")
     assert list(out) == [5.0, 9.0, 1.0]
+
+
+def _write_vtu(path, v, c, point=None, cell=None):
+    vtk = pytest.importorskip("vtk")
+    from vtk.util.numpy_support import numpy_to_vtk, numpy_to_vtkIdTypeArray
+    g = vtk.vtkUnstructuredGrid()
+    pts = vtk.vtkPoints(); pts.SetData(numpy_to_vtk(np.ascontiguousarray(v, dtype=np.float64), deep=1))
+    g.SetPoints(pts)
+    ca = vtk.vtkCellArray()
+    ca.SetData(numpy_to_vtkIdTypeArray(np.arange(0, 3 * len(c) + 1, 3, dtype=np.int64), deep=1),
+               numpy_to_vtkIdTypeArray(np.ascontiguousarray(c.ravel(), dtype=np.int64), deep=1))
+    g.SetCells(vtk.VTK_TRIANGLE, ca)
+    for n, a in (point or {}).items():
+        x = numpy_to_vtk(np.ascontiguousarray(a, dtype=np.float64), deep=1); x.SetName(n)
+        g.GetPointData().AddArray(x)
+    for n, a in (cell or {}).items():
+        x = numpy_to_vtk(np.ascontiguousarray(a, dtype=np.float64), deep=1); x.SetName(n)
+        g.GetCellData().AddArray(x)
+    w = vtk.vtkXMLUnstructuredGridWriter(); w.SetFileName(str(path)); w.SetInputData(g); w.Write()
+
+
+def test_cli_vtu_run_and_cell_maps(tmp_path):
+    """`gospl-provenance --vtu`: a run given as merged .vtu files named by step
+    without zero-padding (9.vtu, 10.vtu, 11.vtu: numeric, not alphabetical,
+    order), and maps from a cell-data array of the same files; the budget of
+    the first step closes."""
+    import csv
+    h5py = pytest.importorskip("h5py")
+    pytest.importorskip("vtk")
+    v, c = _fake_run(tmp_path)
+    xs = v[:, 0] / 1000.0
+    elev = 10.0 * xs + 0.1 * v[:, 1] / 1000.0
+    up, low = xs >= 4, xs <= 1
+    cen_y = v[c][:, :, 1].mean(axis=1) / 1000.0
+    ed = np.zeros(len(v))
+    for k, step in enumerate((9, 10, 11)):
+        _write_vtu(tmp_path / ("%d.vtu" % step), v, c,
+                   point={"elev": elev, "erodep": ed},
+                   cell={"geology": 100.0 + 10.0 * ((cen_y // 1 + k) % 3)})
+        ed = ed - 0.5 * up + 0.5 * up.sum() / low.sum() * low * 0.6
+    rc = prov.main(["--vtu", str(tmp_path / "*.vtu"), "--maps", str(tmp_path / "*.vtu"),
+                    "--map-var", "geology", "--method", "python",
+                    "--out-prefix", str(tmp_path / "out/v")])
+    assert rc == 0
+    with h5py.File(tmp_path / "out/v.h5", "r") as h:
+        assert list(h["steps"][:]) == [9, 10, 11]
+        assert "step_11" in h and h["class_code"].shape == (4,)
+    rows = list(csv.DictReader(open(tmp_path / "out/v_classes.csv")))
+    assert {r["step"] for r in rows} == {"10", "11"}
+    for r in (r for r in rows if r["step"] == "10"):
+        assert np.isclose(float(r["bedrock_eroded"]),
+                          float(r["deposited"]) + float(r["exported"]), rtol=1e-6)
+    assert sum(float(r["bedrock_eroded"]) for r in rows) > 0.0

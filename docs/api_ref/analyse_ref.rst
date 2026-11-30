@@ -118,6 +118,9 @@ Sediment provenance — ``gospl-provenance``
 .. autoclass:: analyse.provenance.ProvenanceTracker
     :members:
 
+.. autoclass:: analyse.provenance.VtuOutput
+   :members:
+
 .. autoclass:: analyse.provenance.GosplOutput
     :members:
 
