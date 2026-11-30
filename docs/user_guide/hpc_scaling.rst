@@ -360,38 +360,45 @@ Where the time goes
 -------------------
 
 Splitting the wall-clock by phase shows *why* the curves bend, and it's the
-honest way to see what scales and what doesn't.
+honest way to see what scales and what doesn't. The figure is for the code of
+November 2026 (the sweeps of :ref:`hpc_scaling_nov2026`).
 
-.. figure:: ../images/scaling_phases.png
+.. figure:: ../images/scaling_phases_nov2026.png
    :width: 100%
    :align: center
-   :alt: Per-phase wall-clock vs MPI ranks for each global mesh.
+   :alt: Per-phase wall time per step vs MPI ranks for each global mesh.
 
-   Mean per-call wall-clock of the main model phases versus rank count, one
-   panel per mesh (log–log; the dashed line is the ideal :math:`\propto 1/p`).
-   Only top-level phases are shown — the ``flow_*`` sub-phases nest inside
-   *flow accumulation* — with *flexure* (the serial floor) and *pit filling*
-   (partly serial) broken out.
+   Wall time per step of the main model phases versus rank count, one panel
+   per mesh (log–log; the dashed line is the ideal :math:`\propto 1/p`), for
+   the November 2026 code: each phase's total over the 6-step run, mean over
+   the ranks, divided by the number of steps (set-up step included). Only
+   top-level phases are shown (the ``flow_*`` sub-phases nest inside *flow
+   accumulation*), with *flexure* and *pit filling* broken out. The same
+   figure for the published sweeps is ``docs/images/scaling_phases.png``
+   (``docs/user_guide/scaling/make_scaling_figure.py``).
 
-* **The compute phases scale well.** Sediment routing, marine deposition, flow
-  accumulation, river incision (SPL) and hillslope diffusion all track the
-  :math:`1/p` ideal across the whole range — they dominate the budget and are
-  what makes the overall speedup hold up.
-* **Flexure is the one genuinely serial floor.** The global spherical-harmonic
-  load solve is essentially **flat** with rank count (it does not decompose), so
-  as the parallel phases shrink it becomes a larger fraction — the main Amdahl
-  term behind the efficiency decline.
-* **Pit filling is only *partly* serial.** It *does* scale down at first (10 km:
-  ~16 → ~8 s) — the local priority-flood fill is parallel — but it **flattens**
-  toward a floor set by its rank-0 spillover-graph master solve (whose own cost
-  even creeps up slightly with rank count, tracking the partition perimeter). So
-  it scales partway and then plateaus, rather than being a fixed cost like
-  flexure.
-* **The floors grow with mesh size.** Flexure rises ~4 → ~5 → ~11 s and pit
-  filling's baseline ~16 → ~32 → ~45 s from the 10 → 8 → 5 km meshes, so on
-  finer meshes the serial fraction sets in at a (proportionally) lower rank
-  count — the motivation for keeping these two phases on the optimisation radar.
-
+* **The compute phases scale well and are much cheaper than in the published
+  sweeps.** Marine deposition, sediment routing, flow accumulation, river
+  incision (SPL) and hillslope diffusion track the :math:`1/p` ideal: the
+  marine stage takes 27.7 s a step at 16 ranks and 1.9 s at 288 on the 10 km
+  mesh, and 31.7 s at 96 ranks and 5.4 s at 528 on the 5 km mesh (in the
+  published sweeps it flattened at high rank counts: its depression fill ran
+  on one processor until November 2026). Sediment routing, flow
+  accumulation and incision are five to ten times cheaper than in the
+  published sweeps at every rank count.
+* **Pit filling is now the largest fixed cost.** The depression filling of
+  the flow routing hardly decreases with the rank count (10 km: 1.9 s a step
+  at 16 ranks, 1.5 s at 288; 5 km: 5.1 s at 96 and at 528): the local
+  priority-flood fill is parallel, but its rank-0 spill-over graph solve
+  grows with the partition perimeter (5 km: 0.5 s at 96 ranks, 1.0 s at 528).
+* **Flexure is the other floor.** The global spherical-harmonic load solve
+  does not decompose: 1.1 to 1.2 s a step on the 10 km mesh, 1.5 to 1.7 s on
+  the 8 km mesh and 3.5 to 4.4 s on the 5 km mesh, at every rank count.
+* **Together they take about half of a step at the largest counts** (5 km at
+  528 ranks: 5.1 and 3.5 s of a 14.9 s median step; 10 km at 288: 1.5 and
+  1.2 s of 5.4 s). This is why the efficiency at the largest counts is lower
+  than in the published sweeps although every phase is faster, and it makes
+  these two phases the next optimisation targets.
 
 .. _hpc_scaling_nov2026:
 

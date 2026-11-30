@@ -14,6 +14,13 @@ code (docs/user_guide/hpc_scaling.rst, section "Re-measured with the November
 writes ``docs/images/scaling_nov2026.png``. ``compare_published.csv`` comes
 from the sweep records (``scaling_p*.json``) of ``scripts/scaling/campaign.sh``
 and the published CSVs (``../scaling_<N>km.csv``).
+
+It also writes ``docs/images/scaling_phases_nov2026.png``: the per-phase wall
+time per step (each phase's total over the run, mean over the ranks, divided
+by the number of steps, the set-up step included) against the rank count, one
+panel per mesh, from the sweep summaries ``scaling_<N>km.csv`` here
+(``scripts/scaling/analyze_scaling.py``), with the phases and colours of the
+published figure (``../make_scaling_figure.py``).
 """
 import csv
 import os
@@ -47,7 +54,50 @@ def load():
     return data
 
 
+def phase_figure():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "msf", os.path.join(HERE, "..", "make_scaling_figure.py"))
+    msf = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(msf)
+    cmap = plt.get_cmap("tab10")
+    colours = {col: cmap(i) for i, (col, _) in enumerate(msf.PHASES)}
+    files = sorted((f for f in os.listdir(HERE) if f.startswith("scaling_") and f.endswith("km.csv")),
+                   key=lambda f: -int("".join(c for c in f if c.isdigit())))
+    fig, axes = plt.subplots(1, len(files), figsize=(5.6 * len(files), 5.0), squeeze=False)
+    for ax, f in zip(axes[0], files):
+        km = int("".join(c for c in f if c.isdigit()))
+        rows = sorted(csv.DictReader(open(os.path.join(HERE, f))), key=lambda r: int(r["nranks"]))
+        p = [int(r["nranks"]) for r in rows]
+        series = {col: [float(r[col]) / float(r["steps"]) for r in rows]
+                  for col, _ in msf.PHASES if col in rows[0]}
+        anchor = max(v[0] for v in series.values())
+        ax.plot([p[0], p[-1]], [anchor, anchor * p[0] / p[-1]], "--", color="0.55",
+                lw=1.0, zorder=0, label="ideal $\\propto 1/p$")
+        for col, lbl in msf.PHASES:
+            if col in series:
+                ax.plot(p, series[col], "-o", color=colours[col], label=lbl, lw=1.6,
+                        ms=5, mec="white", mew=0.5)
+        ax.set_xscale("log", base=2)
+        ax.set_yscale("log")
+        lt = msf._label_ticks(sorted(set(p)))
+        ax.set_xticks(lt)
+        ax.set_xticklabels([str(t) for t in lt], rotation=45, ha="right")
+        ax.minorticks_off()
+        ax.set_xlabel("MPI ranks (cores)")
+        ax.set_title(msf.MESH.get(km, "%d km" % km))
+        ax.grid(True, alpha=0.3)
+    axes[0][0].set_ylabel("phase wall time per step (s)")
+    axes[0][0].legend(frameon=True, framealpha=0.9, fontsize=9.5, loc="lower left")
+    fig.tight_layout()
+    out = os.path.normpath(os.path.join(HERE, "..", "..", "..", "images", "scaling_phases_nov2026.png"))
+    fig.savefig(out, bbox_inches="tight", dpi=150)
+    plt.close(fig)
+    print("wrote", out)
+
+
 def main():
+    phase_figure()
     data = load()
     res = sorted(data, reverse=True)
     fig, axes = plt.subplots(1, len(res), figsize=(4.6 * len(res), 4.4))
