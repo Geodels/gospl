@@ -319,6 +319,17 @@ notebooks (with extra keyword args — ``figsize``, ``layer_lines``,
 :func:`~gospl.analyse.stratasection.wheeler`,
 :func:`~gospl.analyse.stratasection.well_panel`).
 
+Merged VTK files: ``gospl-vtu``
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Writes the run as one ``.vtu`` file per output step on the input mesh (every
+field, or a chosen list), plus a ``.pvd`` collection for ParaView, to hand a run
+to another program or a colleague::
+
+    gospl-vtu --mesh input/mesh.npz --h5dir myrun/h5 --name "{myr:g}.vtu" --outdir myrun_vtu
+
+See :ref:`outputs_vtu` for the options.
+
 Regular-grid NetCDF for PyGMT / ArcGIS — ``gospl-grid``
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
@@ -475,7 +486,7 @@ needs ``--backend python --epsilon`` rather than the default ULP increment.
 .. note::
 
    The console commands (``gospl``, ``gospl-strata-volume``, ``gospl-section``,
-   ``gospl-grid``, ``gospl-catchment``, ``gospl-provenance``, ``gospl-ela``)
+   ``gospl-grid``, ``gospl-vtu``, ``gospl-catchment``, ``gospl-provenance``, ``gospl-ela``)
    appear after installing
    goSPL. Until then, use the equivalent ``python -m gospl.<module>`` form. The
    analysis tools need the optional extras: ``pip install gospl[analysis]``

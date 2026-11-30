@@ -789,14 +789,19 @@ def _read_vtu(path, point_arrays=(), cell_arrays=(), mesh=False):
 
 
 def _vtu_step(path):
-    """Step number of a ``.vtu`` file from the digits of its name (``250.vtu``,
-    ``gospl_0250.vtu`` -> 250)."""
+    """Number in a file name, decimals included, used to order files in time
+    (``250.vtu`` -> 250, ``gospl_0250.vtu`` -> 250, ``250.1.vtu`` -> 250.1);
+    the last number of the name when there are several."""
     import os
     import re
-    d = re.findall(r"\d+", os.path.splitext(os.path.basename(str(path)))[0])
+    stem = os.path.basename(str(path))
+    for ext in (".vtu", ".npz", ".nc", ".npy"):
+        if stem.endswith(ext):
+            stem = stem[: -len(ext)]
+    d = re.findall(r"\d+(?:\.\d+)?", stem)
     if not d:
-        raise ValueError("no step number in the file name %s" % path)
-    return int(d[-1])
+        raise ValueError("no number in the file name %s" % path)
+    return float(d[-1])
 
 
 class VtuOutput:
@@ -814,10 +819,17 @@ class VtuOutput:
 
     def __init__(self, files, fields=("elev", "erodep")):
         files = sorted(files, key=_vtu_step)
-        self.files = {_vtu_step(f): f for f in files}
-        if len(self.files) != len(files):
-            raise ValueError("two .vtu files have the same step number")
-        self.steps = sorted(self.files)
+        vals = [_vtu_step(f) for f in files]
+        if len(set(vals)) != len(vals):
+            raise ValueError("two .vtu files have the same number in their names")
+        # whole numbers (250.vtu ... 1000.vtu) are the step ids; otherwise
+        # (250.1.vtu, ...) the steps are 0, 1, ... in that order
+        if all(v == int(v) for v in vals):
+            self.steps = [int(v) for v in vals]
+        else:
+            self.steps = list(range(len(vals)))
+        self.values = dict(zip(self.steps, vals))
+        self.files = dict(zip(self.steps, files))
         self.fields = tuple(fields)
         first = _read_vtu(self.files[self.steps[0]], self.fields, mesh=True)
         self.coords, self.cells = first["points"], first["cells"]
@@ -1071,6 +1083,8 @@ def main(argv=None):
         if cells is not None:
             g["cells"] = cells
         h["steps"] = np.asarray(steps)
+        if args.vtu is not None:
+            h["step_value"] = np.asarray([reader.values[s] for s in steps], dtype=np.float64)
         if codes is not None:
             h["class_code"] = np.array(["%g" % cde for cde in codes] + ["other"], dtype="S")
         for i, s in enumerate(steps):

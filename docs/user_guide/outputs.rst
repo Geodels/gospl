@@ -355,6 +355,47 @@ For a global run the nodes already lie on a sphere of radius ~6 378 137 m, so a
 Re-colour the warped surface by any output field to inspect topography,
 drainage, ice or sediment in 3-D.
 
+.. _outputs_vtu:
+
+Merged VTK files for other software (``gospl-vtu``)
+---------------------------------------------------
+
+goSPL writes each output as one HDF5 file per MPI process plus an XDMF wrapper,
+which ParaView reads but other programs often do not. ``gospl-vtu`` reassembles
+the partitioned outputs on the input mesh and writes **one self-contained
+``.vtu`` file per output step**: the vertices of the ``npdata`` mesh in their
+order, its triangles, every surface field as point data (multi-column fields as
+multi-component arrays), and the model time (``TimeValue`` field data). It also
+writes a ``.pvd`` collection that ParaView opens as a time series. The files are
+read by ParaView, VTK, meshio and PyVista, and by
+``gospl-provenance --vtu`` (:ref:`provenance <provenance>`), which makes them a
+convenient way to hand a run to a colleague or to another program::
+
+    # every field of every output, named gospl_0000.vtu, gospl_0001.vtu, ...
+    gospl-vtu --mesh input/mesh.npz --h5dir myrun/h5 --outdir myrun_vtu
+
+    # two fields, files named by the model time in Myr (250.vtu, 250.1.vtu, ...)
+    gospl-vtu --mesh input/mesh.npz --h5dir myrun/h5 --fields elev erodep \
+        --name "{myr:g}.vtu" --outdir myrun_vtu
+
+Options:
+
+- ``--mesh``: the run's input mesh ``.npz`` (``--vkey``/``--ckey`` if its arrays
+  are not ``v``/``c``); ``--h5dir``: the run's ``h5/`` folder (any number of
+  MPI processes); ``--file-base`` if the outputs are not named ``gospl``.
+- ``--steps``: output steps, ``a:b`` or a comma list (default all).
+- ``--fields``: the fields to write (default every per-node field).
+- ``--name``: the file-name pattern, with ``{step}`` (output number),
+  ``{time}`` (model time, years) and ``{myr}`` (model time, Myr), e.g.
+  ``"{myr:g}.vtu"`` or ``"run_{step:04d}.vtu"``; the time comes from the run's
+  ``xmf/`` folder, next to ``h5/``.
+- ``--float32``: single-precision fields, half the size (double by default).
+- ``--pvd``: the name of the collection (default ``gospl.pvd``).
+
+Each file holds the whole mesh: on a 473,582-node global mesh with 34 fields, a
+file is about 90 MB in double precision (half with ``--float32``) and takes a
+few seconds to write.
+
 Gridded export for PyGMT / ArcGIS (basins, χ, river profiles)
 -------------------------------------------------------------
 

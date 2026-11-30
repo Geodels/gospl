@@ -37,6 +37,17 @@ Regular-grid NetCDF + river profiles — ``gospl-grid``
 .. autofunction:: analyse.gridexport.plot_basin_map
 
 
+Merged VTK files: ``gospl-vtu``
+-------------------------------
+
+.. automodule:: analyse.vtuexport
+
+.. rubric:: Functions
+
+.. autofunction:: analyse.vtuexport.export_vtu
+.. autofunction:: analyse.vtuexport.write_vtu
+
+
 Output and run-summary inspection — ``gospl-inspect``
 -----------------------------------------------------
 
@@ -119,7 +130,7 @@ Sediment provenance — ``gospl-provenance``
     :members:
 
 .. autoclass:: analyse.provenance.VtuOutput
-   :members:
+   :members: field
 
 .. autoclass:: analyse.provenance.GosplOutput
     :members:

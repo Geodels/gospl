@@ -163,11 +163,13 @@ instead of ``--source``::
 
 **A run given as .vtu files.** When the run is available as merged VTK files
 (one ``.vtu`` per output on the same mesh, for example ``250.vtu`` ...
-``1000.vtu``), give them with ``--vtu`` instead of ``--mesh-npz``/``--cells``/
-``--h5dir``: the mesh (points and triangles) comes from the first file, ``elev``
+``1000.vtu``, written from a goSPL run by ``gospl-vtu``, :ref:`outputs_vtu`),
+give them with ``--vtu`` instead of ``--mesh-npz``/``--cells``/``--h5dir``: the mesh (points and triangles) comes from the first file, ``elev``
 and ``erodep`` from each, and the steps are numbered from the file names (not
-alphabetically: ``1000.vtu`` comes after ``999.vtu``). Only those two arrays are
-read from each file. With the maps stored as an array of the same files::
+alphabetically: ``1000.vtu`` comes after ``999.vtu``; names with decimals such
+as ``250.1.vtu`` are ordered by their value and numbered 0, 1, ..., the values
+kept in the output as ``step_value``). Only those two arrays are read from each
+file, and the results are identical to those from the HDF5 outputs. With the maps stored as an array of the same files::
 
     gospl-provenance --vtu "run/*.vtu" --maps "run/*.vtu" --map-var geology \
         --grid 0.25 --out-prefix prov/rocks

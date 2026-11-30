@@ -84,6 +84,7 @@ gospl-catchment = "gospl.analyse.catchment:main"
 gospl-section = "gospl.analyse.stratasection:main"
 gospl-ela = "gospl.tools.ela_from_temperature:main"
 gospl-inspect = "gospl.analyse.runinspect:main"
+gospl-vtu = "gospl.analyse.vtuexport:main"
 
 [tool.pytest.ini_options]
 # Per-test hang backstop (pytest-timeout; ignored with a warning when the plugin

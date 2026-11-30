@@ -20,7 +20,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # classes documented with :members: (whole classes) or not model mixins
-SKIP_CLASSES = {"_IndentWriter", "GridBuilder", "ProvenanceTracker", "GosplOutput",
+SKIP_CLASSES = {"_IndentWriter", "GridBuilder", "ProvenanceTracker", "GosplOutput", "VtuOutput",
                 "Output", "Profiler", "RunSummary"}
 SKIP_METHODS = {"_phase"}
 
