@@ -218,15 +218,29 @@ maps and ``end`` N (the first is skipped). Maps are matched to steps by their
 order: by the number in their names when they all have one (``geol_250.nc``
 ... ``geol_1000.nc``), alphabetically otherwise.
 
-**NetCDF grids.** ``--grid SPACING`` (degrees for a global mesh) also writes
-``<prefix>_grids/provenance_<s>.nc`` per step on a regular grid built with the
-``gospl-grid`` machinery (:func:`~gospl.analyse.provenance.grid_provenance`):
-``rock``, ``dominant`` and ``step_dominant`` from the nearest node (classes),
-``distance`` and ``deposit`` interpolated in the triangles, and the shares
-``fractions``/``step_fractions`` (dimension ``class``, with the ``class_code``
-coordinate) interpolated and renormalised to sum to one, NaN where there is no
-deposit. ``--grid-latlim`` crops the polar rows. ``--cells`` must come from the
-same file as ``--mesh-npz``.
+**NetCDF grids.** ``--grid SPACING`` (degrees for a global mesh, e.g. ``--grid
+0.25``) also writes ``<prefix>_grids/provenance_<s>.nc`` per step on a regular
+grid built with the ``gospl-grid`` machinery
+(:func:`~gospl.analyse.provenance.grid_provenance`), in longitude/latitude for a
+global mesh and in the mesh x/y otherwise:
+
+=================== ================= ======================================================= ==================================================
+variable            dimensions        content                                                 gridding
+=================== ================= ======================================================= ==================================================
+``rock``            lat, lon          rock class of the map used for the interval             nearest mesh node (classes are never interpolated)
+``dominant``        lat, lon          main source class of all the deposit so far (-1: none)  nearest mesh node
+``step_dominant``   lat, lon          main source class of the interval's deposit (-1: none)  nearest mesh node
+``fractions``       class, lat, lon   share of each source class in all the deposit so far    interpolated, renormalised to sum to 1, NaN without deposit
+``step_fractions``  class, lat, lon   the same for the interval's deposit                     as ``fractions``
+``distance``        lat, lon          mean transport distance of the deposit (m)              interpolated in the triangles
+``deposit``         lat, lon          cumulative deposited thickness (m)                      interpolated in the triangles
+=================== ================= ======================================================= ==================================================
+
+The ``class`` dimension carries a ``class_code`` coordinate with the rock codes
+of the maps (``<prefix>_classes.txt``), so in xarray the share of code 120 is
+``ds.fractions.where(ds.class_code == "120", drop=True)``. ``--grid-latlim``
+crops the polar rows (default 89.9). With ``--vtu`` the triangles come from the
+``.vtu`` files; with ``--mesh-npz``, ``--cells`` must come from the same file.
 
 In Python, the same loop::
 
