@@ -1,0 +1,44 @@
+#!/bin/bash
+###############################################################################
+# NCI Gadi: the 3-D spherical-shell ASPECT run with goSPL on its surface.
+#
+#   qsub -v ASPECT=$HOME/aspect/build/aspect,GOSPL_VENV=$HOME/envi_gospl/bin/activate run_gadi.pbs
+#
+# ASPECT built with ASPECT_WITH_PYTHON=ON against the goSPL venv's Python, and
+# libgospl.so built in contrib/aspect (contrib/aspect/README.md, "Building and
+# running on NCI Gadi"). PRJ is a placeholder: edit the #PBS -P and storage
+# lines, or pass -P and -l storage to qsub.
+###############################################################################
+#PBS -P PRJ
+#PBS -q normal
+#PBS -l ncpus=96
+#PBS -l mem=380GB
+#PBS -l walltime=04:00:00
+#PBS -l storage=gdata/PRJ+scratch/PRJ
+#PBS -l wd
+#PBS -j oe
+#PBS -N gospl_aspect_shell
+
+set -euo pipefail
+
+# One thread per MPI rank; ignore ~/.local site-packages
+export OMP_NUM_THREADS=1
+export OPENBLAS_NUM_THREADS=1
+export MKL_NUM_THREADS=1
+export PYTHONNOUSERSITE=1
+
+# The modules ASPECT, the plugin and goSPL were built with
+module load intel-mpi/2021.13.0 hdf5/1.12.1p petsc/3.21.3 netcdf/4.9.2p intel-mkl/2023.2.0 python3/3.11.7
+export PYTHONPATH=$PETSC_BASE/lib/mpich/Intel:${PYTHONPATH:-}
+
+# The goSPL virtual environment: ASPECT's embedded Python finds goSPL in it
+source "${GOSPL_VENV:-$HOME/envi_gospl/bin/activate}"
+ASPECT="${ASPECT:-$HOME/aspect/build/aspect}"
+
+# goSPL's global mesh (once)
+[ -f globe_mesh.npz ] || python3 make_mesh.py
+
+# 96 ASPECT ranks; goSPL runs on the first 4 of them (MPI ranks for goSPL)
+mpirun -np "$PBS_NCPUS" "$ASPECT" shell_3d.prm
+
+deactivate

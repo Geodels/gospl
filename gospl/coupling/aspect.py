@@ -80,7 +80,7 @@ __all__ = ["configure", "initialize", "set_mesh_information", "get_grid_x",
 
 _DEFAULTS = dict(input=None, datum=0.0, xy_offset=(0.0, 0.0), outer_radius=None,
                  smoothing=None, time_offset=0.0, profile_axis="x",
-                 profile_spacing=None, verbose=False)
+                 profile_spacing=None, verbose=False, fields_hook=None)
 _cfg = dict(_DEFAULTS)
 _st = None
 
@@ -99,6 +99,13 @@ def configure(**options):
     :arg profile_spacing: 2-D box: spacing of the profile points (m;
         default the mean goSPL node spacing)
     :arg verbose: goSPL verbose output and a line per coupling step
+    :arg fields_hook: ``f(model, fields)``, called at each ASPECT step before
+        goSPL runs, with ``fields`` a dict of ASPECT's other solution fields on
+        goSPL's local nodes (``pressure``, ``temperature``, each compositional
+        field by name, and the ``List of additional ASPECT quantities`` of the
+        parameter file, e.g. ``strain rate``): to set goSPL parameters from
+        them, e.g. ``model.sedfacVal`` (the erodibility factor; the goSPL
+        input then has no ``sedfactor`` block, whose maps would replace it)
     """
     bad = set(options) - set(_DEFAULTS)
     if bad:
@@ -219,6 +226,24 @@ class _State(object):
         up = np.einsum("ij,ij->i", v, self.unit)
         hd = (v - up[:, None] * self.unit) * (self.Rg / self.Ra)
         return up, hd
+
+    def fields(self, solution):
+        """ASPECT's solution fields other than the velocity, on this rank's
+        local nodes (profile: interpolated along the profile). Collective."""
+        skip = ("x velocity", "y velocity", "z velocity")
+        names = sorted(k for k in solution if k not in skip)
+        out = {}
+        if self.geom == "profile":
+            vals = None
+            if self.comm.Get_rank() == 0:
+                vals = {k: np.asarray(solution[k], dtype=np.float64) for k in names}
+            vals = self.comm.bcast(vals, root=0)
+            for k in names:
+                out[k] = np.interp(self.u, self.centres, vals[k])
+            return out
+        for k in names:
+            out[k] = self.model.localFromOwned(np.asarray(solution[k], dtype=np.float64))
+        return out
 
     def whole(self, f_local):
         """Whole-mesh array (input order, on every rank) from local values
@@ -385,6 +410,8 @@ def update_until(solution, aux):
     h0 = m.getField("elev")
     t0 = m.tNow
     if nstep >= 1:
+        if _cfg["fields_hook"] is not None:
+            _cfg["fields_hook"](m, st.fields(solution))
         up, hd = st.rates(solution)
         target = m.tNow
         for _ in range(nstep):

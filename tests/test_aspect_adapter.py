@@ -437,3 +437,78 @@ np.savez("res.npz", d=d)
     d = np.load(tmp_path / "res.npz")["d"]
     assert d.min() < -20.0                        # the axis subsided (~1 mm/yr for 50 kyr)
     assert (tmp_path / "out" / "gospl_checkpoints" / "2" / "gospl_state.json").exists()
+
+
+def test_fields_hook_receives_aspect_fields(tmp_path):
+    """`configure(fields_hook=f)`: at each ASPECT step `f(model, fields)` gets
+    ASPECT's other solution fields on goSPL's local nodes (pressure,
+    temperature, and here the `strain rate` of `List of additional ASPECT
+    quantities`), exactly the values ASPECT sent at the owned nodes, before
+    goSPL runs; it can set goSPL parameters (the erodibility factor here)."""
+    _flat(tmp_path)
+    (tmp_path / "gospl_surface.py").write_text('''
+import numpy as np
+from gospl.coupling.aspect import *
+
+def hook(model, fields):
+    sr = fields["strain rate"]
+    model.sedfacVal = 1.0 + sr / 1.0e-15        # more erodible where it deforms
+    x = model.lcoords[:, 0] + 2000.0
+    np.savez("hook.npz", keys=np.array(sorted(fields)), sr=sr,
+             expected=1.0e-15 * (1.0 + x / 2.0e4), fac=model.sedfacVal)
+
+configure(input="flat_advect.yml", xy_offset=(2000.0, 2000.0), fields_hook=hook)
+''')
+    (tmp_path / "drive.py").write_text(r"""
+import numpy as np
+from gospl.coupling import mock_aspect as ma
+Y = ma.YEAR
+def vel(p, t):
+    v = np.zeros((len(p), 3)); v[:, 2] = 1.0e-3 / Y; return v
+times = np.array([0.0, 5000.0]) * Y
+ma.run("gospl_surface.py", vel, times, ma.box_surface(2000, 18000, 2000, 18000, 9, 9, 30e3),
+       dim=3, fields={"strain rate": lambda p, t: 1.0e-15 * (1.0 + p[:, 0] / 2.0e4)})
+""")
+    r = subprocess.run([sys.executable, "drive.py"], cwd=tmp_path, capture_output=True, text=True,
+                       timeout=600)
+    assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
+    d = np.load(tmp_path / "hook.npz")
+    assert set(d["keys"]) == {"pressure", "temperature", "strain rate"}
+    np.testing.assert_allclose(d["sr"], d["expected"], rtol=1e-12)
+    np.testing.assert_allclose(d["fac"], 1.0 + d["expected"] / 1.0e-15, rtol=1e-12)
+
+
+def test_contrib_aspect_shell_example(tmp_path):
+    """The goSPL side of contrib/aspect/examples/shell_3d (3-D spherical
+    shell, global goSPL mesh, the strain-rate erodibility hook) runs through
+    the mock ASPECT with a plume-like radial velocity and a slow rotation
+    (coarser mesh than the example's, for time)."""
+    ex = Path(__file__).resolve().parents[1] / "contrib" / "aspect" / "examples" / "shell_3d"
+    for f in ("make_mesh.py", "gospl_globe.yml", "gospl_surface.py"):
+        shutil.copy(ex / f, tmp_path / f)
+    subprocess.run([sys.executable, "make_mesh.py", "4000"], cwd=tmp_path, check=True,
+                   capture_output=True)
+    (tmp_path / "drive.py").write_text(r"""
+import numpy as np
+from gospl.coupling import mock_aspect as ma
+import gospl.coupling.aspect as A
+Y = ma.YEAR
+W = np.array([0.0, 0.0, 1.0e-9])
+def vel(p, t):
+    r = np.linalg.norm(p, axis=1)[:, None]; n = p / r
+    lon = np.arctan2(p[:, 1], p[:, 0]); colat = np.arccos(n[:, 2])
+    vr = 0.02 * np.sin(4 * lon) * np.sin(3 * colat)
+    return (np.cross(W, p) + vr[:, None] * n) / Y
+sr = lambda p, t: 1.0e-15 * np.abs(np.cos(4 * np.arctan2(p[:, 1], p[:, 0])))
+res = ma.run("gospl_surface.py", vel, np.array([0, 1e5, 2e5]) * Y, ma.sphere_surface(800, 6336e3),
+             dim=3, spherical=True, fields={"strain rate": sr}, finalize=False)
+fac = A.get_model().sedfacVal
+np.savez("res.npz", d=res["displacement"], fac=fac)
+A.finalize()
+""")
+    r = subprocess.run([sys.executable, "drive.py"], cwd=tmp_path, capture_output=True, text=True,
+                       timeout=900)
+    assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
+    d = np.load(tmp_path / "res.npz")
+    assert d["d"].max() > 1000.0 and d["d"].min() < -1000.0      # plumes up, downwellings down
+    assert d["fac"].min() >= 1.0 and d["fac"].max() > 2.5          # the hook set the erodibility

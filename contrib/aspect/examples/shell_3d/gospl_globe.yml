@@ -1,0 +1,39 @@
+name: goSPL surface of the 3-D spherical-shell ASPECT example
+
+# A global mesh (make_mesh.py). ASPECT's surface velocity drives the radial
+# uplift and the horizontal motion (plate interpolation with remaps); goSPL's
+# erosion and deposition move ASPECT's top boundary. Flexure stays off: ASPECT
+# carries the load. No `sedfactor` block: gospl_surface.py sets the
+# erodibility factor from ASPECT's strain rate.
+
+domain:
+    npdata: ['globe_mesh','v','c','z']
+    flowdir: 5
+    seadepo: True
+    advect: 'interp'
+    interp_remap: 1.
+
+time:
+    start: 0.
+    end: 2.e6        # at least ASPECT's end time
+    tout: 2.e5
+    dt: 2.e4         # a fifth of ASPECT's steps (Maximum time step 100 kyr)
+
+spl:
+    K: 1.e-6
+    d: 0.
+    m: 0.5
+
+diffusion:
+    hillslopeKa: 0.02
+    hillslopeKm: 0.2
+
+sea:
+    position: 0.
+
+climate:
+  - start: 0.
+    uniform: 1.
+
+output:
+    dir: 'gospl_globe'

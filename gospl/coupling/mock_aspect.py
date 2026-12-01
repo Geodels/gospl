@@ -70,7 +70,7 @@ def sphere_surface(n, radius):
 
 def run(script, velocity, times, surface, dim=3, spherical=False, n_ranks=1,
         module=None, finalize=True, world=None, on_step=None, checkpoint_at=None,
-        resume=None, checkpoint_dir="gospl_checkpoints"):
+        resume=None, checkpoint_dir="gospl_checkpoints", fields=None):
     """
     Drive the module through ASPECT's calls.
 
@@ -94,6 +94,10 @@ def run(script, velocity, times, surface, dim=3, spherical=False, n_ranks=1,
     :arg resume: a checkpoint ID to restart from, as ASPECT does:
         ``initialize``, ``load_model_grid``, then the evaluation points; the
         surface comes from the checkpoint and the steps continue after it
+    :arg fields: other solution fields to send, ``{name: f(points, t)}`` (e.g.
+        ``{"strain rate": ...}`` for ``List of additional ASPECT quantities``,
+        or a compositional field by its name); pressure and temperature are
+        sent as zeros unless given here
     :arg checkpoint_dir: the checkpoint folder the plugin passes to the
         module (``<ASPECT output>/gospl_checkpoints/`` with the ``gospl``
         plugin, ``landlab_checkpoints/`` with ``landlab``)
@@ -170,6 +174,9 @@ def run(script, velocity, times, surface, dim=3, spherical=False, n_ranks=1,
             solution = {n: np.ascontiguousarray(v[:, i]) for i, n in enumerate(names)}
             solution["pressure"] = np.zeros(len(pts))
             solution["temperature"] = np.zeros(len(pts))
+            for name, f in (fields or {}).items():
+                solution[name] = (np.asarray(f(pts, t), dtype=np.float64).reshape(len(pts))
+                                  if len(pts) else np.zeros(0))
             aux = {"ASPECT dimension": dim, "ASPECT model time": float(t),
                    "ASPECT timestep size": dt, "ASPECT timestep number": float(k),
                    "ASPECT output directory": "./"}

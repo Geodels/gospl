@@ -169,6 +169,9 @@ and the ASPECT parameter file selects the plugin:
      - goSPL time minus ASPECT time (years)
    * - ``verbose``
      - goSPL's verbose output and a line per coupling step
+   * - ``fields_hook``
+     - ``f(model, fields)``, called at each ASPECT step before goSPL runs with
+       ASPECT's other fields on goSPL's nodes (see *ASPECT's other fields*)
 
 - **Geometries**: a 3-D box on a flat goSPL mesh, a 3-D spherical shell (or
   chunk) on a global goSPL mesh (the horizontal velocity scaled to goSPL's
@@ -185,6 +188,32 @@ and the ASPECT parameter file selects the plugin:
   top``, model ``mesh deformation``), as with the FastScape plugin.
 - **Outputs**: goSPL writes its own outputs (its ``tout``) in its output
   folder; ASPECT's visualisation shows its deformed surface.
+
+ASPECT's other fields
+^^^^^^^^^^^^^^^^^^^^^
+
+``List of additional ASPECT quantities`` is set in the **ASPECT parameter
+file** (subsection ``Mesh deformation / goSPL``, e.g. ``= strain rate``), not
+in the script. Each step, ASPECT sends goSPL the velocity, pressure,
+temperature, every compositional field (by its name) and these additional
+quantities at goSPL's nodes. goSPL uses the velocity; to use the other fields,
+give ``configure`` a hook, called at each ASPECT step before goSPL runs, with
+the fields on goSPL's local nodes:
+
+.. code-block:: python
+
+    import numpy as np
+    from gospl.coupling.aspect import *
+
+    def erodibility_from_strain_rate(model, fields):
+        sr = fields["strain rate"]                       # 1/s
+        model.sedfacVal = 1.0 + 2.0 * np.clip(sr / 1.0e-15, 0.0, 1.0)
+
+    configure(input="gospl.yml", fields_hook=erodibility_from_strain_rate)
+
+``model.sedfacVal`` multiplies goSPL's erodibility ``K`` node by node (leave
+the ``sedfactor`` block out of the goSPL input: its maps would replace it at
+every step). A rock-type compositional field can set it the same way.
 
 Time steps
 ^^^^^^^^^^
@@ -233,18 +262,109 @@ in ``<ASPECT output>/gospl_checkpoints/<id>/``; when ASPECT restarts from it,
 goSPL continues from the same time (same goSPL input; the number of goSPL
 ranks may change).
 
-Example
-^^^^^^^
+Examples
+^^^^^^^^
 
-``contrib/aspect/examples/rift_2d``: ASPECT's 2-D rift test (a 200 km x
-100 km lithosphere extending at 1 cm/yr) with goSPL on a 200 km x 20 km strip
-along the profile:
+Both are in ``contrib/aspect/examples`` in the goSPL repository:
 
-.. code-block:: bash
+- ``rift_2d``: ASPECT's 2-D rift test (a 200 km x 100 km lithosphere
+  extending at 1 cm/yr) with goSPL on a 200 km x 20 km strip along the
+  profile, on 1 rank:
 
-    cd contrib/aspect/examples/rift_2d
-    python make_mesh.py               # rift_mesh.npz, goSPL's strip
-    mpirun -n 4 aspect rift_2d.prm    # libgospl.so built in contrib/aspect
+  .. code-block:: bash
+
+      cd contrib/aspect/examples/rift_2d
+      python make_mesh.py               # rift_mesh.npz, goSPL's strip
+      mpirun -n 4 aspect rift_2d.prm    # libgospl.so built in contrib/aspect
+
+- ``shell_3d``: whole-mantle convection in a 3-D spherical shell (3481 to
+  6336 km; plumes and downwellings from a degree 3-4 temperature
+  perturbation) with goSPL on a global mesh (40,962 nodes, about 110 km) on 4
+  ranks, and the strain-rate erodibility hook above. A cluster run, 96 ranks
+  (``run_gadi.pbs``, below):
+
+  .. code-block:: bash
+
+      cd contrib/aspect/examples/shell_3d
+      python make_mesh.py               # globe_mesh.npz
+      mpirun -n 96 aspect shell_3d.prm
+
+Running on NCI Gadi
+^^^^^^^^^^^^^^^^^^^
+
+.. warning::
+
+    An outline, not yet tried on Gadi: module versions and paths may need
+    adjusting (``module avail``).
+
+The one constraint that matters is **one PETSc per process**. goSPL's
+petsc4py comes from Gadi's ``petsc/3.21.3`` module, so build deal.II
+**without PETSc** (Trilinos and p4est for ASPECT's solvers); otherwise deal.II
+must use that same PETSc module.
+
+1. **goSPL's virtual environment**, as in :ref:`installHPC.branch`, with a
+   goSPL that has ``gospl.coupling`` and the plugin. Keep it activated for
+   the next steps: ASPECT is configured with this Python.
+
+   .. code-block:: bash
+
+       module load intel-mpi/2021.13.0 hdf5/1.12.1p petsc/3.21.3 \
+                   netcdf/4.9.2p intel-mkl/2023.2.0 python3/3.11.7
+       export PYTHONPATH=$PETSC_BASE/lib/mpich/Intel:$PYTHONPATH PYTHONNOUSERSITE=1
+       source ~/envi_gospl/bin/activate
+
+2. **deal.II** with `candi <https://github.com/dealii/candi>`_ (a few hours;
+   in ``/g/data/PRJ`` or ``$HOME``). ASPECT requires **deal.II 9.6.0 or newer
+   built with p4est, Trilinos and SUNDIALS** (its ``CMakeLists.txt``) and does
+   not need PETSc: keep ``p4est``, ``trilinos`` and ``sundials`` in the package
+   list of ``candi.cfg`` and remove ``petsc`` (and ``slepc``). Load a C++17
+   compiler and CMake first (a recent ``gcc`` and ``cmake`` module; ``module
+   avail gcc cmake``), and use Intel MPI's compiler wrappers:
+
+   .. code-block:: bash
+
+       git clone https://github.com/dealii/candi.git && cd candi
+       CC=mpicc CXX=mpicxx FC=mpif90 ./candi.sh -j 8 --prefix=$HOME/dealii-candi
+
+3. **ASPECT** with Python, against that deal.II and the venv's Python:
+
+   .. code-block:: bash
+
+       git clone https://github.com/geodynamics/aspect.git
+       mkdir aspect/build && cd aspect/build
+       cmake -D DEAL_II_DIR=$HOME/dealii-candi/deal.II-<version> \
+             -D ASPECT_WITH_PYTHON=ON -D Python3_EXECUTABLE=$(which python3) ..
+       make -j 8                         # ./aspect
+
+4. **The plugin**, against that ASPECT:
+
+   .. code-block:: bash
+
+       cd <gospl clone>/contrib/aspect
+       cmake -D Aspect_DIR=$HOME/aspect/build -D Python3_EXECUTABLE=$(which python3) .
+       make                              # libgospl.so
+
+5. **Check** on the login node with the 2-D rift (small): ``cd
+   examples/rift_2d && python make_mesh.py && mpirun -n 4
+   $HOME/aspect/build/aspect rift_2d.prm``, a few ASPECT steps then stop it:
+   goSPL prints its initialisation and ``gospl_rift/`` gets outputs.
+
+6. **Run** the global example as a job (edit the project code in the
+   script):
+
+   .. code-block:: bash
+
+       cd examples/shell_3d
+       qsub -v ASPECT=$HOME/aspect/build/aspect,GOSPL_VENV=$HOME/envi_gospl/bin/activate run_gadi.pbs
+
+   The job loads the same modules, activates the venv (ASPECT's embedded
+   Python finds goSPL through ``VIRTUAL_ENV``), builds the goSPL mesh if
+   needed and runs ``mpirun -np $PBS_NCPUS aspect shell_3d.prm``: 96 ASPECT
+   ranks, goSPL on the first 4 (``MPI ranks for goSPL``). ASPECT writes to
+   ``output-shell-3d/`` (its checkpoints, and goSPL's in
+   ``output-shell-3d/gospl_checkpoints/``), goSPL to ``gospl_globe/``. To
+   restart, set ``set Resume computation = true`` in ``shell_3d.prm`` and
+   submit again.
 
 Testing without ASPECT
 ^^^^^^^^^^^^^^^^^^^^^^
@@ -267,6 +387,9 @@ number of ranks:
     times = np.linspace(0.0, 1.0e5, 21) * ma.YEAR
     surface = ma.box_surface(0.0, 100.0e3, 0.0, 100.0e3, 26, 26, top=660.0e3)
     res = ma.run("gospl_surface.py", velocity, times, surface, dim=3)
+
+``fields={"strain rate": f}`` sends other fields (``f(points, t)``), for a
+hook; ``n_ranks`` runs the module on several ranks of the job (``mpirun``).
 
 ASPECT's ``landlab`` plugin, which the ``gospl`` plugin is adapted from, can
 load the same script too (``top: landlab``, ASPECT built with
