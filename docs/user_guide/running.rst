@@ -238,10 +238,7 @@ and select it in the ASPECT parameter file:
 - goSPL is the master of the topography: ASPECT's initial surface is goSPL's
   initial elevation minus ``datum``. goSPL's flexure must be off; horizontal
   motion needs ``advect`` in the goSPL input. goSPL writes its own outputs.
-- Time: goSPL time = ASPECT time + ``time_offset``; each ASPECT step runs the
-  whole goSPL steps that fit in it and leaves the rest to the next one (choose
-  goSPL's ``dt`` a few times smaller than ASPECT's steps); goSPL's end time
-  should not be before ASPECT's.
+- Time: see *Time steps* below.
 - ASPECT gives each of its surface nodes the change at the nearest goSPL node.
   With a goSPL mesh much finer than ASPECT's surface, set ``smoothing`` (m,
   about ASPECT's surface spacing).
@@ -254,6 +251,37 @@ and select it in the ASPECT parameter file:
   (:ref:`running_restart`) in ASPECT's ``landlab_checkpoints/<id>/``; when
   ASPECT restarts from it, goSPL continues from the same time (same goSPL
   input; the number of goSPL ranks may change).
+
+**Time steps.** ASPECT and goSPL do not exchange time steps: ASPECT's step
+changes with its CFL condition (often 1 to 100 kyr in lithosphere models, and
+from one step to the next), goSPL keeps the fixed ``dt`` of its input. At each
+ASPECT step:
+
+1. ASPECT calls ``update_until`` with its model time (the end of the step it
+   computes, in seconds) and its step size;
+2. the adapter converts the time to goSPL's clock: ``t = time / year +
+   time_offset`` (ASPECT's year of 365.2425 days);
+3. it runs the whole goSPL steps that fit before ``t``: ``n = floor((t -
+   tNow) / dt)`` (stopping at goSPL's end time), with ASPECT's surface
+   velocity of this call as the uplift and horizontal motion of all of them;
+4. it returns the change of the topography over these ``n`` steps (m), which
+   ASPECT divides by its own step to get the velocity of its surface.
+
+The rest of the interval is done at the next call: goSPL's clock lags ASPECT's
+by less than one goSPL step, and over many steps nothing is lost (after every
+ASPECT step, ASPECT's surface equals goSPL's elevation, tested with the
+mock). ASPECT's step 0 has no length: goSPL runs no step. For example, with
+goSPL's ``dt = 2.5`` kyr and ASPECT steps ending at 1.7, 4.8, 7.1 and 10 kyr,
+goSPL runs 0, 1, 1 and 2 steps and reaches 0, 2.5, 5 and 10 kyr. Hence:
+
+- choose goSPL's ``dt`` a few times smaller than ASPECT's typical step (the
+  FastScape plugin uses 5 sub-steps by default): with ASPECT steps shorter than
+  goSPL's ``dt``, some ASPECT steps get no change and a later one a whole goSPL
+  step, so ASPECT's surface moves in jumps;
+- cap ASPECT's steps (``Maximum time step``) when they could grow to many
+  goSPL steps: within one ASPECT step goSPL uses the same velocity throughout;
+- goSPL's end time should not be before ASPECT's; goSPL never changes ASPECT's
+  step.
 
 Without ASPECT, ``gospl.coupling.mock_aspect`` drives the same module through
 ASPECT's calls (velocity given as a function, ASPECT's surface as a set of

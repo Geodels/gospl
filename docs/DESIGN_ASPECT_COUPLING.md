@@ -149,19 +149,65 @@ smoothing length, options below).
 
 ### 2.3 Time steps
 
-ASPECT's step changes with its CFL condition; goSPL's `dt` is fixed in its
-input. Two options:
+ASPECT's step changes with its CFL condition (`CFL number` x cell size /
+velocity, capped by `Maximum time step`; often 1 to 100 kyr in lithosphere
+models, and different at every step); goSPL's `dt` is fixed in its input. The
+two codes do not exchange time steps: ASPECT passes its model time (the end
+of the step it computes, `aux["ASPECT model time"]`, s) and its step size;
+goSPL never changes ASPECT's step.
 
-- **(a) Whole goSPL steps, remainder carried (first version).** `advance`
-  runs the steps that fit before `t_aspect`; the rest of the interval is
-  done at the next call. The returned `dh` lags by less than one goSPL step;
-  over many steps nothing is lost. Choose goSPL's `dt` a few times smaller
-  than ASPECT's typical step (FastScape: 5 sub-steps by default).
-- **(b) goSPL steps fitted to each interval**, `dt = dt_aspect / n`. Exact
-  in time, but every cached operator that contains `dt` must notice the
-  change. Only the advection checks it now (`_advDt`); the hillslope, marine,
-  soil and flexure caches must be audited first. Later, if (a) shows a
-  measurable lag effect.
+**What is implemented, (a) whole goSPL steps with the remainder carried.**
+`update_until` converts ASPECT's time to goSPL's clock (`t = time / year +
+time_offset`, `year` = 365.2425 days), runs the whole goSPL steps that fit
+before it, `n = floor((t - tNow) / dt)` (`advance` to `tNow + n dt`, stopping
+at goSPL's end time), with ASPECT's surface velocity of this call as the
+uplift and horizontal rates of all `n` steps, and returns the change over
+them. ASPECT divides it by its own step. The rest of the interval is done at
+the next call: goSPL's clock lags ASPECT's by less than one goSPL step, and
+the sum of the returned changes is goSPL's whole change (after every ASPECT
+step, ASPECT's surface equals goSPL's elevation:
+`test_box_coupling_equals_gospl_alone`). Example: `dt = 2.5` kyr and ASPECT
+steps ending at 1.7, 4.8, 7.1, 10 kyr give 0, 1, 1, 2 goSPL steps (goSPL at
+0, 2.5, 5, 10 kyr). Choose goSPL's `dt` a few times smaller than ASPECT's
+typical step and cap ASPECT's step.
+
+**What fitting goSPL's step to each interval, (b), would add.** goSPL would
+run `n = ceil(dt_aspect / dt_max)` steps of `dt_aspect / n` (as the FastScape
+plugin does), ending exactly at ASPECT's time at every call:
+
+- *no lag*: the change returned for an ASPECT step is the change over that
+  step, so the velocity of ASPECT's surface is the actual rate of that step.
+  With (a) it is `n dt / dt_aspect` times the rate, `n` switching between
+  neighbouring integers: under a uniform uplift `U`, ASPECT's surface moves at
+  between 0.8 U and 1.2 U from one step to the next when ASPECT's step is
+  about 5 goSPL steps (and at 0 or 2 U when the steps are comparable). The
+  topography itself is right to within one goSPL step's change, and the
+  long-term motion is exact: the difference is a step-to-step fluctuation of
+  the surface velocity and of the load ASPECT sees, of relative size `dt /
+  dt_aspect`;
+- *the velocity of each ASPECT step acts over that step only* (with (a) part
+  of it acts in the next call's steps);
+- checkpoints and ASPECT's outputs at the same time as goSPL's state.
+
+What it costs:
+
+- every cached operator that contains `dt` is rebuilt at every ASPECT step
+  (the advection matrix, the linear hillslope and marine diffusion operators,
+  the soil and flexure set-ups ...), with their preconditioners: a real cost
+  per step where (a) reuses them;
+- an audit of those caches first: only the advection checks a change of `dt`
+  today (`_advDt`); a cache that does not would silently use the old `dt`;
+- goSPL's outputs, layers (`strat`), `flexure: interval` and
+  `marineRouteEvery` are defined in time or in steps: with a varying `dt`
+  outputs fall at the first step at or after each `tout`, and step counts
+  change meaning;
+- goSPL's accuracy then depends on ASPECT's step sequence.
+
+So (b) matters when ASPECT's steps are not much longer than goSPL's `dt`, or
+when the fluctuation of the surface velocity shows in ASPECT (stresses near
+the surface); with `dt` a fifth of ASPECT's step or less the gain is small.
+A cheap check before (b): run the coupled model with goSPL's `dt` halved; if
+the result does not change, (a) is enough.
 
 ### 2.4 Returning the change to ASPECT
 
