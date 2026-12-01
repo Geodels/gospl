@@ -1,0 +1,38 @@
+name: goSPL surface of the 2-D ASPECT rift example
+
+# A strip along ASPECT's 200 km profile (make_mesh.py). ASPECT's surface
+# velocity drives the uplift and the horizontal motion (advect); goSPL's
+# erosion and deposition move ASPECT's top boundary. Flexure stays off:
+# ASPECT carries the load.
+
+domain:
+    npdata: ['rift_mesh','v','c','z']
+    flowdir: 5
+    bc: 'wfwf'        # N and S edges of the strip are walls, E and W fixed outlets
+    seadepo: True
+    advect: 'upwind'
+
+time:
+    start: 0.
+    end: 1.e6         # at least ASPECT's end time
+    tout: 1.e5
+    dt: 5000.         # a few times below ASPECT's steps (Maximum time step 20 kyr)
+
+spl:
+    K: 1.e-5
+    d: 0.
+    m: 0.4
+
+diffusion:
+    hillslopeKa: 0.01
+    hillslopeKm: 0.5
+
+sea:
+    position: -200.
+
+climate:
+  - start: 0.
+    uniform: 1.
+
+output:
+    dir: 'gospl_rift'

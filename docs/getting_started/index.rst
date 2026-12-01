@@ -17,9 +17,11 @@ goSPL supports Python :mod:`3.11` and :mod:`3.12`.
 Installation instructions
 -------------------------
 
+.. include:: branch_install.inc
+
 The easiest way to start using goSPL is to install it from the pre-built
 ``geodels`` conda package or from its Docker image. Both approaches avoid
-building goSPL's Fortran/Cython extensions locally. Instructions for
+building goSPL's Fortran extension locally. Instructions for
 installing from source and deploying on HPC systems (NCI Gadi, Pawsey
 Setonix) are also provided.
 
@@ -76,7 +78,7 @@ Setonix) are also provided.
 
         Drop goSPL into a conda environment (or any env that already supplies
         MPI / PETSc / parallel HDF5) via ``pip install gospl``. No binary
-        wheel — the Fortran extension is compiled at install time.
+        wheel: the Fortran extension is compiled at install time.
 
         +++
 
@@ -112,7 +114,7 @@ Setonix) are also provided.
         **Install on HPC**
         ^^^
 
-        Deploy goSPL on NCI Gadi (PBS) or Pawsey Setonix (Slurm) — either
+        Deploy goSPL on NCI Gadi (PBS) or Pawsey Setonix (Slurm), either
         as a virtual-environment native install or inside a Singularity/
         Apptainer container.
 

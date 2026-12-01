@@ -2,7 +2,7 @@
 ###############################################################################
 # NCI Gadi: check a native (venv) goSPL install.
 #
-# Runs the regression-suite fixture tests/fixtures/minimal.yml (3766-node flat
+# Runs the regression-suite fixture tests/fixtures/minimal.yml (3766-node global
 # mesh, 10 steps, <1 s) on 4 MPI ranks in a scratch copy, then checks that
 # every rank wrote its output. Usage:
 #

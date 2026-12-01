@@ -256,11 +256,23 @@ if not _branch_name:                            # local build: the git branch
 if html_theme_options["switcher"]["version_match"] == "development" or _branch_name in ("dev", "latest"):
     doc_version = "development (dev branch, after %s)" % version
 elif _branch_name.startswith("feat"):
-    doc_version = "feature branch %s (based on %s)" % (
-        "feat/gravity-carbonates-karst" if _branch_name.startswith("feat-") else _branch_name, version)
+    # the branch name (Read the Docs' version name has dashes: `feat-...`)
+    doc_version = "feature branch %s (based on %s)" % (examples_ref, version)
 else:
     doc_version = version
 rst_epilog = globals().get("rst_epilog", "") + ".. |docversion| replace:: %s\n" % doc_version
+
+# Documentation of a branch with no conda/PyPI/Docker package (dev, a feature
+# branch): the Getting started pages show how to install that branch
+# (getting_started/branch_install.inc, `.. only:: branchdocs`); release docs do
+# not. |gospl_env| is the branch's environment.yml (AGENTS.md > "Docs of a
+# branch without packages").
+_branch_docs = (html_theme_options["switcher"]["version_match"] in ("development", "feature")
+                or _branch_name in ("dev", "latest") or _branch_name.startswith("feat"))
+if _branch_docs:
+    tags.add("branchdocs")  # noqa: F821  (Sphinx provides `tags` to conf.py)
+rst_epilog += (".. |gospl_env| replace:: https://raw.githubusercontent.com/Geodels/"
+               "gospl/%s/environment.yml\n" % examples_ref)
 
 if 'versionwarning' in tags:  # noqa: F821
     # Specific to docs.scipy.org deployment.

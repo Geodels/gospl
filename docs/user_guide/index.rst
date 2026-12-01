@@ -251,6 +251,31 @@ Running goSPL
             Learn more.
 
 
+Coupling with other models
+^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+.. grid:: 1
+    :padding: 3
+
+    .. grid-item-card::
+        :text-align: center
+
+        **goSPL driven by another code**
+        ^^^
+
+        The step-by-step Python API, goSPL on part of the MPI ranks, and the
+        coupling with ASPECT (one way through files, two ways with goSPL's
+        ASPECT plugin).
+
+        +++
+
+        .. button-ref:: coupling
+            :color: secondary
+            :click-parent:
+
+            Learn more.
+
+
 Model outputs
 ^^^^^^^^^^^^^
 
@@ -329,6 +354,7 @@ Performance on HPC
     optfile1
     optfile2
     running
+    coupling/index
     outputs
     reference/inputs
     reference/outputs_ref

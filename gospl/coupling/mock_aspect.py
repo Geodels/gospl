@@ -1,8 +1,8 @@
 """
 A stand-in for ASPECT that drives a surface-process module exactly as
-ASPECT's ``landlab`` mesh-deformation plugin does (``source/mesh_deformation/
-landlab.cc`` and ``parallel_unstructured_interface.cc``, ASPECT 2026-11), to
-develop and test a coupled set-up without building ASPECT:
+ASPECT's ``gospl`` mesh-deformation plugin (``contrib/aspect/gospl.cc``) and
+its ``landlab`` plugin do (``ParallelUnstructuredInterface``, ASPECT
+2026-11), to develop and test a coupled set-up without building ASPECT:
 
 - the first ``n_ranks`` ranks of the job run the module; it is imported on
   them only, and ``initialize`` receives ``None`` on one rank or the Fortran
@@ -15,7 +15,9 @@ develop and test a coupled set-up without building ASPECT:
   (s); the returned change divided by the step is the mesh velocity, along
   ``-g``;
 - each node of ASPECT's surface takes the value of the NEAREST evaluation
-  point, as ASPECT does.
+  point, as ASPECT does;
+- checkpoints (``checkpoint_model_grid``) and restarts (``initialize``,
+  ``load_model_grid``, then the evaluation points), as ASPECT calls them.
 
 The velocity is a function of the points and time (ASPECT's solution is not
 computed): ``velocity(points, t)`` -> ``(n, dim)`` m/s. ASPECT's surface is
@@ -68,7 +70,7 @@ def sphere_surface(n, radius):
 
 def run(script, velocity, times, surface, dim=3, spherical=False, n_ranks=1,
         module=None, finalize=True, world=None, on_step=None, checkpoint_at=None,
-        resume=None, checkpoint_dir="landlab_checkpoints"):
+        resume=None, checkpoint_dir="gospl_checkpoints"):
     """
     Drive the module through ASPECT's calls.
 
@@ -80,7 +82,7 @@ def run(script, velocity, times, surface, dim=3, spherical=False, n_ranks=1,
     :arg surface: ``(m, dim)`` undeformed positions of ASPECT's surface nodes
     :arg dim: ASPECT's dimension (2 or 3)
     :arg spherical: ASPECT's geometry is a spherical shell
-    :arg n_ranks: ``MPI ranks for Landlab``: the first ranks of the job
+    :arg n_ranks: ``MPI ranks for goSPL``: the first ranks of the job
     :arg module: an already imported module (instead of ``script``)
     :arg finalize: call the module's ``finalize`` at the end
     :arg world: the job's communicator (default ``MPI.COMM_WORLD``)
@@ -92,7 +94,9 @@ def run(script, velocity, times, surface, dim=3, spherical=False, n_ranks=1,
     :arg resume: a checkpoint ID to restart from, as ASPECT does:
         ``initialize``, ``load_model_grid``, then the evaluation points; the
         surface comes from the checkpoint and the steps continue after it
-    :arg checkpoint_dir: ASPECT's checkpoint folder for the module
+    :arg checkpoint_dir: the checkpoint folder the plugin passes to the
+        module (``<ASPECT output>/gospl_checkpoints/`` with the ``gospl``
+        plugin, ``landlab_checkpoints/`` with ``landlab``)
     :return: on the job's first rank, a dict with ``displacement`` (final
         displacement of the surface nodes along ``-g``, m), ``initial``
         (their initial one), ``points`` and ``dh`` (all evaluation points and

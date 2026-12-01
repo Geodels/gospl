@@ -7,7 +7,8 @@ load of the eroded and deposited material then acts on the mantle and
 lithosphere in ASPECT itself.
 
 Status (2026-12-01): the adapter (A1, A2) is written and tested without
-ASPECT. Done on the branch: `gospl/coupling/aspect.py` (box, 2-D profile and
+ASPECT, and goSPL's own ASPECT plugin (`contrib/aspect`, not compiled
+yet) replaces any change to ASPECT. Done on the branch: `gospl/coupling/aspect.py` (box, 2-D profile and
 spherical shell), `gospl/coupling/mock_aspect.py` (ASPECT's calls, without
 ASPECT), goSPL on any communicator whoever initialised PETSc
 (`gospl.set_comm`), the one-way coupling through files
@@ -94,13 +95,18 @@ Recent (Sept. to Nov. 2026). It is the template for goSPL:
 
 ### 1.3 Consequence
 
-goSPL does not need its own C++ plugin to start: a Python module that
-implements the Landlab API with goSPL (`gospl/coupling/aspect.py`, loaded with
-`Script name`) gives the two-way coupling on box and spherical geometries,
-with ASPECT's own parallel point evaluation and restart hooks. The plugin's
-name ("landlab") is only a label for the parameter file. What it cannot do
-yet (goSPL on several ranks, lithology of the deposits as boundary
-composition) needs small changes in ASPECT (section 6).
+goSPL needs no change to ASPECT. Its own plugin, `contrib/aspect/gospl.cc`
+(mesh deformation model `gospl`), is ASPECT's `landlab` plugin adapted for
+goSPL: the same `ParallelUnstructuredInterface` coupling and Python module
+functions, compiled against an ASPECT configured with `ASPECT_WITH_PYTHON` as
+a shared library (`set Additional shared libraries = libgospl.so`). Compared
+with `landlab` it runs goSPL on any number of ASPECT's ranks, evaluates the
+additional quantities on every rank (the point evaluation is collective;
+`landlab` hangs with `strain rate` on several ASPECT ranks), and calls the
+module's `finalize()` while MPI runs (section 6). The Python side,
+`gospl/coupling/aspect.py`, works with both plugins (`landlab` on one rank).
+The lithology of the deposits as boundary composition would need more C++
+(A5).
 
 ## 2. The goSPL adapter
 
@@ -231,7 +237,7 @@ integral of ASPECT's mesh velocity) and reported each step.
 ### 2.6 Restart
 
 At each ASPECT checkpoint, `checkpoint_model_grid` calls `Model.checkpoint`
-into `<landlab_checkpoints>/<id>/` (the restart fields of the outputs, a
+into `<ASPECT output>/gospl_checkpoints/<id>/` (the restart fields of the outputs, a
 `restart` group of the state carried between steps, and `gospl_state.json`
 with the counters). When ASPECT restarts it calls `initialize` then
 `load_model_grid`, which builds the model from that folder
@@ -246,11 +252,11 @@ displacement is applied at the end of each call).
 
 | phase | content | needs | test |
 |---|---|---|---|
-| A0 spike | build ASPECT with `ASPECT_WITH_PYTHON`/`LANDLAB` (deal.II + Trilinos); run `tests/mesh_deformation/landlab_*`; load a 20-line module importing goSPL and running 2 steps of a box | a machine to build ASPECT (Gadi or local) | ASPECT's Landlab tests pass; goSPL runs inside ASPECT; clean exit |
+| A0 first runs | build ASPECT with `ASPECT_WITH_PYTHON`; build the plugin (`contrib/aspect`, CMake against that ASPECT); run `contrib/aspect/examples/rift_2d` on 1 and 4 ranks with 1 and 2 goSPL ranks | a machine to build ASPECT (Gadi or local) | the plugin compiles and loads; goSPL runs inside ASPECT; petsc4py and deal.II share one PETSc; clean exit; restart from an ASPECT checkpoint |
 | A1 box, 1 rank | the adapter (2.1 to 2.5), time option (a), smoothing; **done 2026-12-01** (also the 2-D profile and several goSPL ranks) | none for the adapter; A0 for the run in ASPECT | `tests/test_aspect_adapter.py` through the mock: box (np 1, and 2 of 4 ranks with PETSc on all) bitwise equal to goSPL alone, ASPECT's surface equal to goSPL's elevation at the nearest node after every step, `interp` + remaps equal to file events and without lag, 2-D profile; in ASPECT: an eroding box (the FastScape cookbook geometry) |
 | A2 sphere | radial/tangential velocities, radius scaling; **done 2026-12-01** | A1 | rigid rotation + radial uplift with ASPECT's radius != goSPL's: goSPL receives `omega x x_goSPL` and the uplift to 1e-12, the run bitwise equal to goSPL alone with those rates; smoothing keeps the volume to 1e-8 |
-| A3 restart | checkpoint/load (2.6); **done 2026-12-01**: goSPL restarts at any time (`Model.checkpoint`, `Model(restart=...)`), the adapter writes and reads `landlab_checkpoints/<id>/`, the model is created lazily (not twice on a restart) | A1 | `test_restart_from_aspect_checkpoint` (mock: checkpoint after ASPECT step 2, new job resumes; np 1 and 2 of 4 ranks): goSPL elevation and ASPECT surface equal to the uninterrupted coupled run (1e-9); `tests/test_restart.py` for goSPL itself |
-| A4 goSPL on several ranks | lift `MPI ranks for Landlab == 1` in ASPECT (a pull request to ASPECT; the communicator split and handle are already there); goSPL's side is done (`gospl.set_comm`, section 4) | A1, ASPECT developers | goSPL at np=1 and np=4 inside a 16-rank ASPECT run, same result as np=4 alone |
+| A3 restart | checkpoint/load (2.6); **done 2026-12-01**: goSPL restarts at any time (`Model.checkpoint`, `Model(restart=...)`), the adapter writes and reads `gospl_checkpoints/<id>/`, the model is created lazily (not twice on a restart) | A1 | `test_restart_from_aspect_checkpoint` (mock: checkpoint after ASPECT step 2, new job resumes; np 1 and 2 of 4 ranks): goSPL elevation and ASPECT surface equal to the uninterrupted coupled run (1e-9); `tests/test_restart.py` for goSPL itself |
+| A4 goSPL on several ranks | done in the `gospl` plugin (`MPI ranks for goSPL`, no limit) and on goSPL's side (`gospl.set_comm`, section 4) | A0 | goSPL at np=1 and np=4 inside a 16-rank ASPECT run, same result as np=4 alone |
 | A5 coupled physics | erodibility from ASPECT fields (`strain rate`, a rock-type compositional field) with a goSPL `setErodibility`; deposit lithology as `boundary_composition` (C++: a goSPL plugin deriving from the Landlab one, or a generic hook upstream); option (b) of 2.3 | A1 | conservation of the deposit volume in ASPECT's fields |
 
 ## 4. MPI and PETSc inside ASPECT
@@ -279,8 +285,9 @@ FastScape. goSPL then runs on the first `n` ASPECT ranks.
 - **Exit order.** `main.cc` finalises Python after MPI (`Py_FinalizeEx` in a
   scope guard created before deal.II's `MPI_InitFinalize`); petsc4py's
   `PetscFinalize` at Python exit would then run after `MPI_Finalize`. The
-  adapter should destroy the model and finalise PETSc itself before (a hook
-  at ASPECT's end, or `atexit` ordering); A0 must check a clean exit.
+  `gospl` plugin's destructor (the simulator is destroyed while MPI runs)
+  calls the module's `finalize()`, which destroys goSPL's model; A0 checks a
+  clean exit.
 - **Threads.** ASPECT may run TBB threads; goSPL must be called from the main
   thread only (it is, through the plugin).
 
@@ -301,23 +308,26 @@ FastScape. goSPL then runs on the first `n` ASPECT ranks.
 
 ## 6. Changes to ASPECT
 
-The coupling uses ASPECT's existing Python plugin; nothing in its Python API
-changes. Changes in ASPECT's C++ (all in `source/mesh_deformation/landlab.cc`
-unless stated, ASPECT `main` at `4f97e03`):
+None: the `gospl` plugin (`contrib/aspect/gospl.h`, `gospl.cc`,
+`CMakeLists.txt`, `README.md`) is built against an unchanged ASPECT
+(configured with `ASPECT_WITH_PYTHON`) and loaded with `Additional shared
+libraries`. It differs from ASPECT's `landlab` plugin (ASPECT `4f97e03`) in:
 
-| change | where | needed for | size |
-|---|---|---|---|
-| **Allow more than one rank** for the surface code: remove `AssertThrow(n_landlab_ranks == 1, ...)` and the "Currently, only 1 is supported" note of `MPI ranks for Landlab`; add a check that it is at most ASPECT's number of ranks | `Landlab<dim>::parse_parameters`, `declare_parameters` | goSPL on several ranks (A4); the rest is already there: the communicator split and the Fortran handle passed to `initialize` (`Landlab<dim>::initialize`), evaluation points per rank, the calls made on those ranks only | a few lines; a pull request to ASPECT |
-| **Call the module's `finalize()` before MPI is finalised** (a destructor of the plugin, or an end-of-run hook) | `Landlab` (no destructor today); `source/main.cc` finalises Python after MPI | a clean exit: goSPL's PETSc objects destroyed and PETSc finalised while MPI is alive. Needed only if A0 shows errors at exit | a few lines; to confirm in A0 |
-| Scale the evaluation-point map: `set_evaluation_points` gathers all points on rank 0 to find each surface DoF's nearest point ("For now, we just gather all data on rank 0") | `source/mesh_deformation/parallel_unstructured_interface.cc` | large goSPL meshes on many ranks (memory and time of rank 0 at set-up and after each refinement) | optional; ASPECT's developers' TODO |
-| **Deposit composition as boundary composition**: today `boundary_composition` returns only `sediment_age`; a hook asking the module for other fields at the top boundary (e.g. a `get_boundary_composition(name)` returning values at the evaluation points, interpolated like the velocities) | `Landlab<dim>::boundary_composition` | goSPL's deposit lithology (coarse/fine, carbonates) or provenance class as ASPECT compositional fields (A5) | moderate; optional |
+| change | why |
+|---|---|
+| `MPI ranks for goSPL` has no limit (at most the run's ranks, checked in `initialize`); `landlab` rejects more than 1 | goSPL on several ranks (the communicator split and the Fortran handle to the module were already there) |
+| the additional quantities are evaluated on every rank, before the branch on the goSPL ranks | `RemotePointEvaluation::process_and_evaluate` is collective over ASPECT's communicator; `landlab` calls it on its own ranks only, so `List of additional ASPECT quantities = strain rate` hangs a run on several ASPECT ranks (also with one Landlab rank) |
+| a destructor calling the module's `finalize()`, releasing the module and freeing the communicator | `main.cc` finalises Python after MPI: goSPL's PETSc objects need releasing while MPI runs |
+| its own numpy C API table (`GOSPL_ARRAY_API`), imported in `initialize` | numpy's C API is initialised per shared object |
+| checkpoints in `gospl_checkpoints/`, subsection `goSPL`, defaults `Script path = ./`, `Script name = gospl_surface`; no paths into ASPECT's source tree | an external plugin |
 
-Not needed: restart (ASPECT calls `checkpoint_model_grid` at each checkpoint
-and, on restart, `initialize` then `load_model_grid` with the checkpoint
-directory and ID, `source/simulator/checkpoint_restart.cc`), ASPECT fields
-for goSPL parameters (the velocity, pressure, temperature, every
-compositional field and the strain rate are already sent), 2-D boxes and
-spherical shells (both supported; a 2-D annulus is not).
+Worth reporting to ASPECT's developers (the first two affect `landlab` itself):
+the strain-rate hang and the one-rank limit; the draft patch for `landlab`
+is kept in `bench_feature/aspect_patch/` (not in the repository). Optional
+later: `set_evaluation_points` gathers all evaluation points on rank 0
+(`parallel_unstructured_interface.cc`, ASPECT's TODO), which matters for very
+large goSPL meshes; deposit composition as boundary composition (a hook in
+`boundary_composition`, A5).
 
 ## 7. Open questions (for the maintainer)
 

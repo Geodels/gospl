@@ -38,3 +38,18 @@ on a fresh environment, push `main`, and tag it `v<v>` (step 7 of the `release` 
 Pushing any tag to goSPL-examples builds and publishes its Docker image (a non-rc tag
 moves `latest`), so old tags are never re-pushed or renamed; the two oldest
 (`2026.06.08`, `2026.6.13`) keep their names without the `v` prefix.
+
+## Documentation at every release (maintainer's rule, 2026-12)
+
+Each release updates the documentation in the same commit as the version bump:
+the release tables and pinned-install examples of `docs/getting_started/installPip.rst`
+and `installConda.rst`, the goSPL version of the examples image in `installDocker.rst`,
+the container tags, `.sif` names and job scripts of `installHPC.rst`, the version in
+`docker/` (`build.sh`, `Singularity.def`, `slurm/gadi.pbs`, `slurm/setonix.slurm`),
+`docker/AGENTS.md`, `conda/AGENTS.md`, the README (links, statement of need), and the
+pages of the processes the release brings. A
+`grep -rn "<previous version>" docs docker conda hpc_setup contrib README.md` then
+finds the previous version only in history rows. The Getting started pages are also
+re-checked against `environment.yml` (included in `installConda.rst`),
+`pyproject.toml` and the examples. Procedure: `.claude/skills/release/SKILL.md`,
+step 3.

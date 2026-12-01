@@ -70,7 +70,14 @@ def _branch(release=None):
         except Exception:
             rtd = ""
     if rtd.startswith("feat"):
-        return "feat/gravity-carbonates-karst"
+        # the feature branch itself: Read the Docs gives its name (its version
+        # name has dashes, `feat-...`); a local build is on the branch
+        ident = os.environ.get("READTHEDOCS_GIT_IDENTIFIER", "")
+        if ident.startswith("feat/"):
+            return ident
+        if rtd.startswith("feat/"):
+            return rtd
+        return "feat/gravity-carbonates-karst"      # no identifier (older builds)
     if rtd == "stable" and release:
         return "v%s" % release
     if re.fullmatch(r"v?\d{4}\.\d+\.\d+", rtd):

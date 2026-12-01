@@ -386,7 +386,7 @@ A.finalize()
 @pytest.mark.parametrize("np_job,n_ranks", [(1, 1), (4, 2)])
 def test_restart_from_aspect_checkpoint(tmp_path, np_job, n_ranks):
     """ASPECT checkpoints after its step 2 (goSPL at 2500 yr): goSPL writes its
-    state in landlab_checkpoints/2/; a new job restarting from it (ASPECT's
+    state in gospl_checkpoints/2/; a new job restarting from it (ASPECT's
     order: initialize, load_model_grid, evaluation points) ends as the coupled
     run that did not stop: goSPL's elevation and ASPECT's surface."""
     _flat(tmp_path)
@@ -396,10 +396,44 @@ def test_restart_from_aspect_checkpoint(tmp_path, np_job, n_ranks):
                                          n_ranks=n_ranks, out="full.npz"))
     _child(tmp_path, np_job, dict(case="box", mode="coupled", script=s, times=TIMES[:3],
                                   n_ranks=n_ranks, checkpoint_at=2, out="part.npz"))
-    assert (tmp_path / "landlab_checkpoints" / "2" / "gospl_state.json").exists()
+    assert (tmp_path / "gospl_checkpoints" / "2" / "gospl_state.json").exists()
     rest = _child(tmp_path, np_job, dict(case="box", mode="coupled", script=s, times=TIMES,
                                          n_ranks=n_ranks, resume=2, out="rest.npz"))
     assert list(rest["steps"]) == [1, 2]                # 4800 -> 7100 -> 10000 yr
     scale = max(np.abs(full["z"]).max(), 1.0)
     np.testing.assert_allclose(rest["z"], full["z"], rtol=0.0, atol=1.0e-9 * scale)
     np.testing.assert_allclose(rest["disp"], full["disp"], rtol=0.0, atol=1.0e-9 * scale)
+
+
+def test_contrib_aspect_rift_example(tmp_path):
+    """The goSPL side of contrib/aspect/examples/rift_2d (2-D ASPECT box,
+    goSPL strip along the profile) runs through the mock ASPECT with a
+    rift-like surface velocity, subsides the axis, and checkpoints where the
+    plugin asks (gospl_checkpoints/<id>/)."""
+    ex = Path(__file__).resolve().parents[1] / "contrib" / "aspect" / "examples" / "rift_2d"
+    for f in ("make_mesh.py", "gospl_rift.yml", "gospl_surface.py"):
+        shutil.copy(ex / f, tmp_path / f)
+    subprocess.run([sys.executable, "make_mesh.py"], cwd=tmp_path, check=True,
+                   capture_output=True)
+    (tmp_path / "drive.py").write_text(r"""
+import numpy as np
+from gospl.coupling import mock_aspect as ma
+Y = ma.YEAR
+def vel(p, t):
+    x = p[:, 0]
+    v = np.zeros((len(p), 2))
+    v[:, 0] = np.where(x < 100e3, -0.01, 0.01) / Y
+    v[:, 1] = -1.0e-3 * np.exp(-((x - 100e3) / 30e3) ** 2) / Y
+    return v
+times = np.array([0, 15e3, 32e3, 50e3]) * Y
+res = ma.run("gospl_surface.py", vel, times, ma.profile_surface(0.0, 200e3, 41, 100e3),
+             dim=2, checkpoint_at=2, checkpoint_dir="out/gospl_checkpoints/")
+d = res["displacement"]
+np.savez("res.npz", d=d)
+""")
+    r = subprocess.run([sys.executable, "drive.py"], cwd=tmp_path, capture_output=True, text=True,
+                       timeout=600)
+    assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
+    d = np.load(tmp_path / "res.npz")["d"]
+    assert d.min() < -20.0                        # the axis subsided (~1 mm/yr for 50 kyr)
+    assert (tmp_path / "out" / "gospl_checkpoints" / "2" / "gospl_state.json").exists()

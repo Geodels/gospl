@@ -16,6 +16,8 @@ Installation via Conda
 
     This is the preferred approach to install goSPL on a local machine.
 
+.. include:: branch_install.inc
+
 
 .. warning::
 
@@ -32,7 +34,7 @@ Quick install from the ``geodels`` conda channel
 
 The simplest way to install goSPL is from the pre-built conda package published
 on the ``geodels`` channel on `anaconda.org <https://anaconda.org/geodels/gospl>`_.
-This avoids building goSPL's Fortran/Cython extensions locally and pulls every
+This avoids building goSPL's Fortran extension locally and pulls every
 runtime dependency from ``conda-forge`` in one step.
 
 Create a fresh environment and install ``gospl`` in one command::
@@ -84,8 +86,8 @@ To install a specific version (e.g. for reproducibility)::
 
 The two sections below cover the alternative ``environment.yml`` approach, which
 is useful if you want to add extra packages to the environment in the same step,
-work from an editable source checkout, or track the ``master`` branch between
-releases.
+work from an editable source checkout, or install a branch (``dev``, a feature
+branch) between releases.
 
 
 Installing Anaconda / Miniforge
@@ -115,7 +117,7 @@ computing.
     `here <https://docs.continuum.io/anaconda/install.html>`__.
 
 Another advantage of installing Anaconda/Miniforge is that you don't need admin
-rights — they can be installed in your home directory.
+rights: they can be installed in your home directory.
 
 
 .. _install.miniconda:
@@ -139,8 +141,9 @@ Building the goSPL environment
 
 The next step is to download the conda environment file for goSPL.
 
-For the latest (``master`` branch) of goSPL, download ``environment.yml`` from
-the repository::
+``master`` holds the latest release and ``dev`` the development version
+between releases. Download ``environment.yml`` from the repository (here
+``master``)::
 
   curl https://raw.githubusercontent.com/Geodels/gospl/master/environment.yml --output environment.yml
 
@@ -153,35 +156,8 @@ Alternatively, download it directly from your browser:
 
 The current ``environment.yml`` for the goSPL runtime environment is:
 
-.. code-block:: yaml
-
-    name: gospl
-    channels:
-        - conda-forge
-    dependencies:
-        - python>=3.11,<3.13
-        - meson-python>=0.15.0
-        - setuptools>=61.0
-        - pkg-config
-        - numpy
-        - petsc>=3.21,<3.22
-        - petsc4py>=3.21,<3.22
-        - openmpi>=4.0,<5.0
-        - mpi4py>=4.0
-        - scipy
-        - matplotlib
-        - numpy-indexed
-        - pandas
-        - h5py * mpi_openmpi*
-        - hdf5 * mpi_openmpi*
-        - vtk-base
-        - ruamel.yaml
-        - pyshtools
-        - cython
-        - c-compiler
-        - cxx-compiler
-        - fortran-compiler
-        - pytest
+.. literalinclude:: ../../environment.yml
+   :language: yaml
 
 .. note::
 
@@ -195,9 +171,10 @@ The current ``environment.yml`` for the goSPL runtime environment is:
     - ``openmpi>=4.0,<5.0``: OpenMPI 5.x fails at ``MPI_Init`` on macOS with
       a *PML add procs failed* error. Pin to the 4.x line on all platforms for
       consistency.
-    - ``h5py * mpi_openmpi*`` and ``hdf5 * mpi_openmpi*``: goSPL performs
-      collective (parallel) HDF5 writes; the ``nompi`` variant of h5py silently
-      fails on collective writes under MPI.
+    - ``h5py * mpi_openmpi*`` and ``hdf5 * mpi_openmpi*``: keep one HDF5
+      library, the MPI build that the rest of the MPI stack links, in the
+      environment. goSPL itself does no collective HDF5 I/O (each rank writes
+      its own file), so a serial ``h5py`` also works when installing by hand.
     - ``vtk-base`` (not ``vtk``): the full ``vtk`` package on macOS/arm64 pulls
       in ``gtk3``/``gdk-pixbuf``, whose post-link script fails in the conda-build
       sandbox. goSPL uses VTK for unstructured mesh I/O only, not rendering.
@@ -214,10 +191,10 @@ The current ``environment.yml`` for the goSPL runtime environment is:
 .. note::
 
     goSPL is also available as a pre-built conda package on the ``geodels``
-    channel — see :ref:`install.geodels-channel` above for the one-line install.
-    The ``environment.yml`` approach is useful when you want to follow the
-    ``master`` branch directly, work from an editable source checkout, or extend
-    the environment with additional packages in one step.
+    channel; see :ref:`install.geodels-channel` above for the one-line install.
+    The ``environment.yml`` approach is useful when you want to install a
+    branch (``dev``, a feature branch), work from an editable source checkout,
+    or extend the environment with additional packages in one step.
 
 Navigate to the directory containing ``environment.yml`` and run::
 
@@ -255,10 +232,12 @@ Alternative goSPL installation
 
 To try another branch or version of goSPL, activate the environment and run::
 
-    pip install git+https://github.com/Geodels/gospl.git@NAME
+    pip install --no-deps --no-build-isolation git+https://github.com/Geodels/gospl.git@NAME
 
-where ``NAME`` is the branch name or version tag (e.g. ``v2026.6.13``,
-``master``).
+where ``NAME`` is the branch name or version tag (e.g. ``v2026.7.14``,
+``dev``). ``--no-deps`` keeps the environment's MPI builds of ``mpi4py`` and
+``petsc4py`` (pip would replace them with PyPI builds that do not match the
+environment's MPI).
 
 Alternatively, clone the repository and install in editable mode::
 
@@ -274,9 +253,9 @@ fetching a fresh isolated build environment.
 Pre- and post-processing environment (goSPL-examples)
 ------------------------------------------------------
 
-To run goSPL together with its **pre- and post-processing workflows** — the
+To run goSPL together with its **pre- and post-processing workflows** (the
 notebooks in the :examples:`goSPL-examples <.>`
-repository — you need a fuller environment than the runtime stack above.
+repository), you need a fuller environment than the runtime stack above.
 
 The next step consists in downloading the conda environment for goSPL. A conda
 environment is like a virtualenv that allows you to install a specific flavour
@@ -303,7 +282,7 @@ and saving it under the name ``environment.yml``.
 
 While goSPL itself is available from the ``geodels`` conda channel (see
 :ref:`install.geodels-channel` above), the **examples** additionally rely on pre-
-and post-processing libraries — some only available via ``pip`` — so the example
+and post-processing libraries, some only available via ``pip``, so the example
 environment is built from this environment file rather than installed as a
 single conda package. The use of the environment file provides an easy
 installation approach.

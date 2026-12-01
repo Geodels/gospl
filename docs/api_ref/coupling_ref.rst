@@ -8,10 +8,14 @@ goSPL driven by another code. The step API of :class:`~model.Model`
 (``runStep``, ``advance``, ``getField``, ``localFromOwned``) and
 ``setTectonics``/``flushTectonics`` of the tectonics class are the goSPL side;
 ``gospl.set_comm`` runs goSPL on part of the ranks of a job
-(:ref:`running`, *Driving goSPL step by step*).
+(:ref:`coupling_api`).
 
 ASPECT
 ------
+
+ASPECT loads this module through goSPL's ASPECT plugin, the mesh deformation
+model ``gospl`` (``contrib/aspect`` in the goSPL repository, compiled against
+ASPECT as a shared library; see its ``README.md`` and :ref:`coupling_aspect`).
 
 .. automodule:: coupling.aspect
 

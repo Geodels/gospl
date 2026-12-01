@@ -10,6 +10,8 @@ Installation via Docker
    :depth: 1
 
 
+.. include:: branch_install.inc
+
 Getting Docker
 --------------
 
@@ -25,8 +27,8 @@ goSPL on Docker Hub
 -------------------
 
 The `geodels/gospl-examples <https://hub.docker.com/r/geodels/gospl-examples>`_
-image packages the full ``gospl-smoke`` conda environment — goSPL, PETSc, MPI,
-GMT, VTK and JupyterLab — and is the recommended way to run the examples without
+image packages the full ``gospl-smoke`` conda environment (goSPL, PETSc, MPI,
+GMT, VTK and JupyterLab) and is the recommended way to run the examples without
 a local conda install.
 
 .. important::
@@ -36,15 +38,18 @@ a local conda install.
   :examples:`goSPL-examples <.>` repository
   mounted at ``/work`` inside the container.
 
-The image is built automatically from ``environment.yml`` (via ``mamba``) by the
-``Build and push Docker image`` GitHub Actions workflow on every release tag. It
-targets goSPL ``v2026.7.14`` and is published as a **multi-arch manifest**
-(``linux/amd64`` + ``linux/arm64``).
+The image is built automatically from the goSPL-examples ``environment.yml``
+(via ``mamba``) by that repository's ``Build and push Docker image`` GitHub
+Actions workflow on every release tag. It holds the latest goSPL release
+(``v2026.7.14``) and is published as a **multi-arch manifest** (``linux/amd64`` +
+``linux/arm64``). Examples that need a newer goSPL (development or
+feature-branch documentation) need goSPL installed from that branch inside the
+container (see the note of :ref:`getting_started`).
 
 .. note::
 
   **Apple Silicon (M1/M2/M3/M4) users.** A plain ``docker pull`` automatically
-  selects the native ``linux/arm64`` image on Apple Silicon — no ``--platform``
+  selects the native ``linux/arm64`` image on Apple Silicon: no ``--platform``
   flag and no Rosetta emulation needed. Running the native arm64 image is
   **significantly faster** than forcing amd64 emulation. Confirm you got the
   native build with::
@@ -102,13 +107,13 @@ Mount the cloned repository at ``/work`` and start JupyterLab::
 
   docker run -it --rm -p 8888:8888 -v "$PWD":/work geodels/gospl-examples:latest
 
-JupyterLab will start and print a ``http://127.0.0.1:8888/lab?token=…`` URL —
+JupyterLab will start and print a ``http://127.0.0.1:8888/lab?token=…`` URL;
 open it in your browser. The full repository is visible under ``/work`` and the
 ``gospl-smoke`` environment is already active (no ``conda activate`` needed).
 
 .. note::
 
-  **Apple Silicon users**: no ``--platform`` flag is needed — Docker selects the
+  **Apple Silicon users**: no ``--platform`` flag is needed: Docker selects the
   native ``linux/arm64`` image automatically.
 
 .. important::
@@ -130,7 +135,7 @@ Remove a stopped container::
 
 .. important::
 
-  Keep track of how many containers have been created — they accumulate and can
+  Keep track of how many containers have been created: they accumulate and can
   consume significant disk space. Use ``docker ps -a`` and ``docker rm`` to clean
   up containers you no longer need.
 
@@ -140,23 +145,24 @@ Running the examples
 
 Each example in the repository follows a three-stage workflow:
 
-1. **Build inputs** — run all cells of ``build_inputs.ipynb`` /
-   ``model_setup.ipynb`` to generate the mesh and forcing files.
-2. **Run the model** — open a terminal in JupyterLab (*File ▸ New ▸ Terminal*)
-   and launch goSPL under MPI.
-3. **Analyse outputs** — run all cells of ``sims-analysis.ipynb`` /
-   ``extract_strata.ipynb`` to remap and visualise the results.
+1. **Build inputs**: run all cells of ``model_setup.ipynb`` (or
+   ``build_inputs.ipynb``) to generate the mesh and forcing files.
+2. **Run the model**: open a terminal in JupyterLab (*File ▸ New ▸ Terminal*)
+   and launch goSPL under MPI (``mpirun -np 4 gospl -i <input>.yml``; the
+   example's ``README.md`` lists its inputs).
+3. **Analyse outputs**: run all cells of ``view_Results.ipynb`` to remap and
+   visualise the results.
 
-Example — running the ``stratigraphic_record`` example inside the container::
+Example: running the ``stratigraphic_record`` example inside the container::
 
   cd /work/Local-examples/stratigraphic_record
-  mpirun -np 4 python runModel.py -i input-strati.yml
+  mpirun -np 4 gospl -i input-strati.yml
 
 Replace ``-np 4`` with the number of MPI ranks you want to use.
 
 .. note::
 
-  **Performance — threading.** The image sets ``OMP_NUM_THREADS``,
+  **Performance: threading.** The image sets ``OMP_NUM_THREADS``,
   ``OPENBLAS_NUM_THREADS``, ``MKL_NUM_THREADS`` and ``NUMEXPR_NUM_THREADS``
   to ``1`` by default. goSPL gets its parallelism from MPI ranks (``mpirun
   -np N``), so single-threaded BLAS per rank avoids CPU oversubscription.
@@ -173,10 +179,10 @@ the full stack without opening a notebook::
 
   docker run -it --rm -v "$PWD":/work geodels/gospl-examples:latest \
     bash -lc "cd /work/Local-examples/stratigraphic_record && \
-              mpirun -np 4 python runModel.py -i input-strati.yml"
+              mpirun -np 4 gospl -i input-strati.yml"
 
 A successful run prints goSPL's per-step progress and writes HDF5 outputs into
-the example folder, ready for post-processing with ``extract_strata.ipynb``.
+the example folder, ready for post-processing with ``view_Results.ipynb``.
 
 
 Using Docker Desktop Dashboard
@@ -195,5 +201,5 @@ Then open ``http://localhost:8888`` in your browser to access JupyterLab.
 .. note::
 
   If you need additional Python packages, install them from the JupyterLab
-  terminal — the ``gospl-smoke`` environment is already active, so
+  terminal: the ``gospl-smoke`` environment is already active, so
   ``pip install <package>`` or ``conda install <package>`` will work directly.

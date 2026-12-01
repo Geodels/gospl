@@ -8,9 +8,9 @@ Installation on HPC
 The following guidelines describe how goSPL can be deployed on High Performance
 Computers. Two approaches are covered:
 
-1. **Native virtual-environment install** — load system MPI/PETSc modules and
+1. **Native virtual-environment install**: load system MPI/PETSc modules and
    install goSPL Python dependencies into a per-user ``venv``.
-2. **Singularity/Apptainer container** — a portable container built from the
+2. **Singularity/Apptainer container**: a portable container built from the
    goSPL HPC Docker image, run in hybrid-MPI mode so the container uses the
    cluster's native high-performance fabric at runtime.
 
@@ -21,6 +21,8 @@ The examples below target two Australian HPC systems:
 - **Pawsey Setonix**, a Cray/Slurm AMD EPYC system.
 
 The commands will need to be adapted for other HPC systems.
+
+.. include:: branch_install.inc
 
 .. contents:: On this page
    :local:
@@ -68,8 +70,9 @@ Native virtual-environment install (Gadi)
     ``--no-deps`` is correct here because the virtual environment already
     supplies all runtime dependencies via the system modules and the ``pip
     install`` steps above. ``--no-build-isolation`` ensures the build uses the
-    MPI and PETSc libraries from the loaded modules. An alternative is to build
-    goSPL via ``pip install -e . --no-build-isolation -v``.
+    MPI and PETSc libraries from the loaded modules. Prefer this regular install
+    to an editable one (``-e``): an editable install breaks as soon as the
+    clone's ``build/`` directory is removed.
 
 
 Testing the installation (Gadi)
@@ -95,11 +98,15 @@ The printed path must be under ``~/envi_gospl/lib/python3.11/site-packages/``.
 
 Then run the job script ``hpc_setup/nciRun.pbs`` from the goSPL repository.
 It runs the regression-suite fixture ``tests/fixtures/minimal.yml`` (a small
-flat mesh, 10 steps, a few seconds) on 4 MPI ranks in a scratch directory and
-checks that every rank wrote its output. Edit the ``#PBS -P`` project code and
-``-l storage`` line, then submit::
+global mesh of 3,766 nodes, 10 steps, a few seconds) on 4 MPI ranks in a
+scratch directory and checks that every rank wrote its output. Edit the ``#PBS
+-P`` project code and ``-l storage`` line (or pass ``-P`` and ``-l storage`` to
+``qsub``), then submit from your goSPL clone::
 
-    qsub -v GOSPL_SRC=$HOME/codes/gospl nciRun.pbs
+    qsub -v GOSPL_SRC=$HOME/codes/gospl,GOSPL_VENV=$HOME/envi_gospl/bin/activate \
+         hpc_setup/nciRun.pbs
+
+``hpc_setup/install_info.yml`` repeats the installation commands above.
 
 The job log ends with ``goSPL install OK (4 ranks)``. A production run uses the
 same modules and environment:
@@ -229,7 +236,7 @@ over it by the ``singularity/...-mpi`` module. This gives full fabric performanc
 
 .. important::
 
-    **You cannot build Singularity images on Gadi or Setonix** — building
+    **You cannot build Singularity images on Gadi or Setonix**: building
     requires root. Build the image on your local Linux machine, then upload the
     ``.sif`` file to the cluster.
 
@@ -268,7 +275,7 @@ After the build completes, upload the ``.sif`` to the cluster::
 
 Alternatively, since the image is published on Docker Hub
 (`geodels/gospl-hpc <https://hub.docker.com/r/geodels/gospl-hpc>`_), pull it
-directly on the cluster — this is a conversion, not a root build, so it works on
+directly on the cluster: this is a conversion, not a root build, so it works on
 a login node::
 
     # On Setonix
@@ -288,7 +295,7 @@ Example PBS job script:
     #PBS -P PRJ
     #PBS -q normal
     #PBS -l ncpus=48
-    #PBS -l mem=192GB
+    #PBS -l mem=190GB
     #PBS -l walltime=10:00:00
     #PBS -l storage=scratch/PRJ+gdata/PRJ
     #PBS -l wd
@@ -309,7 +316,7 @@ Example PBS job script:
         singularity exec \
             --bind /scratch/${PBS_PROJECT},/g/data/${PBS_PROJECT} \
             "${CONTAINER}" \
-            python3 -c "from gospl.model import Model; m = Model('${INPUT_YML}'); m.runProcesses(); m.destroy()"
+            python3 -m gospl -i "${INPUT_YML}"
 
 
 Running on Setonix with Singularity
@@ -348,7 +355,7 @@ Example Slurm job script:
         singularity exec \
             --bind /scratch/${PAWSEY_PROJECT} \
             "${CONTAINER}" \
-            python3 -c "from gospl.model import Model; m = Model('${INPUT_YML}'); m.runProcesses(); m.destroy()"
+            python3 -m gospl -i "${INPUT_YML}"
 
 .. note::
 
@@ -359,10 +366,9 @@ Example Slurm job script:
 
     **Known Setonix issue: parallel HDF5 I/O inside Singularity.** Pawsey has a
     known issue with MPI-parallel collective HDF5 writes inside Singularity
-    containers (under investigation). If you encounter HDF5 errors on Setonix,
-    check `Pawsey Known Issues <https://support.pawsey.org.au>`__ for the latest
-    status and available workarounds. Do **not** switch to the ``nompi`` build
-    of ``h5py`` — goSPL requires MPI-linked HDF5 for collective writes.
+    containers. goSPL does no collective HDF5 I/O (each rank writes its own
+    file), so it should not be affected; if you see HDF5 errors on Setonix,
+    check `Pawsey Known Issues <https://support.pawsey.org.au>`__.
 
-    Do **not** kill the job with ``SIGKILL`` before goSPL finishes — always allow
-    ``model.destroy()`` to run so that PETSc finalises cleanly.
+    Do **not** kill the job with ``SIGKILL`` before goSPL finishes: let it end
+    (``gospl`` destroys the model) so that PETSc finalises cleanly.

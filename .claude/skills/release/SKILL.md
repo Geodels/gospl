@@ -41,7 +41,30 @@ release, `/en/dev/` -> `/en/v<v>/` (AGENTS.md > "Links to the docs follow the ve
 
 Verify: `grep -n "<v>" meson.build conda/meta.yaml docs/conf.py docs/_static/version_switch.json README.md`
 shows all five. Also add a `docs/dev/CHANGELOG_DEV.md` row for the release and update
-the "Released packages" table in `conda/AGENTS.md`. Commit messages carry no Claude
+the "Released packages" table in `conda/AGENTS.md`.
+
+**Update the documentation for the release, in the same commit** (AGENTS.md >
+"Every release updates the documentation"). Find every mention of the previous
+release, `<old>`:
+`grep -rn "<old>" docs/getting_started docs/user_guide docs/tech_guide docker conda hpc_setup contrib README.md`
+- `docs/getting_started/installPip.rst` and `installConda.rst`: a new first row in the
+  release tables (version, date, install command; the old row gets its pinned
+  command), and the pinned-install and tag examples (`gospl==<v>`, `gospl=<v>`, `v<v>`);
+- `docs/getting_started/installDocker.rst`: the goSPL version the examples image holds;
+- `docs/getting_started/installHPC.rst`: `./build.sh v<v>`, the `.sif` file names, the
+  `singularity pull ... docker://geodels/gospl-hpc:v<v>` tag, the job scripts' `CONTAINER`;
+- `docker/build.sh` (usage example), `docker/Singularity.def`, `docker/slurm/gadi.pbs`,
+  `docker/slurm/setonix.slurm`, `docker/AGENTS.md`, `conda/AGENTS.md`;
+- the processes merged since `<old>` are now released: check that the pages describing
+  them (user and technical guides, Getting started note) no longer call them
+  development-only, and that the README and `docs/index.rst` statement of need lists
+  them (AGENTS.md > "Statement of need");
+- check the Getting started pages are still right (dependency pins against
+  `environment.yml` and `pyproject.toml`, commands, file and notebook names of the
+  examples); `environment.yml` is included in `installConda.rst`, not copied.
+Then the grep shows `<old>` only in the history rows of the release tables, and
+`cd docs && READTHEDOCS=1 python -m sphinx -b html -q . /tmp/docbuild` gives no new
+warning. Commit messages carry no Claude
 co-author trailer (maintainer preference).
 
 ## 4. Merge and tag (ASK FIRST)

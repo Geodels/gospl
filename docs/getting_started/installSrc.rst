@@ -17,6 +17,8 @@ Installation via Source
   or the Docker image are simpler and faster.
 
 
+.. include:: branch_install.inc
+
 Update system
 --------------
 
@@ -98,7 +100,7 @@ environment (recommended) or your system Python::
       source /opt/gospl-env/bin/activate
       pip install --upgrade pip wheel setuptools
 
-Install the build toolchain (the version pins matter — see the note below) and
+Install the build toolchain (the version pins matter, see the note below) and
 build ``mpi4py`` and ``petsc4py`` from source against the MPICH/PETSc installed
 above::
 
@@ -117,18 +119,16 @@ above::
    ``--no-build-isolation`` so it uses them. The ``petsc4py`` version **must**
    match your PETSc install (``3.21.6`` here).
 
-Then install the remaining runtime dependencies::
+Then install the remaining runtime dependencies (those of ``pyproject.toml``)::
 
-      pip install \
-          numpy scipy \
-          h5py netCDF4 \
-          pandas ruamel.yaml \
-          numpy-indexed \
-          pyshtools \
-          vtk pyevtk \
-          stripy meshplex \
-          xarray matplotlib \
-          pytest
+      pip install numpy scipy h5py pandas ruamel.yaml numpy-indexed pyshtools vtk
+
+and, for the post-processing tools and the tests, optionally::
+
+      pip install netCDF4 xarray matplotlib pytest pytest-xdist
+
+A serial ``h5py`` is enough: goSPL writes one HDF5 file per rank, with no
+collective HDF5 I/O, so no parallel HDF5 build is needed.
 
 .. note::
 
@@ -145,10 +145,10 @@ Dependency                Minimum Version    Notes
 ========================= ================== =============================================================
 NumPy                     1.26               Numerical computing tools.
 SciPy                     1.11               Optimisation, linear algebra, integration, interpolation.
-Cython                    3.0                Superset of Python; used by goSPL's extensions. Pin ``<3.1`` to build petsc4py 3.21.x from source (see note above).
+Cython                    3.0                Only to build petsc4py from source (goSPL has no Cython code); pin ``<3.1`` for petsc4py 3.21.x (see note above).
 mpi4py                    4.0                Bindings for MPI; **must** be compiled against your MPICH/OpenMPI.
 petsc4py                  3.21               PETSc Python interface; **must** match your PETSc install.
-h5py                      3.10               HDF5 interface; **must** be the MPI-linked build for parallel I/O.
+h5py                      3.10               HDF5 interface; a serial build is enough (one file per rank).
 pandas                    2.0                Data analysis; forcing DataFrames use named column access.
 ruamel.yaml               0.18               YAML parser for goSPL input files.
 vtk                       9.3                VTK for unstructured mesh I/O (headless; ``vtk-base`` on conda).
@@ -183,4 +183,4 @@ Verify the installation::
    The version string is read from the installed package metadata, which is
    driven by ``meson.build`` line 4. If goSPL was cloned but not installed
    (bare ``git clone`` without ``pip install -e .``), ``gospl.__version__``
-   returns ``"unknown"`` — this is expected.
+   returns ``"unknown"``; this is expected.

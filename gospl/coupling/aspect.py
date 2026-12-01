@@ -1,8 +1,7 @@
 """
-ASPECT and goSPL, two-way coupling: the Python module that ASPECT's
-surface-process plugin (``Mesh deformation`` model ``landlab``, built on
-``ParallelUnstructuredInterface``; ASPECT configured with
-``ASPECT_WITH_PYTHON`` and ``ASPECT_WITH_LANDLAB``) loads and calls. ASPECT
+ASPECT and goSPL, two-way coupling: the Python module that ASPECT's ``gospl``
+mesh-deformation plugin (``contrib/aspect/gospl.cc``, a shared library built
+against ASPECT, see ``contrib/aspect/README.md``) loads and calls. ASPECT
 gives goSPL the velocity of its top surface at goSPL's nodes; goSPL runs its
 surface processes with that velocity as uplift and horizontal motion and
 returns the change of the topography, which moves ASPECT's surface.
@@ -18,14 +17,20 @@ The script ASPECT loads (``gospl_surface.py`` next to the parameter file)::
 
 and in the ASPECT parameter file::
 
+    set Additional shared libraries = <path>/libgospl.so
+
     subsection Mesh deformation
-      set Mesh deformation boundary indicators = top: landlab
-      subsection Landlab
+      set Mesh deformation boundary indicators = top: gospl
+      subsection goSPL
         set Script path = ./
         set Script name = gospl_surface
-        set MPI ranks for Landlab = 1
+        set MPI ranks for goSPL = 1
       end
     end
+
+The module has the functions of ASPECT's own ``landlab`` plugin, which can
+load it too (``top: landlab``, subsection ``Landlab``, ASPECT built with
+``ASPECT_WITH_LANDLAB``), on one rank only.
 
 Conventions:
 
@@ -55,13 +60,13 @@ Conventions:
   needs ``advect`` in the goSPL input (``interp`` with ``interp_remap`` on a
   sphere). goSPL writes its own outputs (its ``tout``).
 - Restart: at each ASPECT checkpoint goSPL writes its state
-  (`Model.checkpoint`) in ASPECT's ``landlab_checkpoints/<id>/``; when ASPECT
-  restarts, goSPL continues from it (same input file; the number of goSPL
-  ranks may change). goSPL's model is created at its first use, so a restart does not
+  (`Model.checkpoint`) in the folder the plugin passes
+  (``gospl_checkpoints/<id>/``); when ASPECT restarts, goSPL continues from
+  it (same input file; the number of goSPL ranks may change). goSPL's model is created at its first use, so a restart does not
   build it twice.
 
 Every function runs on the ranks ASPECT gives to goSPL (``MPI ranks for
-Landlab``), collectively.
+goSPL``), collectively.
 """
 
 import numpy as np
@@ -414,8 +419,8 @@ def _ckptPath(info, key):
 def checkpoint_model_grid(info):
     """
     ASPECT checkpoint: goSPL's state at the current time, in
-    ``<Output directory>/<Current checkpoint ID>/`` (ASPECT passes its
-    ``landlab_checkpoints/`` folder), with `Model.checkpoint`.
+    ``<Output directory>/<Current checkpoint ID>/`` (the plugin passes
+    ``<ASPECT output>/gospl_checkpoints/``), with `Model.checkpoint`.
     """
     _model().model.checkpoint(_ckptPath(info, "Current checkpoint ID"))
 

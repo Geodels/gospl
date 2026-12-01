@@ -1,0 +1,194 @@
+# A 2-D lithospheric rift (200 km x 100 km, 1 cm/yr of extension) whose top
+# surface is moved by goSPL: ASPECT's FastScape/Landlab test set-up
+# (tests/mesh_deformation/fastscape_test_open_ghost_nodes.prm and
+# landlab_boundary_composition.prm, ASPECT 4f97e0375d) with the `gospl` mesh
+# deformation model. Run from this folder, after `python make_mesh.py`:
+#
+#   mpirun -n 4 aspect rift_2d.prm
+#
+# libgospl.so is built from contrib/aspect (README.md there).
+
+set Additional shared libraries            = ../../libgospl.so
+
+set Dimension                              = 2
+set Start time                             = 0
+set End time                               = 1e6
+set Use years instead of seconds           = true
+set Nonlinear solver scheme                = single Advection, iterated defect correction Stokes
+set Nonlinear solver tolerance             = 1e-4
+set Max nonlinear iterations               = 5
+set CFL number                             = 0.5
+set Maximum time step                      = 20e3
+set Output directory                       = output-rift-2d
+set Pressure normalization                 = no
+
+subsection Checkpointing
+  set Steps between checkpoint = 20
+end
+
+subsection Formulation
+  set Formulation = Boussinesq approximation
+end
+
+subsection Geometry model
+  set Model name = box
+  subsection Box
+    set X repetitions = 10
+    set Y repetitions = 5
+    set X extent      = 200e3
+    set Y extent      = 100e3
+  end
+end
+
+subsection Mesh refinement
+  set Initial adaptive refinement        = 2
+  set Initial global refinement          = 0
+  set Time steps between mesh refinement = 0
+  set Strategy = minimum refinement function
+  subsection Minimum refinement function
+    set Coordinate system   = cartesian
+    set Variable names      = x,y
+    set Function expression = if ( y>=90e3, 2, if (y >=50e3, 1, 0))
+  end
+end
+
+subsection Solver parameters
+  subsection Stokes solver parameters
+    set Number of cheap Stokes solver steps = 0
+    set Stokes solver type = block AMG
+  end
+  subsection Newton solver parameters
+    set Maximum linear Stokes solver tolerance   = 1e-2
+    set Use Eisenstat Walker method for Picard iterations = true
+  end
+end
+
+# goSPL moves the top boundary (contrib/aspect/gospl.cc): it runs on the first
+# `MPI ranks for goSPL` ranks, with the module of gospl_surface.py.
+subsection Mesh deformation
+  set Mesh deformation boundary indicators = top: gospl
+  subsection goSPL
+    set Script path = ./
+    set Script name = gospl_surface
+    set MPI ranks for goSPL = 1
+  end
+end
+
+subsection Boundary velocity model
+  set Prescribed velocity boundary indicators = left x: function, right x:function, bottom y:function
+  subsection Function
+    set Variable names      = x,y
+    set Function constants  = v=0.01, w=200.e3, d=100.e3
+    set Function expression = if (x < w/2 , -v, v) ; v*2*d/w
+  end
+end
+
+# `sediment` is 1 where material enters through the rising top surface
+# (deposits); `sediment_age` takes the model time there (set by the plugin).
+subsection Compositional fields
+  set Number of fields = 7
+  set Names of fields = noninitial_plastic_strain, plastic_strain, crust_upper, crust_lower, mantle_lithosphere, sediment, sediment_age
+  set Types of fields = strain, strain, chemical composition, chemical composition, chemical composition, chemical composition, generic
+end
+
+subsection Initial composition model
+  set List of model names = function
+  subsection Function
+    set Variable names      = x,y
+    set Function expression = 0; \
+                              if(x>50.e3 && x<150.e3 && y>50.e3, 0.5 + rand_seed(1), 0); \
+                              if(y>=80.e3, 1, 0); \
+                              if(y<80.e3 && y>=60.e3, 1, 0); \
+                              if(y<60.e3, 1, 0); \
+                              0; \
+                              0;
+  end
+end
+
+subsection Boundary composition model
+  set Fixed composition boundary indicators = top
+  set List of model names = mesh deformation, function
+  subsection Function
+    set Function expression = 0; 0; 0; 0; 0; 1; 0
+  end
+end
+
+subsection Boundary temperature model
+  set Fixed temperature boundary indicators = bottom, top
+  set List of model names = box
+  subsection Box
+    set Bottom temperature = 1613
+    set Top temperature    =  273
+  end
+end
+
+subsection Initial temperature model
+  set List of model names = function
+  subsection Function
+    set Variable names = x,y
+    set Function constants = h=100e3, ts1=273, ts2=633, ts3=893, \
+                             A1=1.e-6, A2=0.25e-6, A3=0.0, \
+                             k1=2.5, k2=2.5, k3=2.5, \
+                             qs1=0.055, qs2=0.035, qs3=0.030
+    set Function expression = if( (h-y)<=20.e3, \
+                                  ts1 + (qs1/k1)*(h-y) - (A1*(h-y)*(h-y))/(2.0*k1), \
+                                  if( (h-y)>20.e3 && (h-y)<=40.e3, \
+                                      ts2 + (qs2/k2)*(h-y-20.e3) - (A2*(h-y-20.e3)*(h-y-20.e3))/(2.0*k2), \
+                                      ts3 + (qs3/k3)*(h-y-40.e3) - (A3*(h-y-40.e3)*(h-y-40.e3))/(2.0*k3) ) );
+  end
+end
+
+subsection Heating model
+  set List of model names = compositional heating
+  subsection Compositional heating
+    set Use compositional field for heat production averaging = 1, 0, 0, 1, 1, 1, 1, 0
+    set Compositional heating values = 0.0, 0.0, 0.0, 1.0e-6, 0.25e-6, 0., 0.25e-6, 0
+  end
+end
+
+subsection Material model
+  set Model name = visco plastic
+  subsection Visco Plastic
+    set Reference temperature = 273
+    set Minimum strain rate = 1.e-20
+    set Reference strain rate = 1.e-16
+    set Minimum viscosity = 1e18
+    set Maximum viscosity = 1e26
+    set Define thermal conductivities = true
+    set Thermal conductivities        = 2.5
+    set Heat capacities               = 750.
+    set Densities                     = 3300, 1.0, 1.0, 2700,  2900, 3300, 2500, 2500
+    set Thermal expansivities         = 2e-5
+    set Viscosity averaging scheme = harmonic
+    set Viscous flow law = dislocation
+    set Prefactors for dislocation creep          = 6.52e-16, 1.00e-50, 1.00e-50, 8.57e-28, 7.13e-18, 6.52e-16, 8.57e-28, 8.57e-28
+    set Stress exponents for dislocation creep    =      3.5,      1.0,      1.0,      4.0,      3.0,      3.5,      4.0,      4.0
+    set Activation energies for dislocation creep =   530.e3,      0.0,      0.0,   223.e3,   345.e3,   530.e3,   223.e3,   223.e3
+    set Activation volumes for dislocation creep  =   18.e-6,      0.0,      0.0,      0.0,      0.0,   18.e-6,      0.0,      0.0
+    set Angles of internal friction = 30
+    set Cohesions                   = 20.e6
+    set Strain weakening mechanism                   = plastic weakening with plastic strain only
+    set Start plasticity strain weakening intervals  = 0.5
+    set End plasticity strain weakening intervals    = 1.5
+    set Cohesion strain weakening factors            = 0.25
+    set Friction strain weakening factors            = 0.25
+  end
+end
+
+subsection Gravity model
+  set Model name = vertical
+  subsection Vertical
+    set Magnitude = 9.81
+  end
+end
+
+subsection Postprocess
+  set List of postprocessors = topography, composition statistics, visualization
+  subsection Topography
+    set Time between text output       = 1e5
+    set Output to file = true
+  end
+  subsection Visualization
+    set Time between graphical output = 1e5
+  end
+end

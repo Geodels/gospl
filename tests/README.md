@@ -31,7 +31,7 @@ one subsystem marker. They are registered in `pyproject.toml` (authoritative).
 | `sediment` | `test_sediment.py`, `test_gravity.py`, `test_carbonate.py`, `test_waves.py`, `test_carbgeo.py`, `test_karst.py`, `test_restart.py` | mass conservation, marine routing/diffusion, `oFill`; gravity currents (budget, fine/provenance conservation, network, erosion, slope failure, spreading, defaults); carbonate production, pelagic rain, turbidity, waves, coastal erosion, the geochemistry link (budgets, partition invariance); karst dissolution (uniform lowering, residue cover, focusing, river load); restart against a continuous run |
 | `boundaries` | `test_boundaries.py` | `o/f/w/c` edges, closed-sink deposition, cyclic |
 | `advection` | `test_advection.py` | advection schemes, tectonic events, stratigraphy moved by horizontal motion (flat, cyclic, sphere; serial) |
-| `coupling` | `test_coupling.py`, `test_aspect_coupling.py`, `test_aspect_adapter.py` | step-by-step driving (`runStep`/`advance`/`finalise`), in-memory tectonic rates (`setTectonics`) bitwise equal to file events, goSPL on part of the ranks, the ASPECT converter, the two-way ASPECT adapter driven by the mock ASPECT |
+| `coupling` | `test_coupling.py`, `test_aspect_coupling.py`, `test_aspect_adapter.py` | step-by-step driving (`runStep`/`advance`/`finalise`), in-memory tectonic rates (`setTectonics`) bitwise equal to file events, goSPL on part of the ranks, the ASPECT converter, the two-way ASPECT adapter driven by the mock ASPECT, the goSPL side of `contrib/aspect/examples/rift_2d` |
 | `flexure` | `test_flexure.py` | flat FEM, global DH grid |
 | `orography` | `test_orography.py` | orographic rain |
 | `ice` | `test_ice.py` | diagnostic glacial model, till, meltwater |
