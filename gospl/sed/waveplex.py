@@ -3,14 +3,14 @@ import numpy as np
 import petsc4py
 from mpi4py import MPI
 
-from gospl import COMM
+from gospl import COMM, PCOMM
 from time import process_time
 
 if "READTHEDOCS" not in os.environ:
     from gospl._fortran import getfacevelocity
     from gospl._fortran import advecupwind
 
-MPIrank = petsc4py.PETSc.COMM_WORLD.Get_rank()
+MPIrank = PCOMM.Get_rank()
 
 
 class WaveMesh(object):
@@ -238,7 +238,7 @@ class WaveMesh(object):
         if getattr(self, "_waveSmMat", None) is None:
             kd = np.full(self.lpoints, self.waveRefLength ** 2, dtype=np.float64)
             self._waveSmMat = self._buildDiffMat(kd)
-            ksp = petsc4py.PETSc.KSP().create(petsc4py.PETSc.COMM_WORLD)
+            ksp = petsc4py.PETSc.KSP().create(PCOMM)
             ksp.setType("fgmres")
             ksp.getPC().setType("bjacobi")
             ksp.setTolerances(rtol=1.0e-10, max_it=2000)
@@ -302,7 +302,7 @@ class WaveMesh(object):
                                         op=MPI.LAND)
         if acyc:
             if self._ksp_wave_dag is None:
-                kd = petsc4py.PETSc.KSP().create(petsc4py.PETSc.COMM_WORLD)
+                kd = petsc4py.PETSc.KSP().create(PCOMM)
                 kd.setType("fgmres")
                 pc = kd.getPC()
                 pc.setType("python")
@@ -324,7 +324,7 @@ class WaveMesh(object):
                 self.dm.globalToLocal(self.tmp1, self.tmpL)
                 return self.tmpL.getArray().copy()
         if self._ksp_wave is None:
-            ksp = petsc4py.PETSc.KSP().create(petsc4py.PETSc.COMM_WORLD)
+            ksp = petsc4py.PETSc.KSP().create(PCOMM)
             ksp.setType("gmres")
             ksp.getPC().setType("bjacobi")
             ksp.setTolerances(rtol=1.0e-10, atol=1.0e-14, max_it=2000)

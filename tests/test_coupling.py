@@ -292,74 +292,102 @@ import sys
 import numpy as np
 from mpi4py import MPI
 
+# argv: mode (init | set | world), ranks per goSPL model, one input per model
 world = MPI.COMM_WORLD
-split = sys.argv[1] == "split"
-color = world.rank // 2 if split else 0
-comm = world.Split(color, world.rank) if split else world
+mode, per, ymls = sys.argv[1], int(sys.argv[2]), sys.argv[3:]
+color = world.rank // per
+comm = world.Split(color, world.rank)
 import petsc4py
-petsc4py.init(sys.argv[:1], comm=comm)
+if mode == "init":
+    # the program initialises PETSc on goSPL's ranks only
+    petsc4py.init(sys.argv[:1], comm=comm)
+else:
+    # PETSc on all the ranks, as deal.II does when built with PETSc
+    petsc4py.init(sys.argv[:1])
 import gospl
-from gospl.model import Model
+if mode == "set":
+    gospl.set_comm(comm)
+if color < len(ymls):
+    from gospl.model import Model
 
-yml = sys.argv[2 + color]
-m = Model(yml, verbose=False, showlog=False)
-m.runProcesses()
-own = m.getOwnedNodes()
-ids = m.getLocalIDs()[own]
-parts = gospl.COMM.gather((ids, m.getField("elev")[own], m.getField("erodep")[own],
-                           m.getField("FA")[own]), root=0)
-size = gospl.COMM.Get_size()
-m.destroy()
-if gospl.COMM.Get_rank() == 0:
-    n = sum(len(p[0]) for p in parts)
-    out = {k: np.zeros(n) for k in ("elev", "erodep", "FA")}
-    for p in parts:
-        for j, k in enumerate(("elev", "erodep", "FA")):
-            out[k][p[0]] = p[1 + j]
-    np.savez(yml.replace(".yml", ".npz"), size=size, **out)
+    yml = ymls[color]
+    m = Model(yml, verbose=False, showlog=False)
+    m.runProcesses()
+    own = m.getOwnedNodes()
+    ids = m.getLocalIDs()[own]
+    parts = gospl.COMM.gather((ids, m.getField("elev")[own], m.getField("erodep")[own],
+                               m.getField("FA")[own]), root=0)
+    size = gospl.COMM.Get_size()
+    m.destroy()
+    if gospl.COMM.Get_rank() == 0:
+        n = sum(len(p[0]) for p in parts)
+        out = {k: np.zeros(n) for k in ("elev", "erodep", "FA")}
+        for p in parts:
+            for j, k in enumerate(("elev", "erodep", "FA")):
+                out[k][p[0]] = p[1 + j]
+        np.savez(yml.replace(".yml", ".npz"), size=size, **out)
+# the other ranks (another code's) wait here: a goSPL collective on the world
+# communicator would hang the job or mix the models' data
 world.Barrier()
 '''
 
 
-@pytest.mark.mpi
-@pytest.mark.parallel
-def test_two_models_on_sub_communicators(tmp_path):
-    """Two different goSPL models run side by side in one 4-rank job, each on
-    half of the ranks (PETSc initialised on a sub-communicator before goSPL
-    is imported, as a coupled code does), and each gives bitwise the run of
-    that model alone at np=2. A goSPL collective left on MPI_COMM_WORLD would
-    deadlock the job or mix the two models' data."""
+def _run_child(tmp_path, nproc, args):
     import subprocess
     import sys
 
     from _helpers import MPI_TIMEOUT, mpi_child_env
 
+    r = subprocess.run(["mpirun", "-n", str(nproc), sys.executable, "child.py"] + args,
+                       cwd=tmp_path, env=mpi_child_env(), capture_output=True, text=True,
+                       timeout=MPI_TIMEOUT)
+    assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
+
+
+@pytest.mark.mpi
+@pytest.mark.parallel
+@pytest.mark.parametrize("case", ["petsc-on-sub", "set-comm-halves", "set-comm-one-rank"])
+def test_models_on_part_of_the_ranks(tmp_path, case):
+    """goSPL on part of the ranks of a 4-rank job gives bitwise the run of the
+    same model alone: (petsc-on-sub) PETSc initialised on goSPL's ranks only,
+    two different models on the two halves; (set-comm-halves) PETSc
+    initialised on all the ranks, as by a deal.II built with PETSc, and
+    `gospl.set_comm` on each half; (set-comm-one-rank) the same with one
+    goSPL rank and three idle ones, ASPECT's Landlab-plugin layout. A goSPL
+    collective or PETSc object on the world communicator would hang the job
+    or mix the models' data."""
     if shutil.which("mpirun") is None:
         pytest.skip("mpirun not on PATH")
     for f in ("minimal_strat.yml", "mesh.npz"):
         shutil.copy(FIX / f, tmp_path / f)
     yml = (tmp_path / "minimal_strat.yml").read_text()
-    a = _with_output(yml, "outA")
-    b = _with_output(yml, "outB").replace("K: 4.0e-6", "K: 8.0e-6").replace("dt: 10.", "dt: 20.")
+    texts = {"a": _with_output(yml, "outA"),
+             "b": _with_output(yml, "outB").replace("K: 4.0e-6", "K: 8.0e-6").replace("dt: 10.", "dt: 20.")}
     (tmp_path / "child.py").write_text(_SUBCOMM_SCRIPT)
-    res = {}
-    for tag, n, mode in (("split", 4, "split"), ("alone", 2, "world")):
-        for name, text in (("a", a), ("b", b)):
-            (tmp_path / ("%s_%s.yml" % (name, tag))).write_text(text.replace(
-                "dir: 'out", "dir: '%s_out" % tag))
-        cmds = [["mpirun", "-n", str(n), sys.executable, "child.py", mode,
-                 "a_%s.yml" % tag, "b_%s.yml" % tag]]
-        if mode == "world":
-            cmds.append(["mpirun", "-n", "2", sys.executable, "child.py", mode,
-                         "b_%s.yml" % tag, "b_%s.yml" % tag])
-        for cmd in cmds:
-            r = subprocess.run(cmd, cwd=tmp_path, env=mpi_child_env(), capture_output=True,
-                               text=True, timeout=MPI_TIMEOUT)
-            assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
-        res[tag] = {k: dict(np.load(tmp_path / ("%s_%s.npz" % (k, tag)))) for k in ("a", "b")}
-    for k in ("a", "b"):
-        assert int(res["split"][k]["size"]) == 2
+    mode, per, names = {"petsc-on-sub": ("init", 2, "ab"), "set-comm-halves": ("set", 2, "ab"),
+                        "set-comm-one-rank": ("set", 1, "a")}[case]
+    for tag in ("job", "alone"):
+        for k in names:
+            (tmp_path / ("%s_%s.yml" % (k, tag))).write_text(
+                texts[k].replace("dir: 'out", "dir: '%s_out" % tag))
+    _run_child(tmp_path, 4, [mode, str(per)] + ["%s_job.yml" % k for k in names])
+    for k in names:
+        _run_child(tmp_path, per, ["world", str(per), "%s_alone.yml" % k])
+    res = {tag: {k: dict(np.load(tmp_path / ("%s_%s.npz" % (k, tag)))) for k in names}
+           for tag in ("job", "alone")}
+    for k in names:
+        assert int(res["job"][k]["size"]) == per
         for f in ("elev", "erodep", "FA"):
-            assert np.array_equal(res["split"][k][f], res["alone"][k][f]), (k, f)
-    # the two models differ (so a mix-up would show)
-    assert not np.array_equal(res["split"]["a"]["elev"], res["split"]["b"]["elev"])
+            assert np.array_equal(res["job"][k][f], res["alone"][k][f]), (k, f)
+    if len(names) == 2:
+        assert not np.array_equal(res["job"]["a"]["elev"], res["job"]["b"]["elev"])
+
+
+def test_set_comm_after_import_is_refused():
+    """`gospl.set_comm` after goSPL's modules are imported would leave them
+    on the old communicator: refused with a clear message."""
+    import gospl
+    import gospl.model  # noqa: F401
+
+    with pytest.raises(RuntimeError, match="before importing"):
+        gospl.set_comm(gospl.COMM)

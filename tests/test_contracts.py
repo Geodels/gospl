@@ -283,25 +283,29 @@ def test_every_method_is_in_the_api_reference():
 
 def test_model_code_uses_the_gospl_communicator():
     """
-    Protects: goSPL can run on a sub-communicator of a coupled job (PETSc
-    initialised on it before goSPL is imported). Every mpi4py collective of
-    the model must then use ``gospl.COMM`` (PETSc's world communicator), not
-    ``MPI.COMM_WORLD``: one collective on the world communicator deadlocks the
-    coupled job (the other code's ranks never call it) or mixes the two
-    codes' data. The post-processing tools (``gospl/analyse``) run on their
-    own and are exempt. Guarded end to end by
-    ``tests/test_coupling.py::test_two_models_on_sub_communicators``.
+    Protects: goSPL can run on part of the ranks of a coupled job, whoever
+    initialised PETSc (``gospl.set_comm``, or ``petsc4py.init(comm=sub)``
+    before importing goSPL). Every collective of the model must then use
+    goSPL's communicator: ``COMM`` (mpi4py) or ``PCOMM`` (petsc4py), never
+    ``MPI.COMM_WORLD`` or ``PETSc.COMM_WORLD``, and ``garbage_cleanup`` must
+    be given ``PCOMM`` (it defaults to PETSc's world). One collective on the
+    world communicator deadlocks the coupled job (the other code's ranks
+    never call it) or mixes the two codes' data. The post-processing tools
+    (``gospl/analyse``) run on their own and are exempt; ``gospl/__init__.py``
+    defines the defaults. Guarded end to end by
+    ``tests/test_coupling.py::test_models_on_part_of_the_ranks``.
     """
     import re
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1] / "gospl"
+    pats = [r"\bMPI\.COMM_WORLD\b", r"\bPETSc\.COMM_WORLD\b", r"PETSc\.garbage_cleanup\(\s*\)"]
     bad = []
     for f in sorted(root.rglob("*.py")):
-        if "analyse" in f.parts:
+        if "analyse" in f.parts or f.name == "__init__.py" and f.parent == root:
             continue
         for k, line in enumerate(f.read_text().splitlines(), 1):
             code = line.split("#", 1)[0]
-            if re.search(r"\bMPI\.COMM_WORLD\b", code):
+            if any(re.search(p, code) for p in pats):
                 bad.append("%s:%d: %s" % (f.relative_to(root.parent), k, line.strip()))
-    assert not bad, "use `from gospl import COMM`:\n" + "\n".join(bad)
+    assert not bad, "use `from gospl import COMM, PCOMM`:\n" + "\n".join(bad)

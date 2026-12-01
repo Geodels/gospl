@@ -9,7 +9,7 @@ import scipy.sparse
 
 from mpi4py import MPI
 
-from gospl import COMM
+from gospl import COMM, PCOMM
 from time import process_time
 
 from gospl.tools.constants import JACOBI_ATOL, JACOBI_MAXIT, JACOBI_QMAX, MARINE_SMOOTH_N_LAND, MARINE_SMOOTH_N_SEA
@@ -26,7 +26,7 @@ if "READTHEDOCS" not in os.environ:
     from gospl._fortran import jacobidiff
     from gospl._fortran import donordiff
 
-MPIrank = petsc4py.PETSc.COMM_WORLD.Get_rank()
+MPIrank = PCOMM.Get_rank()
 
 
 def _rowsum(a):
@@ -812,7 +812,7 @@ class hillSLP(object):
         :return: the configured PETSc KSP (caller caches and owns it).
         """
 
-        ksp = petsc4py.PETSc.KSP().create(petsc4py.PETSc.COMM_WORLD)
+        ksp = petsc4py.PETSc.KSP().create(PCOMM)
         ksp.setType("richardson")
         ksp.getPC().setType("bjacobi")
         ksp.setTolerances(rtol=self.rtol)
@@ -945,7 +945,7 @@ class hillSLP(object):
         self._nlChan = self._channelMask()
 
         if self._snes_hill is None:
-            snes = petsc4py.PETSc.SNES().create(comm=petsc4py.PETSc.COMM_WORLD)
+            snes = petsc4py.PETSc.SNES().create(comm=PCOMM)
             snes.setTolerances(rtol=self.snes_rtol, atol=self.snes_atol,
                                max_it=self.snes_maxit,
                                stol=0.0)
@@ -1638,7 +1638,7 @@ class hillSLP(object):
 
         # Cached TS (rosw IMEX) shared across all _diffuseImplicit callers.
         if self._ts_marine is None:
-            ts = petsc4py.PETSc.TS().create(comm=petsc4py.PETSc.COMM_WORLD)
+            ts = petsc4py.PETSc.TS().create(comm=PCOMM)
             ts.setType("rosw")
             ts.setIFunction(self._evalFunctionMardDiff, self.tmp1)
             ts.setIJacobian(self._evalJacobianMardDiff, self._dmMat())

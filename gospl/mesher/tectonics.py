@@ -5,7 +5,7 @@ import numpy as np
 
 from mpi4py import MPI
 
-from gospl import COMM
+from gospl import COMM, PCOMM
 from scipy import spatial
 from time import process_time
 
@@ -19,8 +19,8 @@ if "READTHEDOCS" not in os.environ:
     from gospl._fortran import getrange
     from gospl._fortran import getfacevelocity
 
-MPIrank = petsc4py.PETSc.COMM_WORLD.Get_rank()
-MPIsize = petsc4py.PETSc.COMM_WORLD.Get_size()
+MPIrank = PCOMM.Get_rank()
+MPIsize = PCOMM.Get_size()
 
 
 class Tectonics(object):
@@ -1153,7 +1153,7 @@ class Tectonics(object):
         rstart = self.hGlobal.getOwnershipRange()[0]
         app = self.locIDs[own].astype(PETSc.IntType)
         pidx = np.arange(rstart, rstart + len(own), dtype=PETSc.IntType)
-        ao = PETSc.AO().createMemoryScalable(app, pidx, comm=PETSc.COMM_WORLD)
+        ao = PETSc.AO().createMemoryScalable(app, pidx, comm=PCOMM)
         want = ao.app2petsc(np.asarray(ids, dtype=PETSc.IntType).copy())
         ao.destroy()
         return want
@@ -1174,7 +1174,7 @@ class Tectonics(object):
         """
 
         PETSc = petsc4py.PETSc
-        comm = PETSc.COMM_WORLD
+        comm = PCOMM
         names = list(fields)
         flat = [np.asarray(fields[n]).reshape(self.lpoints, -1) for n in names]
         widths = [f.shape[1] for f in flat]

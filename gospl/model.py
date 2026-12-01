@@ -3,7 +3,7 @@ import sys
 
 from mpi4py import MPI
 
-from gospl import COMM
+from gospl import COMM, PCOMM
 from time import process_time
 
 if "READTHEDOCS" not in os.environ:
@@ -738,7 +738,7 @@ class Model(
 
                 viewer = petsc4py.PETSc.Viewer().createASCII(
                     os.path.join(self.outputDir, "petsc_log.txt"),
-                    comm=petsc4py.PETSc.COMM_WORLD,
+                    comm=PCOMM,
                 )
                 petsc4py.PETSc.Log.view(viewer)
                 viewer.destroy()

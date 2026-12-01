@@ -11,14 +11,14 @@ import scipy.sparse
 
 from mpi4py import MPI
 
-from gospl import COMM
+from gospl import COMM, PCOMM
 from time import process_time
 
 if "READTHEDOCS" not in os.environ:
     from gospl._fortran import mfdreceivers, dagorder, dagsweep
 
-MPIrank = petsc4py.PETSc.COMM_WORLD.Get_rank()
-MPIcomm = petsc4py.PETSc.COMM_WORLD
+MPIrank = PCOMM.Get_rank()
+MPIcomm = PCOMM
 # KSP divergence reason returned by _kspStallTest (stalled routing solve).
 STALL_REASON = petsc4py.PETSc.KSP.ConvergedReason.DIVERGED_BREAKDOWN
 
@@ -427,7 +427,7 @@ class FAMesh(object):
         :return: vector2 PETSc vector of the new flow discharge values
         """
         if self._ksp_fallback is None:
-            ksp = petsc4py.PETSc.KSP().create(petsc4py.PETSc.COMM_WORLD)
+            ksp = petsc4py.PETSc.KSP().create(PCOMM)
             # Fallback = plain Richardson with NO preconditioner: the IDA
             # fixed-point x <- b + W^T x. The primary's bjacobi is fast but, on
             # this non-normal (I - W^T) operator, its per-rank blocks DESTABILISE
@@ -713,7 +713,7 @@ class FAMesh(object):
         self._routingPond = None
 
         if self._ksp_main is None:
-            ksp = petsc4py.PETSc.KSP().create(petsc4py.PETSc.COMM_WORLD)
+            ksp = petsc4py.PETSc.KSP().create(PCOMM)
             # Primary solver + preconditioner (override via env GOSPL_FLOW_KSP /
             # GOSPL_FLOW_PC). The (I - W^T) matrix is ill-conditioned (rho ~ 1
             # from long flat drainage chains) so it NEEDS acceleration: bjacobi
@@ -1169,7 +1169,7 @@ class FAMesh(object):
                 bool(self._dag_pc.prepare(matrix)), op=MPI.LAND)
             if acyclic:
                 if self._ksp_dag is None:
-                    kd = petsc4py.PETSc.KSP().create(petsc4py.PETSc.COMM_WORLD)
+                    kd = petsc4py.PETSc.KSP().create(PCOMM)
                     kd.setType("fgmres")
                     pc = kd.getPC()
                     pc.setType("python")
@@ -1182,7 +1182,7 @@ class FAMesh(object):
         if ksp is None and dag_only:
             return None
         if ksp is None and self._ksp_exact is None:
-            ksp = petsc4py.PETSc.KSP().create(petsc4py.PETSc.COMM_WORLD)
+            ksp = petsc4py.PETSc.KSP().create(PCOMM)
             ksp.setType("fgmres")
             ksp.getPC().setType("bjacobi")
             ksp.setOptionsPrefix("flowaccx_")

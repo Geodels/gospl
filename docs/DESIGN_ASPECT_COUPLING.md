@@ -6,7 +6,8 @@ returns the change of the topography, which moves ASPECT's top boundary. The
 load of the eroded and deposited material then acts on the mantle and
 lithosphere in ASPECT itself.
 
-Status (2026-12-01): design. Done on the branch: the one-way coupling through
+Status (2026-12-01): design. Done on the branch: goSPL on any communicator
+whoever initialised PETSc (`gospl.set_comm`), the one-way coupling through
 files (`scripts/aspect_to_gospl.py`), the step API (`Model.runStep`,
 `advance`, `getField`, `getLocalIDs`, `getOwnedNodes`), tectonic rates from
 memory (`Tectonics.setTectonics`) and goSPL on a sub-communicator
@@ -106,9 +107,10 @@ smoothing length, options below).
 
 ### 2.1 Set-up
 
-- `initialize(comm)`: with a handle, `petsc4py.init(comm=MPI.Comm.f2py(comm))`
-  before importing goSPL (`gospl.COMM` is then that communicator, see
-  section 4); create the `Model` (its mesh, initial elevation, flow).
+- `initialize(comm)`: `gospl.set_comm(MPI.Comm.f2py(comm))` (or
+  `MPI.COMM_SELF` when `comm` is `None`, one rank) before importing
+  `gospl.model`, whoever initialised PETSc (section 4); create the `Model`
+  (its mesh, initial elevation, flow).
 - `get_grid_*`: the coordinates of this rank's **owned** goSPL nodes
   (`getOwnedNodes`), so every node is evaluated once:
   - box: goSPL x, y plus an offset (`xy_offset`) in ASPECT's frame;
@@ -189,7 +191,7 @@ arbitrary step.
 | A1 box, 1 rank | the adapter (2.1 to 2.5), time option (a), smoothing | A0 | pure-Python tests calling the adapter like ASPECT (no ASPECT needed); in ASPECT: an eroding box (the FastScape cookbook geometry) |
 | A2 sphere | radial/tangential velocities, radius scaling | A1 | rigid rotation (zero `dh` from advection of a flat surface), uplift of a cap |
 | A3 restart | checkpoint/load (2.6) | A1 | restarted coupled run = continuous run |
-| A4 goSPL on several ranks | lift `MPI ranks for Landlab == 1` in ASPECT (a pull request to ASPECT); goSPL independent of PETSc's world communicator (section 4) | A1, ASPECT developers | goSPL at np=1 and np=4 inside a 16-rank ASPECT run, same result as np=4 alone |
+| A4 goSPL on several ranks | lift `MPI ranks for Landlab == 1` in ASPECT (a pull request to ASPECT; the communicator split and handle are already there); goSPL's side is done (`gospl.set_comm`, section 4) | A1, ASPECT developers | goSPL at np=1 and np=4 inside a 16-rank ASPECT run, same result as np=4 alone |
 | A5 coupled physics | erodibility from ASPECT fields (`strain rate`, a rock-type compositional field) with a goSPL `setErodibility`; deposit lithology as `boundary_composition` (C++: a goSPL plugin deriving from the Landlab one, or a generic hook upstream); option (b) of 2.3 | A1 | conservation of the deposit volume in ASPECT's fields |
 
 ## 4. MPI and PETSc inside ASPECT
@@ -203,12 +205,16 @@ FastScape. goSPL then runs on the first `n` ASPECT ranks.
   (1) petsc4py must be built against **that** PETSc (two PETSc libraries in
   one process do not work), and (2) PETSc's world is then ASPECT's: goSPL on a
   subset of ranks (or on 1 rank of a parallel ASPECT run) would call its
-  collectives on all ranks and hang. Two ways out: deal.II without PETSc
-  (ASPECT's default linear algebra is Trilinos), or goSPL creating all its
-  PETSc objects on `gospl.COMM` instead of `PETSc.COMM_WORLD` (the 64 sites
-  pass the communicator explicitly already; `garbage_cleanup` takes one too).
-  The second makes goSPL independent of whoever initialised PETSc and is
-  worth doing in A4. A0 must check which case the target build is in.
+  collectives on all ranks and hang. **Done (2026-12-01):** goSPL no longer
+  depends on PETSc's world: `gospl.set_comm(comm)`, called by the adapter's
+  `initialize` before it imports the model, puts every goSPL collective
+  (`gospl.COMM`) and PETSc object (`gospl.PCOMM`) on the communicator ASPECT
+  passes (`tests/test_coupling.py::test_models_on_part_of_the_ranks`: PETSc
+  initialised on all 4 ranks, goSPL on 2 + 2 or on 1, bitwise equal to the
+  models alone). With a deal.II without PETSc (ASPECT's default linear
+  algebra is Trilinos), goSPL's own `petsc4py.init` initialises PETSc on
+  MPI_COMM_WORLD and `set_comm` works the same. What remains for A0: that
+  petsc4py and deal.II load the same PETSc library.
 - **mpi4py.** MPI is already initialised by ASPECT; mpi4py then neither
   initialises nor finalises it.
 - **Exit order.** `main.cc` finalises Python after MPI (`Py_FinalizeEx` in a

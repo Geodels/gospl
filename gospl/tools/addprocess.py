@@ -2,6 +2,8 @@ import os
 import gc
 import sys
 import petsc4py
+
+from gospl import PCOMM
 from gospl.tools.petscgc import safe_garbage_cleanup
 import numpy as np
 import pandas as pd
@@ -16,9 +18,9 @@ if "READTHEDOCS" not in os.environ:
     from gospl._fortran import getfacevelocity
     from gospl._fortran import advecupwind
 
-MPIrank = petsc4py.PETSc.COMM_WORLD.Get_rank()
-MPIsize = petsc4py.PETSc.COMM_WORLD.Get_size()
-MPIcomm = petsc4py.PETSc.COMM_WORLD
+MPIrank = PCOMM.Get_rank()
+MPIsize = PCOMM.Get_size()
+MPIcomm = PCOMM
 
 
 class GridProcess(object):
@@ -644,7 +646,7 @@ class GridProcess(object):
         if self._flexA is not None:
             self._flexA.destroy()
         self._flexA = A
-        ksp = petsc4py.PETSc.KSP().create(petsc4py.PETSc.COMM_WORLD)
+        ksp = petsc4py.PETSc.KSP().create(PCOMM)
         ksp.setOptionsPrefix("flexfem_")
         ksp.setOperators(A)
         ksp.setType("preonly")
@@ -786,7 +788,7 @@ class GridProcess(object):
         """
 
         if self._oroKSP is None:
-            ksp = petsc4py.PETSc.KSP().create(petsc4py.PETSc.COMM_WORLD)
+            ksp = petsc4py.PETSc.KSP().create(PCOMM)
             ksp.setType("gmres")
             ksp.getPC().setType("bjacobi")
             ksp.setTolerances(rtol=1.0e-8)

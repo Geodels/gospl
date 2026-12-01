@@ -7,14 +7,14 @@ import numpy_indexed as npi
 
 from mpi4py import MPI
 
-from gospl import COMM
+from gospl import COMM, PCOMM
 from time import process_time
 
 if "READTHEDOCS" not in os.environ:
     from gospl._fortran import mfdreceivers
 
-MPIrank = petsc4py.PETSc.COMM_WORLD.Get_rank()
-MPIcomm = petsc4py.PETSc.COMM_WORLD
+MPIrank = PCOMM.Get_rank()
+MPIcomm = PCOMM
 
 
 class SPL(object):
@@ -216,7 +216,7 @@ class SPL(object):
         hq_vec = rhs_vec.duplicate()
 
         # Define solver and precondition conditions
-        ksp = petsc4py.PETSc.KSP().create(petsc4py.PETSc.COMM_WORLD)
+        ksp = petsc4py.PETSc.KSP().create(PCOMM)
         # Options prefix so the coupled solve can be tuned from the command line
         # without editing code, e.g. `-spl_ed_pc_fieldsplit_type additive` or
         # `-spl_ed_fieldsplit_h_pc_type hypre`.

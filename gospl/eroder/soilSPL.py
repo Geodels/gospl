@@ -9,7 +9,7 @@ import numpy_indexed as npi
 
 from mpi4py import MPI
 
-from gospl import COMM
+from gospl import COMM, PCOMM
 from time import process_time
 
 from gospl.tools.constants import BEDROCK_EXPOSED, ICE_COVER_MIN, FILL_LEVEL_TOL
@@ -20,7 +20,7 @@ if "READTHEDOCS" not in os.environ:
     from gospl._fortran import local_spl_coeff
     from gospl._fortran import jacobiancoeff
 
-MPIrank = petsc4py.PETSc.COMM_WORLD.Get_rank()
+MPIrank = PCOMM.Get_rank()
 
 
 class soilSPL(object):
@@ -251,7 +251,7 @@ class soilSPL(object):
         """
 
         opts = petsc4py.PETSc.Options()
-        snes = petsc4py.PETSc.SNES().create(comm=petsc4py.PETSc.COMM_WORLD)
+        snes = petsc4py.PETSc.SNES().create(comm=PCOMM)
         f = self.hGlobal.duplicate()
         snes.setFunction(self._form_residual_soil, f)
         if self.verbose:
@@ -1307,7 +1307,7 @@ class soilSPL(object):
         :return: the PETSc TS
         """
         if self._ts_soil is None:
-            ts = petsc4py.PETSc.TS().create(comm=petsc4py.PETSc.COMM_WORLD)
+            ts = petsc4py.PETSc.TS().create(comm=PCOMM)
             # arkimex: IMEX Runge-Kutta schemes | rosw: Rosenbrock W-schemes
             ts.setType("rosw")
             ts.setIFunction(self._evalFunctionSoil, self.tmp1)

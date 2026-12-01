@@ -2,12 +2,12 @@ import numpy as np
 import petsc4py
 from mpi4py import MPI
 
-from gospl import COMM
+from gospl import COMM, PCOMM
 from time import process_time
 
 from gospl.tools.constants import CARB_SUBSTEP_GROWTH, DEPOSIT_FLOOR, ICE_COVER_MIN
 
-MPIrank = petsc4py.PETSc.COMM_WORLD.Get_rank()
+MPIrank = PCOMM.Get_rank()
 
 
 class CarbMesh(object):
@@ -206,7 +206,7 @@ class CarbMesh(object):
             # The same stiff screened operator as the clay decay: algebraic
             # multigrid where PETSc has hypre (block Jacobi needed hundreds of
             # iterations for decay lengths of tens of cells).
-            ksp = petsc4py.PETSc.KSP().create(petsc4py.PETSc.COMM_WORLD)
+            ksp = petsc4py.PETSc.KSP().create(PCOMM)
             ksp.setType("fgmres")
             if petsc4py.PETSc.Sys.hasExternalPackage("hypre"):
                 ksp.getPC().setType("hypre")
@@ -375,7 +375,7 @@ class CarbMesh(object):
             # the step on a 47k-node margin). Algebraic multigrid (hypre, as
             # the groundwater head) where PETSc has it, at 1e-8 (the benchmark
             # checks the exact discrete solution to that, 2026-11-25).
-            ksp = petsc4py.PETSc.KSP().create(petsc4py.PETSc.COMM_WORLD)
+            ksp = petsc4py.PETSc.KSP().create(PCOMM)
             ksp.setType("fgmres")
             if petsc4py.PETSc.Sys.hasExternalPackage("hypre"):
                 ksp.getPC().setType("hypre")
@@ -558,7 +558,7 @@ class CarbMesh(object):
             return
         kd = np.full(self.lpoints, self.carbExpLength ** 2, dtype=np.float64)
         self._carbMat = self._buildDiffMat(kd)
-        ksp = petsc4py.PETSc.KSP().create(petsc4py.PETSc.COMM_WORLD)
+        ksp = petsc4py.PETSc.KSP().create(PCOMM)
         ksp.setType("fgmres")
         ksp.getPC().setType("bjacobi")
         ksp.setTolerances(rtol=1.0e-10, atol=1.0e-12, max_it=2000)

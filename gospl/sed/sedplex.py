@@ -10,7 +10,7 @@ import scipy.sparse
 
 from mpi4py import MPI
 
-from gospl import COMM
+from gospl import COMM, PCOMM
 from time import process_time
 
 if "READTHEDOCS" not in os.environ:
@@ -20,7 +20,7 @@ if "READTHEDOCS" not in os.environ:
     from gospl._fortran import sedsweepc
 from gospl.flow.flowplex import csr_for_fortran
 
-MPIrank = petsc4py.PETSc.COMM_WORLD.Get_rank()
+MPIrank = PCOMM.Get_rank()
 
 
 class SEDMesh(object):

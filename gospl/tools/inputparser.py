@@ -1,6 +1,8 @@
 import os
 import sys
 import petsc4py
+
+from gospl import PCOMM
 import numpy as np
 import pandas as pd
 
@@ -10,7 +12,7 @@ if "READTHEDOCS" not in os.environ:
     from ruamel.yaml import YAML
     from scipy.interpolate import interp1d
 
-MPIrank = petsc4py.PETSc.COMM_WORLD.Get_rank()
+MPIrank = PCOMM.Get_rank()
 
 # Sentinel for an unprescribed glacier terminus altitude (``ice.hterm``): the
 # effective terminus floor is then the sea-level position (see
@@ -265,7 +267,7 @@ class ReadYaml(object):
         # garbage rather than a wrong-but-finite answer. Fail fast with a clear
         # message instead. (A parallel-safe cylinder-seam discretisation is a
         # tracked follow-up.)
-        if 'c' in self.boundCond and petsc4py.PETSc.COMM_WORLD.Get_size() > 1:
+        if 'c' in self.boundCond and PCOMM.Get_size() > 1:
             raise ValueError(
                 "Cyclic (periodic) boundary conditions (bc='%s') are currently "
                 "supported only in SERIAL (one MPI rank). The periodic mesh seam "

@@ -24,23 +24,49 @@ import petsc4py
 
 petsc4py.init(sys.argv)
 
-# goSPL's communicator. Every goSPL collective (mpi4py and PETSc) runs on
-# PETSc's world communicator: MPI_COMM_WORLD by default, or a sub-
-# communicator when the program initialises PETSc on one BEFORE importing
-# goSPL, so goSPL can run on part of the ranks of a coupled job:
+# goSPL's communicator. Every goSPL collective runs on it: `COMM` (mpi4py)
+# for raw collectives (Allreduce, bcast, gather, Barrier, Abort) and `PCOMM`
+# (petsc4py) to create PETSc objects; never `MPI.COMM_WORLD` or
+# `PETSc.COMM_WORLD` in the model code (`tests/test_contracts.py`).
 #
-#     sub = MPI.COMM_WORLD.Split(color, key)
-#     if color == 0:
-#         import petsc4py
-#         petsc4py.init(sys.argv, comm=sub)   # goSPL's init is then a no-op
-#         from gospl.model import Model
+# By default it is PETSc's world communicator: MPI_COMM_WORLD, or the
+# communicator a program gave `petsc4py.init(comm=...)` before importing
+# goSPL. A coupled program in which PETSc is already initialised on all the
+# ranks (e.g. ASPECT with a deal.II built with PETSc) runs goSPL on part of
+# them with `set_comm`, before importing any goSPL module:
 #
-# Use `from gospl import COMM` for raw mpi4py collectives (Allreduce, bcast,
-# gather, Barrier, Abort), never `MPI.COMM_WORLD`, and
-# `petsc4py.PETSc.COMM_WORLD` to create PETSc objects (both are this
-# communicator). `tests/test_contracts.py` forbids `MPI.COMM_WORLD` in the
-# model code.
+#     import gospl
+#     gospl.set_comm(sub)                    # mpi4py or petsc4py communicator
+#     from gospl.model import Model
 COMM = petsc4py.PETSc.COMM_WORLD.tompi4py()
+PCOMM = petsc4py.PETSc.COMM_WORLD
+
+
+def set_comm(comm):
+    """
+    Run goSPL on the communicator ``comm`` (an ``mpi4py`` or ``petsc4py``
+    communicator) instead of PETSc's world communicator: every goSPL
+    collective and PETSc object then lives on it, whoever initialised PETSc.
+    Call it on the ranks of ``comm`` only, before importing any other goSPL
+    module (they bind the communicator when they are imported).
+
+    :arg comm: the communicator of the ranks that run goSPL
+    """
+    global COMM, PCOMM
+    bound = sorted(name for name, mod in list(sys.modules.items())
+                   if name.startswith("gospl.") and mod is not None
+                   and ("COMM" in vars(mod) or "PCOMM" in vars(mod)))
+    if bound:
+        raise RuntimeError(
+            "gospl.set_comm must be called before importing goSPL's modules "
+            "(already imported: %s)" % ", ".join(bound))
+    if isinstance(comm, petsc4py.PETSc.Comm):
+        PCOMM = comm
+        COMM = comm.tompi4py()
+    else:
+        COMM = comm
+        PCOMM = petsc4py.PETSc.Comm(comm)
+
 
 # goSPL forwards the program argv to PETSc so PETSc command-line options work,
 # but that also makes PETSc report the app's own argparse flags (e.g. `-i`,

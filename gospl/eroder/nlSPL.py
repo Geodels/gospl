@@ -2,6 +2,8 @@ import os
 import gc
 import sys
 import petsc4py
+
+from gospl import PCOMM
 from gospl.tools.petscgc import safe_garbage_cleanup
 from gospl.tools import runsummary as _rs
 import numpy as np
@@ -14,7 +16,7 @@ if "READTHEDOCS" not in os.environ:
     from gospl._fortran import local_spl
     from gospl._fortran import local_spl_coeff
 
-MPIrank = petsc4py.PETSc.COMM_WORLD.Get_rank()
+MPIrank = PCOMM.Get_rank()
 
 
 class nlSPL(object):
@@ -220,7 +222,7 @@ class nlSPL(object):
         """
 
         opts = petsc4py.PETSc.Options()
-        snes = petsc4py.PETSc.SNES().create(comm=petsc4py.PETSc.COMM_WORLD)
+        snes = petsc4py.PETSc.SNES().create(comm=PCOMM)
         f = self.hGlobal.duplicate()
         snes.setFunction(self._form_residual_ed, f)
         if self.verbose:
@@ -437,7 +439,7 @@ class nlSPL(object):
         self.Kbr[self.seaID] = 0.0
 
         if self._snes_nl is None:
-            snes = petsc4py.PETSc.SNES().create(comm=petsc4py.PETSc.COMM_WORLD)
+            snes = petsc4py.PETSc.SNES().create(comm=PCOMM)
             snes.setTolerances(rtol=self.snes_rtol, atol=self.snes_atol,
                                max_it=self.snes_maxit,
                                stol=0.0)

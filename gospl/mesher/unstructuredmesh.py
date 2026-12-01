@@ -13,7 +13,7 @@ import pandas as pd
 
 from mpi4py import MPI
 
-from gospl import COMM
+from gospl import COMM, PCOMM
 from time import process_time
 
 from vtk.util import numpy_support  # type: ignore
@@ -27,8 +27,8 @@ if "READTHEDOCS" not in os.environ:
     from gospl._fortran import setcurvedmesh
     from gospl._fortran import updatearea
 
-MPIrank = petsc4py.PETSc.COMM_WORLD.Get_rank()
-MPIsize = petsc4py.PETSc.COMM_WORLD.Get_size()
+MPIrank = PCOMM.Get_rank()
+MPIsize = PCOMM.Get_size()
 MPIcomm = COMM
 
 
@@ -124,7 +124,7 @@ class UnstMesh(object):
             MPIcomm.bcast(coords.shape, root=0)
             # Provide the actual data on rank 0.
             self.dm = petsc4py.PETSc.DMPlex().createFromCellList(
-                dim, cells, coords, comm=petsc4py.PETSc.COMM_WORLD
+                dim, cells, coords, comm=PCOMM
             )
             del cells, coords
         else:
@@ -136,7 +136,7 @@ class UnstMesh(object):
                 dim,
                 np.zeros(cell_shape, dtype=np.int32),
                 np.zeros(coord_shape, dtype=np.float64),
-                comm=petsc4py.PETSc.COMM_WORLD,
+                comm=PCOMM,
             )
 
         return
@@ -503,7 +503,7 @@ class UnstMesh(object):
         offproc = l2g < 0
         l2g[offproc] = -(l2g[offproc] + 1)
         self.lgmap_col = petsc4py.PETSc.LGMap().create(
-            l2g, comm=petsc4py.PETSc.COMM_WORLD
+            l2g, comm=PCOMM
         )
         # Per-local-node PARTITION-INVARIANT id used by `mfdreceivers` /
         # `mfdrcvrs` (and the flat-router) to break exact ties deterministically

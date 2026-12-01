@@ -5,7 +5,7 @@ import numpy as np
 
 from mpi4py import MPI
 
-from gospl import COMM
+from gospl import COMM, PCOMM
 from time import process_time
 
 from gospl.tools.constants import ICE_DISCHARGE_REL_FLOOR
@@ -15,7 +15,7 @@ if "READTHEDOCS" not in os.environ:
     from gospl._fortran import ice_lateral_erosion
     from gospl._fortran import mfdreceivers
 
-MPIrank = petsc4py.PETSc.COMM_WORLD.Get_rank()
+MPIrank = PCOMM.Get_rank()
 
 
 class IceMesh(object):

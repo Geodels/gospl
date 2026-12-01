@@ -5,7 +5,7 @@ import numpy as np
 from time import process_time
 from mpi4py import MPI
 
-from gospl import COMM
+from gospl import COMM, PCOMM
 
 from gospl.tools import runsummary as _rs
 from gospl.tools.constants import ICE_COVER_MIN, FILL_LEVEL_TOL, SOLUTE_DISCHARGE_FLOOR
@@ -13,8 +13,8 @@ from gospl.tools.constants import ICE_COVER_MIN, FILL_LEVEL_TOL, SOLUTE_DISCHARG
 if "READTHEDOCS" not in os.environ:
     from gospl._fortran import jacobiancoeff
 
-MPIrank = petsc4py.PETSc.COMM_WORLD.Get_rank()
-MPIsize = petsc4py.PETSc.COMM_WORLD.Get_size()
+MPIrank = PCOMM.Get_rank()
+MPIsize = PCOMM.Get_size()
 
 
 class GWMesh(object):
@@ -351,7 +351,7 @@ class GWMesh(object):
         rationale as the flexure biharmonic wanting a strong solver. Options
         prefix ``gw_`` scopes any override (env ``-gw_pc_type ...``).
         """
-        ksp = petsc4py.PETSc.KSP().create(petsc4py.PETSc.COMM_WORLD)
+        ksp = petsc4py.PETSc.KSP().create(PCOMM)
         ksp.setType("fgmres")
         ksp.getPC().setType("hypre")
         ksp.setTolerances(rtol=1.0e-10, max_it=500)
@@ -1057,7 +1057,7 @@ class GWMesh(object):
         memory (2026-11-25). Override with the ``gw_solute_`` options (for
         example ``-gw_solute_ksp_type preonly -gw_solute_pc_type lu``).
         """
-        ksp = petsc4py.PETSc.KSP().create(petsc4py.PETSc.COMM_WORLD)
+        ksp = petsc4py.PETSc.KSP().create(PCOMM)
         pc = ksp.getPC()
         if direct or not petsc4py.PETSc.Sys.hasExternalPackage("hypre"):
             ksp.setType("preonly")

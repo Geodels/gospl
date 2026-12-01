@@ -1,7 +1,7 @@
 """
 Robust wrapper around PETSc's collective garbage collection.
 
-``petsc4py.PETSc.garbage_cleanup()`` flushes PETSc's *delayed-destroy*
+``petsc4py.PETSc.garbage_cleanup(PCOMM)`` flushes PETSc's *delayed-destroy*
 registry — objects created collectively but dropped (via Python refcount / GC)
 in a rank-divergent order. It is a memory-hygiene optimisation, not a
 correctness requirement, and on a healthy run it succeeds on every rank.
@@ -25,14 +25,16 @@ import petsc4py
 
 
 def safe_garbage_cleanup():
-    """Run ``petsc4py.PETSc.garbage_cleanup()``; on failure, abort ALL ranks
+    """Run ``petsc4py.PETSc.garbage_cleanup(PCOMM)``; on failure, abort ALL ranks
     cleanly rather than risk a deadlock (see module docstring)."""
     try:
-        petsc4py.PETSc.garbage_cleanup()
+        from gospl import PCOMM
+
+        petsc4py.PETSc.garbage_cleanup(PCOMM)
     except Exception as exc:
         from gospl import COMM
 
-        if petsc4py.PETSc.COMM_WORLD.getRank() == 0:
+        if PCOMM.getRank() == 0:
             print(
                 "[gospl] FATAL: PETSc garbage_cleanup() failed (%s). This is a "
                 "collective call, so the failure means an upstream MPI desync "

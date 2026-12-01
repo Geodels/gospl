@@ -145,32 +145,35 @@ For ASPECT, ``scripts/aspect_to_gospl.py`` converts its surface velocities into
 ``tectonics`` events on a goSPL mesh (one-way coupling through files).
 
 **goSPL on part of the ranks.** In a coupled job goSPL can run on a subset of
-the MPI ranks, the other code on the rest. Initialise PETSc on goSPL's
-communicator *before* importing goSPL; goSPL then runs all its collectives on
-it (``gospl.COMM``, the same communicator as ``petsc4py.PETSc.COMM_WORLD``):
+the MPI ranks, the other code on the rest, whoever initialised PETSc. Give
+goSPL its communicator with ``gospl.set_comm`` *before* importing any other
+goSPL module; goSPL then runs all its collectives and creates all its PETSc
+objects on it (``gospl.COMM`` for mpi4py, ``gospl.PCOMM`` for petsc4py):
 
 .. code-block:: python
 
-    import sys
     from mpi4py import MPI
 
     world = MPI.COMM_WORLD
     color = 0 if world.rank < 8 else 1        # 8 ranks for goSPL
     comm = world.Split(color, world.rank)
     if color == 0:
-        import petsc4py
-        petsc4py.init(sys.argv, comm=comm)    # before any goSPL import
+        import gospl
+        gospl.set_comm(comm)                  # before any other goSPL import
         from gospl.model import Model
         model = Model("input.yml", verbose=False)
         ...                                   # exchange with the other ranks on `world`
     else:
         ...                                   # the other code, on `comm`
 
-PETSc is initialised once per process, so goSPL and another code that uses
-PETSc share its communicator when they run in the same processes (then on all
-the ranks of the job); on separate ranks each has its own. Two goSPL models on
-the two halves of a 4-rank job give bitwise the results of each model run alone
-on 2 ranks (``tests/test_coupling.py::test_two_models_on_sub_communicators``).
+This works when PETSc is already initialised on all the ranks by the other
+code (for example ASPECT, whose deal.II initialises PETSc when it is built
+with it): goSPL then shares that PETSc library, so petsc4py must be built
+against it. Without ``set_comm``, goSPL uses PETSc's world communicator,
+``MPI_COMM_WORLD`` unless the program called ``petsc4py.init(comm=...)``
+before importing goSPL. Two goSPL models on the two halves of a 4-rank job,
+or one model on one rank of it, give bitwise the results of each model run
+alone (``tests/test_coupling.py::test_models_on_part_of_the_ranks``).
 
 
 Environment variables

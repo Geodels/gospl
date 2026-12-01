@@ -10,7 +10,7 @@ import numpy as np
 
 from mpi4py import MPI
 
-from gospl import COMM
+from gospl import COMM, PCOMM
 from time import process_time
 
 from gospl.tools.constants import DISCHARGE_FLOOR
@@ -26,8 +26,8 @@ _RESTART_F64 = ("elev", "erodep", "EDrate", "sedLoad", "sedLoadF", "FA", "fillFA
 _F64_XMF = re.compile(r'Precision="4" (Dimensions="[^"]*">[^<]*:/(?:%s)</DataItem>)'
                       % "|".join(_RESTART_F64))
 
-MPIrank = petsc4py.PETSc.COMM_WORLD.Get_rank()
-MPIsize = petsc4py.PETSc.COMM_WORLD.Get_size()
+MPIrank = PCOMM.Get_rank()
+MPIsize = PCOMM.Get_size()
 MPIcomm = COMM
 
 

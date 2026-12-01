@@ -8,7 +8,7 @@ import numpy_indexed as npi
 
 from mpi4py import MPI
 
-from gospl import COMM
+from gospl import COMM, PCOMM
 from time import process_time
 
 from gospl.tools.constants import GRAPH_OUTLIER_CAP, MISSING_DATA_SENTINEL
@@ -26,8 +26,8 @@ if "READTHEDOCS" not in os.environ:
     from gospl._fortran import label_pits
     from gospl._fortran import sort_ids
 
-MPIrank = petsc4py.PETSc.COMM_WORLD.Get_rank()
-MPIsize = petsc4py.PETSc.COMM_WORLD.Get_size()
+MPIrank = PCOMM.Get_rank()
+MPIsize = PCOMM.Get_size()
 
 
 class PITFill(object):

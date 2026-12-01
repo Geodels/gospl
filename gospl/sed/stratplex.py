@@ -6,7 +6,7 @@ import numpy as np
 
 from mpi4py import MPI
 
-from gospl import COMM
+from gospl import COMM, PCOMM
 from time import process_time
 
 from gospl.tools.constants import BEDROCK_SENTINEL, DEPOSIT_FLOOR
@@ -14,8 +14,8 @@ from gospl.tools.constants import BEDROCK_SENTINEL, DEPOSIT_FLOOR
 if "READTHEDOCS" not in os.environ:
     from gospl._fortran import strataonesed
 
-MPIrank = petsc4py.PETSc.COMM_WORLD.Get_rank()
-MPIsize = petsc4py.PETSc.COMM_WORLD.Get_size()
+MPIrank = PCOMM.Get_rank()
+MPIsize = PCOMM.Get_size()
 
 
 class STRAMesh(object):
