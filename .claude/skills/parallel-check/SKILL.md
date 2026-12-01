@@ -13,7 +13,7 @@ partition invariance (drainage graph, near-singular cells): `gospl/flow/AGENTS.m
 python scripts/lint_mpi_collectives.py          # collectives under rank-local guards
 ```
 Every finding is a question: either reduce the rank-local flag before it gates the
-collective (`flag = MPI.COMM_WORLD.allreduce(local, op=MPI.LOR)`), compute the
+collective (`flag = COMM.allreduce(local, op=MPI.LOR)`, with `from gospl import COMM`), compute the
 collective on every rank and gate only the print/IO, or, if the condition is provably
 global (config scalar, per-pit array from `pitParams`, an already-reduced value),
 annotate the guard line `# mpi-lint: ok <why it is global>`.

@@ -30,7 +30,7 @@ def safe_garbage_cleanup():
     try:
         petsc4py.PETSc.garbage_cleanup()
     except Exception as exc:
-        from mpi4py import MPI
+        from gospl import COMM
 
         if petsc4py.PETSc.COMM_WORLD.getRank() == 0:
             print(
@@ -40,4 +40,4 @@ def safe_garbage_cleanup():
                 "all ranks to avoid a deadlock." % type(exc).__name__,
                 flush=True,
             )
-        MPI.COMM_WORLD.Abort(1)
+        COMM.Abort(1)

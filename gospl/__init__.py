@@ -24,6 +24,24 @@ import petsc4py
 
 petsc4py.init(sys.argv)
 
+# goSPL's communicator. Every goSPL collective (mpi4py and PETSc) runs on
+# PETSc's world communicator: MPI_COMM_WORLD by default, or a sub-
+# communicator when the program initialises PETSc on one BEFORE importing
+# goSPL, so goSPL can run on part of the ranks of a coupled job:
+#
+#     sub = MPI.COMM_WORLD.Split(color, key)
+#     if color == 0:
+#         import petsc4py
+#         petsc4py.init(sys.argv, comm=sub)   # goSPL's init is then a no-op
+#         from gospl.model import Model
+#
+# Use `from gospl import COMM` for raw mpi4py collectives (Allreduce, bcast,
+# gather, Barrier, Abort), never `MPI.COMM_WORLD`, and
+# `petsc4py.PETSc.COMM_WORLD` to create PETSc objects (both are this
+# communicator). `tests/test_contracts.py` forbids `MPI.COMM_WORLD` in the
+# model code.
+COMM = petsc4py.PETSc.COMM_WORLD.tompi4py()
+
 # goSPL forwards the program argv to PETSc so PETSc command-line options work,
 # but that also makes PETSc report the app's own argparse flags (e.g. `-i`,
 # `--verbose`) as "unused options" at finalize. Silence that spurious check —

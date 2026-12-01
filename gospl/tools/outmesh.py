@@ -9,6 +9,8 @@ import petsc4py
 import numpy as np
 
 from mpi4py import MPI
+
+from gospl import COMM
 from time import process_time
 
 from gospl.tools.constants import DISCHARGE_FLOOR
@@ -26,7 +28,7 @@ _F64_XMF = re.compile(r'Precision="4" (Dimensions="[^"]*">[^<]*:/(?:%s)</DataIte
 
 MPIrank = petsc4py.PETSc.COMM_WORLD.Get_rank()
 MPIsize = petsc4py.PETSc.COMM_WORLD.Get_size()
-MPIcomm = MPI.COMM_WORLD
+MPIcomm = COMM
 
 
 class WriteMesh(object):

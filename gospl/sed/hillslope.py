@@ -8,6 +8,8 @@ import numpy as np
 import scipy.sparse
 
 from mpi4py import MPI
+
+from gospl import COMM
 from time import process_time
 
 from gospl.tools.constants import JACOBI_ATOL, JACOBI_MAXIT, JACOBI_QMAX, MARINE_SMOOTH_N_LAND, MARINE_SMOOTH_N_SEA
@@ -260,7 +262,7 @@ class hillSLP(object):
             rebuild = self._smoothMat is None or not np.array_equal(
                 self.seaID, self._smooth_seaID
             )
-            rebuild = MPI.COMM_WORLD.allreduce(rebuild, op=MPI.LOR)
+            rebuild = COMM.allreduce(rebuild, op=MPI.LOR)
             if rebuild:
                 Cd = np.full(self.lpoints, MARINE_SMOOTH_N_LAND, dtype=np.float64)
                 Cd[self.seaID] = MARINE_SMOOTH_N_SEA
@@ -322,7 +324,7 @@ class hillSLP(object):
                 # the channel mask changes as the drainage evolves: same
                 # collective rebuild rule as the coastline
                 rebuild = rebuild or not np.array_equal(chan, self._hill_chan)
-            rebuild = MPI.COMM_WORLD.allreduce(rebuild, op=MPI.LOR)
+            rebuild = COMM.allreduce(rebuild, op=MPI.LOR)
             if rebuild:
                 Cd = np.full(self.lpoints, self.Cda, dtype=np.float64)
                 Cd[self.seaID] = self.Cdm
@@ -1367,10 +1369,10 @@ class hillSLP(object):
         # output conserves volume to ~1e-8: the rescale is a safety net and
         # should print ~1. A value far from 1 points to a bug.
         owned = self.inIDs == 1
-        vin = MPI.COMM_WORLD.allreduce(
+        vin = COMM.allreduce(
             float(np.sum((dh * self.larea)[owned])), op=MPI.SUM
         )
-        vout = MPI.COMM_WORLD.allreduce(
+        vout = COMM.allreduce(
             float(np.sum((ndepo * self.larea)[owned])), op=MPI.SUM
         )
         if vout > 0.0:
@@ -1460,12 +1462,12 @@ class hillSLP(object):
         ia = B.indptr.astype(np.int32)
         ja = B.indices.astype(np.int32)
         lu, dptr, ok = ilu0fact(ia, ja, np.asarray(B.data, dtype=np.float64))
-        if not MPI.COMM_WORLD.allreduce(bool(ok == 1), op=MPI.LAND):
+        if not COMM.allreduce(bool(ok == 1), op=MPI.LAND):
             return None
         rows_own = own.astype(np.int32)
         nC = cols.shape[1]
         X = np.array(cols, dtype=np.float64, order="C")      # (lpoints, nC)
-        par = MPI.COMM_WORLD.Get_size() > 1
+        par = COMM.Get_size() > 1
 
         # private halo vectors: the caller (_diffuseOcean) keeps results in
         # the shared scratch Vecs across this call
@@ -1495,7 +1497,7 @@ class hillSLP(object):
                 XT = X.T
             prev = xk
             pb = ilu0solvem(ia, ja, lu, dptr, BT)
-            tt = MPI.COMM_WORLD.allreduce((pb * pb).sum(axis=1), op=MPI.SUM)
+            tt = COMM.allreduce((pb * pb).sum(axis=1), op=MPI.SUM)
             ttol = np.maximum(rtol * np.sqrt(tt), 1.0e-50)
             for _it in range(10000):
                 # one iteration, x updated in place (the stopping test is on
@@ -1505,7 +1507,7 @@ class hillSLP(object):
                 if par:
                     X = sync(X)
                     XT = X.T
-                zn = np.sqrt(MPI.COMM_WORLD.allreduce(zn, op=MPI.SUM))
+                zn = np.sqrt(COMM.allreduce(zn, op=MPI.SUM))
                 if np.all(zn <= ttol):
                     break
         return X
@@ -1792,7 +1794,7 @@ class hillSLP(object):
         off = np.abs(coeffs[:, 1:]).sum(axis=1)
         ok = own & (diag != 0.0)
         qloc = float((off[ok] / np.abs(diag[ok])).max()) if ok.any() else 0.0
-        q = MPI.COMM_WORLD.allreduce(qloc, op=MPI.MAX)
+        q = COMM.allreduce(qloc, op=MPI.MAX)
         if q >= JACOBI_QMAX:
             return False
         if getattr(self, "_jacNgb", None) is None:
@@ -1813,7 +1815,7 @@ class hillSLP(object):
             self.dm.globalToLocal(xG, xL)
             x = xL.getArray().copy()
             nsw += 1
-            d = MPI.COMM_WORLD.allreduce(float(dloc), op=MPI.MAX)
+            d = COMM.allreduce(float(dloc), op=MPI.MAX)
             if fac * d <= JACOBI_ATOL or nsw >= JACOBI_MAXIT:
                 break
         self._jacobiSweeps = getattr(self, "_jacobiSweeps", 0) + nsw
@@ -1853,7 +1855,7 @@ class hillSLP(object):
         m[mask] = True
         m &= self.inIDs == 1
         local = float(S[m].max()) if m.any() else 0.0
-        smax = MPI.COMM_WORLD.allreduce(local, op=MPI.MAX)
+        smax = COMM.allreduce(local, op=MPI.MAX)
         D = (float(Cd_val) + self.minDiff) * smax * self.dt
         return int(min(nmax, max(1, int(np.ceil(D / float(target))))))
 

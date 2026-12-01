@@ -42,12 +42,14 @@ from contextlib import nullcontext
 import numpy as np
 from mpi4py import MPI
 
+from gospl import COMM
+
 
 class Profiler(object):
     """Accumulate per-phase wall-clock time and report cross-rank statistics.
 
     :arg enabled: when ``False`` every method is a no-op (zero overhead).
-    :arg comm: MPI communicator (defaults to ``MPI.COMM_WORLD``).
+    :arg comm: MPI communicator (defaults to ``COMM``).
     """
 
     class _Timer(object):
@@ -70,7 +72,7 @@ class Profiler(object):
 
     def __init__(self, enabled=False, comm=None):
         self.enabled = bool(enabled)
-        self.comm = comm if comm is not None else MPI.COMM_WORLD
+        self.comm = comm if comm is not None else COMM
         self.times = {}
         self.counts = {}
         self._order = []

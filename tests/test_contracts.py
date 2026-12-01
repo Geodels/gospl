@@ -279,3 +279,29 @@ def test_every_method_is_in_the_api_reference():
     spec.loader.exec_module(mod)
     miss = mod.missing()
     assert not miss, "add to the API reference (autosummary AND automethod):\n" + "\n".join(miss)
+
+
+def test_model_code_uses_the_gospl_communicator():
+    """
+    Protects: goSPL can run on a sub-communicator of a coupled job (PETSc
+    initialised on it before goSPL is imported). Every mpi4py collective of
+    the model must then use ``gospl.COMM`` (PETSc's world communicator), not
+    ``MPI.COMM_WORLD``: one collective on the world communicator deadlocks the
+    coupled job (the other code's ranks never call it) or mixes the two
+    codes' data. The post-processing tools (``gospl/analyse``) run on their
+    own and are exempt. Guarded end to end by
+    ``tests/test_coupling.py::test_two_models_on_sub_communicators``.
+    """
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1] / "gospl"
+    bad = []
+    for f in sorted(root.rglob("*.py")):
+        if "analyse" in f.parts:
+            continue
+        for k, line in enumerate(f.read_text().splitlines(), 1):
+            code = line.split("#", 1)[0]
+            if re.search(r"\bMPI\.COMM_WORLD\b", code):
+                bad.append("%s:%d: %s" % (f.relative_to(root.parent), k, line.strip()))
+    assert not bad, "use `from gospl import COMM`:\n" + "\n".join(bad)

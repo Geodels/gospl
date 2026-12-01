@@ -21,7 +21,7 @@ When you add a constant here:
   3. Run `pytest tests/` to confirm no regression.
 """
 
-# Pre-fill value before MPI.COMM_WORLD.Allreduce(MAX) for nodes that
+# Pre-fill value before COMM.Allreduce(MAX) for nodes that
 # are not owned by the local partition, AND boundary marker before
 # fitedges interpolation. Plausible physical range is bounded by ~9 km
 # (Earth's tallest point), so a value of -1e8 m is unambiguously

@@ -4,6 +4,8 @@ import petsc4py
 import numpy as np
 
 from mpi4py import MPI
+
+from gospl import COMM
 from time import process_time
 
 from gospl.tools.constants import ICE_DISCHARGE_REL_FLOOR
@@ -391,7 +393,7 @@ class IceMesh(object):
         # COLLECTIVE so they run on every rank (gated only by the uniform
         # `self.verbose`, never by MPIrank); the formatted line prints on rank 0.
         if self.verbose:
-            comm = MPI.COMM_WORLD
+            comm = COMM
             own = self.inIDs == 1
             H = self.iceHL.getArray()
             ub = self.iceUbL.getArray()
@@ -499,7 +501,7 @@ class IceMesh(object):
         Eg[self.seaID] = 0.0
         Vero = Eg * self.dt * self.larea                  # abraded volume (m^3) per cell
         owned = self.inIDs == 1
-        Vtot = MPI.COMM_WORLD.allreduce(float(np.sum(Vero[owned])), op=MPI.SUM)
+        Vtot = COMM.allreduce(float(np.sum(Vero[owned])), op=MPI.SUM)
 
         # No abrasion -> nothing happens (skipping the erosion too keeps it
         # conservative: no orphaned till).
@@ -512,7 +514,7 @@ class IceMesh(object):
             dep_w = self._routeTill(Vero, Vtot, owned)
         else:
             melt = self.iceMeltL.getArray()               # ablation volume (m^3/yr)
-            Wtot = MPI.COMM_WORLD.allreduce(
+            Wtot = COMM.allreduce(
                 float(np.sum(melt[owned])), op=MPI.SUM
             )
             # No ablation zone to receive the melt-spread till -> no-op.
@@ -521,7 +523,7 @@ class IceMesh(object):
             dep_w = melt / Wtot
 
         # Routing can leave nothing depositable (e.g. no resolved outlet); guard.
-        Wdep = MPI.COMM_WORLD.allreduce(float(np.sum(dep_w[owned])), op=MPI.SUM)
+        Wdep = COMM.allreduce(float(np.sum(dep_w[owned])), op=MPI.SUM)
         if Wdep <= 0.0:
             return
 
@@ -545,7 +547,7 @@ class IceMesh(object):
             self.dm.globalToLocal(self.cumED, self.cumEDLocal)
             self.dm.globalToLocal(self.hGlobal, self.hLocal)
             self._tillEroded += Vtot
-            self._tillDeposited += MPI.COMM_WORLD.allreduce(
+            self._tillDeposited += COMM.allreduce(
                 float(np.sum((dz_dep * self.larea)[owned])), op=MPI.SUM
             )
 
@@ -604,11 +606,11 @@ class IceMesh(object):
         self.hGlobal.axpy(1.0, self.tmp)
 
         # Uncompacted solid abraded (m^3): the till volume to redeposit.
-        coarseV = MPI.COMM_WORLD.allreduce(
+        coarseV = COMM.allreduce(
             float(np.sum((self.thCoarse * self.dt * self.larea)[owned])), op=MPI.SUM
         )
         if self.stratLith:
-            fineV = MPI.COMM_WORLD.allreduce(
+            fineV = COMM.allreduce(
                 float(np.sum((self.thFine * self.dt * self.larea)[owned])), op=MPI.SUM
             )
         else:
@@ -640,7 +642,7 @@ class IceMesh(object):
             # The moraine carries the abraded mix of lithologies: each one's
             # share of its group's abraded volume (one composition everywhere).
             litV = np.array([
-                MPI.COMM_WORLD.allreduce(
+                COMM.allreduce(
                     float(np.sum((self.thL[l] * self.dt * self.larea)[owned])),
                     op=MPI.SUM)
                 for l in range(self.litNb)
@@ -667,7 +669,7 @@ class IceMesh(object):
         # match to the deposeStrat thickness floor; any sub-floor remainder is
         # dropped, as for every other deposit in the model).
         self._tillEroded += Vsolid
-        self._tillDeposited += MPI.COMM_WORLD.allreduce(
+        self._tillDeposited += COMM.allreduce(
             float(np.sum((dep * self.larea)[owned])), op=MPI.SUM
         )
 
@@ -763,8 +765,8 @@ class IceMesh(object):
         # its tolerance, so renormalise so the released meltwater equals the
         # accumulation exactly (closing the water budget bit-for-bit).
         owned = self.inIDs == 1
-        Mtot = MPI.COMM_WORLD.allreduce(float(np.sum(melt[owned])), op=MPI.SUM)
-        Atot = MPI.COMM_WORLD.allreduce(float(np.sum(A[owned])), op=MPI.SUM)
+        Mtot = COMM.allreduce(float(np.sum(melt[owned])), op=MPI.SUM)
+        Atot = COMM.allreduce(float(np.sum(A[owned])), op=MPI.SUM)
         if Mtot > 0.0:
             melt *= Atot / Mtot
         return melt
@@ -867,7 +869,7 @@ class IceMesh(object):
         # The analytical load is non-negative; clamp away sub-tolerance KSP
         # residual noise so the deposition weight can never go slightly negative.
         dep_vol = np.maximum(f * L, 0.0)
-        total = MPI.COMM_WORLD.allreduce(
+        total = COMM.allreduce(
             float(np.sum(dep_vol[owned])), op=MPI.SUM
         )
         if total <= 0.0:

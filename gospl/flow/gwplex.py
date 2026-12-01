@@ -5,6 +5,8 @@ import numpy as np
 from time import process_time
 from mpi4py import MPI
 
+from gospl import COMM
+
 from gospl.tools import runsummary as _rs
 from gospl.tools.constants import ICE_COVER_MIN, FILL_LEVEL_TOL, SOLUTE_DISCHARGE_FLOOR
 
@@ -441,7 +443,7 @@ class GWMesh(object):
             # seepage cells) and the dry-aquifer floor (lower, h >= z_bed — the
             # head cannot drop below the impermeable base).
             over = (hloc > z) & (~seep)
-            n_new = MPI.COMM_WORLD.allreduce(
+            n_new = COMM.allreduce(
                 int((over & (inIDs == 1)).sum()), op=MPI.SUM
             )
             seep |= over
@@ -625,7 +627,7 @@ class GWMesh(object):
         # Net discharge rate = recharge volume − storage-change volume (m³/yr).
         rvol = np.where(owned, R * A, 0.0).sum()
         svol = np.where(owned, S * (hnew - hold) * A, 0.0).sum() / self.dt
-        Qtot = MPI.COMM_WORLD.allreduce(float(rvol - svol), op=MPI.SUM)
+        Qtot = COMM.allreduce(float(rvol - svol), op=MPI.SUM)
 
         bf = np.zeros(self.lpoints, dtype=np.float64)
         # Distribute the return flow over the SUBAERIAL seepage nodes only — the
@@ -637,7 +639,7 @@ class GWMesh(object):
         marine = np.zeros(self.lpoints, dtype=bool)
         marine[self.seaID] = True
         seep_owned = seep & owned & (~marine)
-        wsum = MPI.COMM_WORLD.allreduce(
+        wsum = COMM.allreduce(
             float(np.where(seep_owned, A, 0.0).sum()), op=MPI.SUM
         )
         if wsum > 0.0:
@@ -1307,7 +1309,7 @@ class GWMesh(object):
             # `not _solutePoolWarned` gate is uniform across ranks (the flag is set
             # from a reduced count), so the Allreduce below is reached collectively.
             if not self._solutePoolWarned:
-                limited = MPI.COMM_WORLD.allreduce(
+                limited = COMM.allreduce(
                     int(((want > diss + 1.0e-30) & (self.inIDs == 1)).sum()),
                     op=MPI.SUM,
                 )
@@ -1409,7 +1411,7 @@ class GWMesh(object):
             ).astype(np.int32)
 
         if self.verbose:
-            tot = MPI.COMM_WORLD.allreduce(
+            tot = COMM.allreduce(
                 float(self.gwSoluteFlux[owned].sum()), op=MPI.SUM
             )
             if MPIrank == 0:
@@ -1488,12 +1490,12 @@ class GWMesh(object):
             Lk = np.maximum(self.riverSoluteL.getArray().copy(), 0.0)
             self.riverSoluteSp[:, k] = Lk
             self.riverSolute += Lk
-            self.riverSoluteToOceanSp[k] = MPI.COMM_WORLD.allreduce(
+            self.riverSoluteToOceanSp[k] = COMM.allreduce(
                 float(Lk[owned & exitm].sum()), op=MPI.SUM
             )
             # In-transit loss (mass balance: Σs = Σ_terminal L + κ·Σ L).
             self.riverSoluteLost[k] = (
-                MPI.COMM_WORLD.allreduce(float(kappa * Lk[owned].sum()), op=MPI.SUM)
+                COMM.allreduce(float(kappa * Lk[owned].sum()), op=MPI.SUM)
                 if kappa > 0.0 else 0.0
             )
         self.riverSoluteToOcean = float(self.riverSoluteToOceanSp.sum())

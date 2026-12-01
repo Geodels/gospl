@@ -2,6 +2,8 @@ import os
 import numpy as np
 import petsc4py
 from mpi4py import MPI
+
+from gospl import COMM
 from time import process_time
 
 if "READTHEDOCS" not in os.environ:
@@ -296,7 +298,7 @@ class WaveMesh(object):
         if self._wave_dag_pc is None:
             from gospl.flow.flowplex import _DAGBlockPC
             self._wave_dag_pc = _DAGBlockPC()
-        acyc = MPI.COMM_WORLD.allreduce(bool(self._wave_dag_pc.prepare(self._waveMat)),
+        acyc = COMM.allreduce(bool(self._wave_dag_pc.prepare(self._waveMat)),
                                         op=MPI.LAND)
         if acyc:
             if self._ksp_wave_dag is None:
@@ -505,7 +507,7 @@ class WaveMesh(object):
 
         own = self.inIDs == 1
         rub = rubble[own].sum() if np.ndim(rubble) else 0.0
-        b = MPI.COMM_WORLD.allreduce(np.array([vol[own].sum(), det[own].sum(), rub]),
+        b = COMM.allreduce(np.array([vol[own].sum(), det[own].sum(), rub]),
                                      op=MPI.SUM)
         # (bulk eroded, routed deposit-equivalent, reef solid routed as rubble)
         self.coastBudget = b

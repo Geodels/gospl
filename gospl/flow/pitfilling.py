@@ -7,6 +7,8 @@ import pandas as pd
 import numpy_indexed as npi
 
 from mpi4py import MPI
+
+from gospl import COMM
 from time import process_time
 
 from gospl.tools.constants import GRAPH_OUTLIER_CAP, MISSING_DATA_SENTINEL
@@ -211,7 +213,7 @@ class PITFill(object):
 
         label_offset = np.zeros(MPIsize + 1, dtype=int)
         label_offset[MPIrank + 1] = lgth
-        MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, label_offset, op=MPI.MAX)
+        COMM.Allreduce(MPI.IN_PLACE, label_offset, op=MPI.MAX)
 
         return np.cumsum(label_offset), np.sum(label_offset)
 
@@ -352,7 +354,7 @@ class PITFill(object):
         )
         counts = (np.diff(offset) * 2).astype(int)
         recvbuf = np.empty(int(total) * 2, dtype=np.int64)
-        MPI.COMM_WORLD.Allgatherv(sendbuf, [recvbuf, counts])
+        COMM.Allgatherv(sendbuf, [recvbuf, counts])
         combIds = recvbuf.reshape(-1, 2)
         df = self._buildPitDataframe(combIds[:, 0], combIds[:, 1])
         df = df[(df["p1"] >= 0) & (df["p2"] >= 0)]
@@ -388,14 +390,14 @@ class PITFill(object):
         # Lets make consecutive indices
         pitnbs = np.zeros(1, dtype=int)
         pitnbs[0] = np.max(self.pitIDs) + 1
-        MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, pitnbs, op=MPI.MAX)
+        COMM.Allreduce(MPI.IN_PLACE, pitnbs, op=MPI.MAX)
         fillIDs = self.pitIDs >= 0
         valpit = -np.ones(pitnbs[0], dtype=int)
         unique, idx_groups = npi.group_by(
             self.pitIDs[fillIDs], np.arange(len(self.pitIDs[fillIDs]))
         )
         valpit[unique] = 1
-        MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, valpit, op=MPI.MAX)
+        COMM.Allreduce(MPI.IN_PLACE, valpit, op=MPI.MAX)
         pitNb = np.where(valpit > 0)[0]
         if MPIrank == 0 and self.verbose:
             print(
@@ -461,7 +463,7 @@ class PITFill(object):
             # field is monotone (coverage only grows, distances only shrink), so
             # a single zero-change pass means the fixed point is reached.
             changed[0] = float(np.count_nonzero(pdir[owned] != pdir_prev[owned]))
-            MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, changed, op=MPI.SUM)
+            COMM.Allreduce(MPI.IN_PLACE, changed, op=MPI.SUM)
             stp += 1
             if changed[0] == 0.0 or stp > 10000:
                 break
@@ -474,7 +476,7 @@ class PITFill(object):
         if self.verbose:
             unreached = owned & (self.pitIDs > -1) & (pdir < 0)
             ncnt = np.array([float(np.count_nonzero(unreached))])
-            MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, ncnt, op=MPI.SUM)
+            COMM.Allreduce(MPI.IN_PLACE, ncnt, op=MPI.SUM)
             if MPIrank == 0:
                 print(
                     "[pitfill] %d isolated flat node(s) had no pit-path to a "
@@ -562,9 +564,9 @@ class PITFill(object):
         totv[uids[ids]] = vol[ids]
         hmax[uids[ids]] = hh[ids]
         diffh[uids[ids]] = dh[ids]
-        MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, totv, op=MPI.SUM)
-        MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, hmax, op=MPI.MAX)
-        MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, diffh, op=MPI.MAX)
+        COMM.Allreduce(MPI.IN_PLACE, totv, op=MPI.SUM)
+        COMM.Allreduce(MPI.IN_PLACE, hmax, op=MPI.MAX)
+        COMM.Allreduce(MPI.IN_PLACE, diffh, op=MPI.MAX)
 
         self.pitParams = np.empty((nbpits, 3), dtype=np.float64)
         self.pitParams[:, 0] = totv
@@ -696,7 +698,7 @@ class PITFill(object):
             else:
                 mgraph = None
             self.profiler.start("flow_pit_reduce")
-            MPI.COMM_WORLD.Reduce(graph, mgraph, op=MPI.MAX, root=0)
+            COMM.Reduce(graph, mgraph, op=MPI.MAX, root=0)
             self.profiler.stop("flow_pit_reduce")
             # _fillFromEdges (serial rank-0 graph solve) self-times
             # "flow_pit_edges".
@@ -707,7 +709,7 @@ class PITFill(object):
 
             # Send filled graph dataset to each processors
             self.profiler.start("flow_pit_bcast")
-            graph = MPI.COMM_WORLD.bcast(ggraph, root=0)
+            graph = COMM.bcast(ggraph, root=0)
             self.profiler.stop("flow_pit_bcast")
             self.profiler.stop("flow_pitgraph")
 
@@ -717,7 +719,7 @@ class PITFill(object):
         proc[keep] = graph[keep, 1]
         keep = proc > -1
         proc[keep] = gBounds[proc[keep].astype(int)]
-        MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, proc, op=MPI.MAX)
+        COMM.Allreduce(MPI.IN_PLACE, proc, op=MPI.MAX)
         ids = np.where(proc == 1)[0]
         ids2 = np.where(graph[ids, 0] == graph[graph[ids, 3].astype(int), 0])[0]
         graph[ids[ids2], 3] = 0.0
@@ -820,7 +822,7 @@ class PITFill(object):
             np.minimum.at(
                 bestlid, self.pitIDs[qidx], self.locIDs[qidx].astype(np.int64)
             )
-        MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, bestlid, op=MPI.MIN)
+        COMM.Allreduce(MPI.IN_PLACE, bestlid, op=MPI.MIN)
 
         # On the rank owning each pit's chosen rim node i* (unique: locID is a
         # bijection and i* is owned by exactly one rank), record the spill node.
@@ -843,9 +845,9 @@ class PITFill(object):
                 rank[self.pitIDs[i]] = MPIrank
                 lspill[s] = 1
         self.lspillIDs = np.where(lspill == 1)[0]
-        MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, rank, op=MPI.MAX)
+        COMM.Allreduce(MPI.IN_PLACE, rank, op=MPI.MAX)
         spillIDs[rank != MPIrank] = -1
-        MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, spillIDs, op=MPI.MAX)
+        COMM.Allreduce(MPI.IN_PLACE, spillIDs, op=MPI.MAX)
         if MPIrank == 0 and self.verbose:
             print(
                 "Define spill points (%0.02f seconds)" % (process_time() - t0)
@@ -935,7 +937,7 @@ class PITFill(object):
             if getattr(self, "_nOutletsGlobal", None) is None:
                 outl = getattr(self, "outletIDs", None)
                 n = 0 if outl is None else len(outl)
-                self._nOutletsGlobal = MPI.COMM_WORLD.allreduce(n, op=MPI.SUM)
+                self._nOutletsGlobal = COMM.allreduce(n, op=MPI.SUM)
             if self._nOutletsGlobal > 0:
                 return min(level, minh - 1.0)
         return max(minh, level)
@@ -981,7 +983,7 @@ class PITFill(object):
         self.filled_vol[:, :-1] = getpitvol(
             self.filled_lvl[:, :-1], hl_clip, self.pitIDs, self.inIDs
         )
-        MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, self.filled_vol, op=MPI.SUM)
+        COMM.Allreduce(MPI.IN_PLACE, self.filled_vol, op=MPI.SUM)
         self.filled_vol[:, -1] = self.pitParams[:, 0]
 
         if MPIrank == 0 and self.verbose:
@@ -1031,7 +1033,7 @@ class PITFill(object):
         self.filled_vol[:, :-1] = getpitvol(
             self.filled_lvl[:, :-1], hl, self.pitIDs, self.inIDs
         )
-        MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, self.filled_vol, op=MPI.SUM)
+        COMM.Allreduce(MPI.IN_PLACE, self.filled_vol, op=MPI.SUM)
         self.filled_vol[:, -1] = self.pitParams[:, 0]
 
         if MPIrank == 0 and self.verbose:

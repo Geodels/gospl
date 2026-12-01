@@ -12,6 +12,8 @@ import numpy as np
 import pandas as pd
 
 from mpi4py import MPI
+
+from gospl import COMM
 from time import process_time
 
 from vtk.util import numpy_support  # type: ignore
@@ -27,7 +29,7 @@ if "READTHEDOCS" not in os.environ:
 
 MPIrank = petsc4py.PETSc.COMM_WORLD.Get_rank()
 MPIsize = petsc4py.PETSc.COMM_WORLD.Get_size()
-MPIcomm = MPI.COMM_WORLD
+MPIcomm = COMM
 
 
 class UnstMesh(object):
@@ -193,7 +195,7 @@ class UnstMesh(object):
         self.larea[np.isnan(self.larea)] = 1.0
         issues = np.zeros(1)
         issues[0] = np.max(np.abs(larea - self.larea))
-        MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, issues, op=MPI.MAX)
+        COMM.Allreduce(MPI.IN_PLACE, issues, op=MPI.MAX)
         if MPIrank == 0 and issues[0] > 1.e2 and self.flatModel:
             print(
                 "\n--------------\n"
@@ -211,7 +213,7 @@ class UnstMesh(object):
 
         self.maxarea = np.zeros(1, dtype=np.float64)
         self.maxarea[0] = self.larea.max()
-        MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, self.maxarea, op=MPI.MAX)
+        COMM.Allreduce(MPI.IN_PLACE, self.maxarea, op=MPI.MAX)
 
         del Tmesh, edges_nodes, cells_nodes, cells_edges, cc, larea
         # The Voronoi intermediates are only needed above (definetin has
@@ -329,7 +331,7 @@ class UnstMesh(object):
             mCells = loadData[self.infoCells]
             npts = len(mCoords)
             del loadData
-        self.mpoints = MPI.COMM_WORLD.bcast(npts, root=0)
+        self.mpoints = COMM.bcast(npts, root=0)
 
         # Global mesh vertex neighbours on rank 0, for the degree check below;
         # the table is freed right after it (`freeglobalngbhs`: 13 integers per
@@ -345,7 +347,7 @@ class UnstMesh(object):
             nover = globalngbhs(self.mpoints, mCells.astype(int))
             freeglobalngbhs()
         self._globalNgbBuilt = False
-        nover = MPI.COMM_WORLD.bcast(nover, root=0)
+        nover = COMM.bcast(nover, root=0)
         if nover > 0:
             raise ValueError(
                 "Input mesh '%s' has %d vertices with more than 12 neighbours. "
@@ -531,7 +533,7 @@ class UnstMesh(object):
         self.glbIDs = self.locIDs[self.glIDs]
         ok = (self.gcoords.shape[0] == self.glIDs.shape[0]
               and np.array_equal(self.gcoords, self.lcoords[self.glIDs]))
-        if not MPI.COMM_WORLD.allreduce(ok, op=MPI.LAND):
+        if not COMM.allreduce(ok, op=MPI.LAND):
             raise RuntimeError(
                 "Global vertex order does not match the owned local vertices; "
                 "cannot map the input mesh onto the distributed DMPlex."
@@ -554,7 +556,7 @@ class UnstMesh(object):
         self.advectBorders = self.idBorders
         nib = np.zeros(1, dtype=np.int64)
         nib[0] = len(self.idBorders)
-        MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, nib, op=MPI.MAX)
+        COMM.Allreduce(MPI.IN_PLACE, nib, op=MPI.MAX)
         if nib[0] > 0:
             self.flatModel = True
             # boundCond chars (normalised in the parser) -> edge flag:
@@ -581,10 +583,10 @@ class UnstMesh(object):
             # Domain bounds from the local coordinates (every vertex is local
             # on some rank, so the reduced min/max are the mesh's exactly).
             lc = self.lcoords
-            xmin = MPI.COMM_WORLD.allreduce(lc[:, 0].min() if len(lc) else np.inf, op=MPI.MIN)
-            xmax = MPI.COMM_WORLD.allreduce(lc[:, 0].max() if len(lc) else -np.inf, op=MPI.MAX)
-            ymin = MPI.COMM_WORLD.allreduce(lc[:, 1].min() if len(lc) else np.inf, op=MPI.MIN)
-            ymax = MPI.COMM_WORLD.allreduce(lc[:, 1].max() if len(lc) else -np.inf, op=MPI.MAX)
+            xmin = COMM.allreduce(lc[:, 0].min() if len(lc) else np.inf, op=MPI.MIN)
+            xmax = COMM.allreduce(lc[:, 0].max() if len(lc) else -np.inf, op=MPI.MAX)
+            ymin = COMM.allreduce(lc[:, 1].min() if len(lc) else np.inf, op=MPI.MIN)
+            ymax = COMM.allreduce(lc[:, 1].max() if len(lc) else -np.inf, op=MPI.MAX)
             # Use np.isclose so boundary detection survives any future
             # coordinate transformation that introduces float drift.
             tol = 1.0e-9
@@ -705,7 +707,7 @@ class UnstMesh(object):
         :return: the assembled ``mpoints`` array on rank 0, ``None`` elsewhere.
         """
 
-        comm = MPI.COMM_WORLD
+        comm = COMM
         vals = np.ascontiguousarray(local_full[self.glIDs], dtype=np.float64)
 
         # Partition-invariant gather metadata: compute once and reuse.
@@ -755,7 +757,7 @@ class UnstMesh(object):
         array held on rank 0, give every rank its LOCAL values (``lpoints``,
         owned and ghost nodes, in local order) with one ``Scatterv``.
 
-        It replaces ``MPI.COMM_WORLD.bcast(full, root=0)[self.locIDs]``, which
+        It replaces ``COMM.bcast(full, root=0)[self.locIDs]``, which
         put a whole-mesh array on every rank (memory per rank growing with the
         mesh, against the "No whole-mesh arrays on every rank" rule) and moved
         ``mpoints`` values to each of them; here each rank receives only its
@@ -766,7 +768,7 @@ class UnstMesh(object):
 
         :return: the local ``lpoints`` array on every rank. Collective.
         """
-        comm = MPI.COMM_WORLD
+        comm = COMM
         if self._rootScatter is None:
             counts = np.array(comm.allgather(int(self.lpoints)), dtype="i")
             displs = np.zeros_like(counts)

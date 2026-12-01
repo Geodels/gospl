@@ -1,6 +1,8 @@
 import numpy as np
 import petsc4py
 from mpi4py import MPI
+
+from gospl import COMM
 from time import process_time
 
 from gospl.tools.constants import CARB_SUBSTEP_GROWTH, DEPOSIT_FLOOR, ICE_COVER_MIN
@@ -182,7 +184,7 @@ class CarbMesh(object):
         mat = getattr(self, "_%sMat" % name)
         key = getattr(self, "_%sKey" % name, None)
         changed = mat is None or key is None or key[0] != L or not np.array_equal(key[1], land)
-        changed = MPI.COMM_WORLD.allreduce(bool(changed), op=MPI.LOR)
+        changed = COMM.allreduce(bool(changed), op=MPI.LOR)
         if changed:
             if mat is not None:
                 mat.destroy()
@@ -259,7 +261,7 @@ class CarbMesh(object):
             carb = np.minimum(rain * self._pelPreservedFraction(depth, e["lys"], e["ccd"]),
                               np.maximum(depth, 0.0))
             demand += float(np.sum((carb * self.larea)[own]))
-        demand = MPI.COMM_WORLD.allreduce(demand, op=MPI.SUM)
+        demand = COMM.allreduce(demand, op=MPI.SUM)
         avail = max(float(self.marineSolute[k]), 0.0) * self.carbSupply["yield"]
         s = 1.0 if demand <= avail or demand <= 0.0 else avail / demand
         self._carbSupplyScale = s
@@ -476,7 +478,7 @@ class CarbMesh(object):
 
         own = self.inIDs == 1
         a = self.larea
-        b = MPI.COMM_WORLD.allreduce(
+        b = COMM.allreduce(
             np.array([(rain * a)[own].sum(), (carb * a)[own].sum(),
                       (dissolved * a)[own].sum(), (clay * a)[own].sum(),
                       (bypass * a)[own].sum()]), op=MPI.SUM)
@@ -783,7 +785,7 @@ class CarbMesh(object):
             self.depoFineFrac, self.litShare = ff, sh
 
         own = self.inIDs == 1
-        b = MPI.COMM_WORLD.allreduce(
+        b = COMM.allreduce(
             np.array([(total * self.larea)[own].sum(), (frame * self.larea)[own].sum(),
                       (loose * self.larea)[own].sum()]), op=MPI.SUM)
         self.carbBudget = b
@@ -829,7 +831,7 @@ class CarbMesh(object):
         self._karstBulk = 0.0
         if k["area"] is None:
             own = self.inIDs == 1
-            a = MPI.COMM_WORLD.allreduce(np.array([self.larea[own].sum(), own.sum()],
+            a = COMM.allreduce(np.array([self.larea[own].sum(), own.sum()],
                                                   dtype=np.float64), op=MPI.SUM)
             k["area"] = float(a[0] / max(a[1], 1.0))
         self._karstSp = None
@@ -903,7 +905,7 @@ class CarbMesh(object):
         svol = solid * self.larea[:, None]
         self._karstSolute = svol.sum(axis=1) * k["solute"] / self.dt
         own = self.inIDs == 1
-        b = MPI.COMM_WORLD.allreduce(
+        b = COMM.allreduce(
             np.concatenate([[float((removed * self.larea)[own].sum())],
                             svol[own].sum(axis=0)]), op=MPI.SUM)
         self.karstBudget = b

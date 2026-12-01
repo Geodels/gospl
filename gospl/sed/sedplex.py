@@ -9,6 +9,8 @@ import numpy_indexed as npi
 import scipy.sparse
 
 from mpi4py import MPI
+
+from gospl import COMM
 from time import process_time
 
 if "READTHEDOCS" not in os.environ:
@@ -62,7 +64,7 @@ class SEDMesh(object):
         #     pillar on a shallow edge pocket), which then stalls the SPL / soil
         #     SNES. See AGENTS.md > Fixed.
         self._domainHasOutlet = bool(
-            MPI.COMM_WORLD.allreduce(len(self.outletIDs) > 0, op=MPI.LOR)
+            COMM.allreduce(len(self.outletIDs) > 0, op=MPI.LOR)
         )
 
         # Dual-lithology fine sediment flux (m3/yr). vSed carries the TOTAL
@@ -126,7 +128,7 @@ class SEDMesh(object):
         # Get the maximum number of neighbours on the mesh
         maxnb = np.zeros(1, dtype=np.int64)
         maxnb[0] = setmaxnb(self.lpoints)
-        MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, maxnb, op=MPI.MAX)
+        COMM.Allreduce(MPI.IN_PLACE, maxnb, op=MPI.MAX)
         self.maxnb = maxnb[0]
 
         return
@@ -377,13 +379,13 @@ class SEDMesh(object):
         inV = np.zeros(len(self.pitParams), dtype=np.float64)
         ids = uID > -1
         inV[uID[ids]] = vol[ids]
-        MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, inV, op=MPI.SUM)
+        COMM.Allreduce(MPI.IN_PLACE, inV, op=MPI.SUM)
 
         inVf = np.zeros(len(self.pitParams), dtype=np.float64)
         if dual:
             _, volf = grp.sum(vSedF[self.lsink])
             inVf[uID[ids]] = volf[ids]
-            MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, inVf, op=MPI.SUM)
+            COMM.Allreduce(MPI.IN_PLACE, inVf, op=MPI.SUM)
             inVf = np.minimum(inVf, inV)
 
         # Provenance entering each pit (per class). Proportional tracer: the pit
@@ -393,7 +395,7 @@ class SEDMesh(object):
             for c in range(self.provNb):
                 _, volp = grp.sum(vSedP[self.lsink, c])
                 inVp[uID[ids], c] = volp[ids]
-            MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, inVp, op=MPI.SUM)
+            COMM.Allreduce(MPI.IN_PLACE, inVp, op=MPI.SUM)
 
         inVl = None
         # Each lithology entering each pit; it follows its size group (the
@@ -403,7 +405,7 @@ class SEDMesh(object):
             for l in range(self.litNb):
                 _, voll = grp.sum(vSedL[self.lsink, l])
                 inVl[uID[ids], l] = voll[ids]
-            MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, inVl, op=MPI.SUM)
+            COMM.Allreduce(MPI.IN_PLACE, inVl, op=MPI.SUM)
 
         return vSed, vSedF, vSedP, vSedL, inV, inVf, inVp, inVl
 
@@ -630,7 +632,7 @@ class SEDMesh(object):
         top = np.full(npit, -np.inf)
         ip = self.pitIDs >= 0
         np.maximum.at(top, self.pitIDs[ip], self.lFill[ip])
-        MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, top, op=MPI.MAX)
+        COMM.Allreduce(MPI.IN_PLACE, top, op=MPI.MAX)
         land = top > self.sealevel
         pid = np.where(ip, self.pitIDs, -1)
         pid[ip] = np.where(land[self.pitIDs[ip]], self.pitIDs[ip], -1)
@@ -715,7 +717,7 @@ class SEDMesh(object):
             A.sort_indices()
             ia, ja, aa = csr_for_fortran(A.indptr, A.indices, A.data)
             order, nord = dagorder(ia, ja, aa)
-            acyc = MPI.COMM_WORLD.allreduce(bool(nord == N), op=MPI.LAND)
+            acyc = COMM.allreduce(bool(nord == N), op=MPI.LAND)
             return acyc, (ia, ja, aa, order, nord), (cs[gh], cd[gh], cw[gh])
 
         # First round: the load the initial routing brings to each
@@ -734,9 +736,9 @@ class SEDMesh(object):
                 np.add.at(pr, rpit, rw * out[rsrc])
                 if dual:
                     np.add.at(prf, rpit, rw * outf[rsrc])
-            MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, pr, op=MPI.SUM)
+            COMM.Allreduce(MPI.IN_PLACE, pr, op=MPI.SUM)
             if dual:
-                MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, prf, op=MPI.SUM)
+                COMM.Allreduce(MPI.IN_PLACE, prf, op=MPI.SUM)
             return pr, prf
 
         def sweep(G, gh):
@@ -749,7 +751,7 @@ class SEDMesh(object):
                 res = sedsweep(ia, ja, aa, order, nord, ext, extf, base, basef, cap)
                 arr, arrf, dep, depf, out, outf = res
                 npass += 1
-                if MPI.COMM_WORLD.Get_size() == 1 or npass > 500:
+                if COMM.Get_size() == 1 or npass > 500:
                     break
                 send = np.zeros(self.lpoints)
                 np.add.at(send, gdst, gw * out[gsrc])
@@ -773,9 +775,9 @@ class SEDMesh(object):
                     extf2[pnode[locpit]] += prf[locpit]
                 else:
                     extf2 = extf
-                ch = MPI.COMM_WORLD.allreduce(
+                ch = COMM.allreduce(
                     float(np.abs(ext2 - ext).max(initial=0.0)), op=MPI.MAX)
-                sc = MPI.COMM_WORLD.allreduce(
+                sc = COMM.allreduce(
                     float(np.abs(ext2).max(initial=0.0)), op=MPI.MAX)
                 ext, extf = ext2, extf2
                 if ch <= 1.0e-12 * max(sc, 1.0):
@@ -798,7 +800,7 @@ class SEDMesh(object):
                 break
             tot = np.zeros(npit)
             tot[locpit] = arr[pnode[locpit]]
-            MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, tot, op=MPI.SUM)
+            COMM.Allreduce(MPI.IN_PLACE, tot, op=MPI.SUM)
             new = land & (tot - cap0 > 0.0) & ~known
             if not new.any():  # mpi-lint: ok tot Allreduced, cap0 and known global
                 break
@@ -837,7 +839,7 @@ class SEDMesh(object):
                 arrc, depc, outc = sedsweepc(ia, ja, aa, order, nord, arr, arrf, dep,
                                              depf, base, basef, extc, fstc, grp)
                 ncp += 1
-                if MPI.COMM_WORLD.Get_size() == 1 or ncp > 500:
+                if COMM.Get_size() == 1 or ncp > 500:
                     break
                 ext2 = fstc.copy()
                 for c in range(nc):
@@ -851,18 +853,18 @@ class SEDMesh(object):
                 prc = np.zeros((npit, nc))
                 if rsrc.size:
                     np.add.at(prc, rpit, (rw * outc[:, rsrc]).T)
-                MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, prc, op=MPI.SUM)
+                COMM.Allreduce(MPI.IN_PLACE, prc, op=MPI.SUM)
                 ext2[:, pnode[locpit]] += prc[locpit].T
-                ch = MPI.COMM_WORLD.allreduce(
+                ch = COMM.allreduce(
                     float(np.abs(ext2 - extc).max(initial=0.0)), op=MPI.MAX)
-                sc = MPI.COMM_WORLD.allreduce(
+                sc = COMM.allreduce(
                     float(np.abs(ext2).max(initial=0.0)), op=MPI.MAX)
                 extc = ext2
                 if ch <= 1.0e-12 * max(sc, 1.0):
                     break
             keptC = np.zeros((npit, nc))
             keptC[locpit] = depc[:, pnode[locpit]].T
-            MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, keptC, op=MPI.SUM)
+            COMM.Allreduce(MPI.IN_PLACE, keptC, op=MPI.SUM)
             if npc:
                 keptP = keptC[:, :npc]
             if nlc:
@@ -884,7 +886,7 @@ class SEDMesh(object):
         kept[locpit] = dep[pnode[locpit]]
         keptf[locpit] = depf[pnode[locpit]]
         for v in (tot, totf, kept, keptf):
-            MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, v, op=MPI.SUM)
+            COMM.Allreduce(MPI.IN_PLACE, v, op=MPI.SUM)
         orphan = (self.pitInfo[:, 1] < 0) & land
         if orphan.any():
             o = np.where(orphan)[0]
@@ -1111,7 +1113,7 @@ class SEDMesh(object):
         # `_updateSinks` -> deadlock. Reduce the flag with LOR so every rank
         # takes the same branch; ranks with no closed sink contribute zeros.
         has_closed = self._closedDepo is not None and bool(self._closedDepo.any())
-        has_closed = MPI.COMM_WORLD.allreduce(has_closed, op=MPI.LOR)
+        has_closed = COMM.allreduce(has_closed, op=MPI.LOR)
         if has_closed:
             delta = np.zeros(self.lpoints)
             nz = self._closedDepo > 0.0
@@ -1197,7 +1199,7 @@ class SEDMesh(object):
             valid = spill_idx[my_pits] >= 0
             mp = my_pits[valid]
             spill_xyz[mp] = self.lcoords[spill_idx[mp]]
-        MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, spill_xyz, op=MPI.SUM)
+        COMM.Allreduce(MPI.IN_PLACE, spill_xyz, op=MPI.SUM)
         return spill_xyz
 
     def _addPitMicroTilt(self, delta, pit_select):
@@ -1245,8 +1247,8 @@ class SEDMesh(object):
             _, cnts = grp.sum(np.ones_like(dist[sel_local_owned]))
             local_sum[up] = sums
             local_cnt[up] = cnts
-        MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, local_sum, op=MPI.SUM)
-        MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, local_cnt, op=MPI.SUM)
+        COMM.Allreduce(MPI.IN_PLACE, local_sum, op=MPI.SUM)
+        COMM.Allreduce(MPI.IN_PLACE, local_cnt, op=MPI.SUM)
         with np.errstate(divide="ignore", invalid="ignore"):
             mean_dist = np.where(
                 local_cnt > 0, local_sum / np.maximum(local_cnt, 1.0), 0.0
@@ -1347,7 +1349,7 @@ class SEDMesh(object):
             grp = npi.group_by(ids)
             up, cnts = grp.sum(np.ones_like(ids, dtype=np.float64))
             inlet_count[up] = cnts
-        MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, inlet_count, op=MPI.SUM)
+        COMM.Allreduce(MPI.IN_PLACE, inlet_count, op=MPI.SUM)
 
         # Pits in the active set that have no detected inlet on any rank
         # (rare; can happen for orphan basins with all-flat boundaries) fall
@@ -1361,7 +1363,7 @@ class SEDMesh(object):
             # incorrect because the rank field maxes independently of elev,
             # so only the highest MPIrank ever wrote, regardless of which
             # rank actually owned the highest cell.
-            mpisize = MPI.COMM_WORLD.Get_size()
+            mpisize = COMM.Get_size()
             local_top_elev = np.full(num_pits, -np.inf, dtype=np.float64)
             local_top_idx = np.full(num_pits, -1, dtype=np.int64)
             for p in no_inlet:
@@ -1375,7 +1377,7 @@ class SEDMesh(object):
 
             # Step 1: max elevation per pit, globally
             global_top_elev = local_top_elev.copy()
-            MPI.COMM_WORLD.Allreduce(
+            COMM.Allreduce(
                 MPI.IN_PLACE, global_top_elev, op=MPI.MAX
             )
 
@@ -1390,7 +1392,7 @@ class SEDMesh(object):
                     and abs(local_top_elev[p] - global_top_elev[p]) < 1.0e-12
                 ):
                     winner[p] = MPIrank
-            MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, winner, op=MPI.MIN)
+            COMM.Allreduce(MPI.IN_PLACE, winner, op=MPI.MIN)
 
             # Only the winner rank writes the inlet mask + bumps inlet_count
             for p in no_inlet:
@@ -1401,7 +1403,7 @@ class SEDMesh(object):
                     inlet_mask[int(local_top_idx[p])] = True
                     inlet_count[p] = 1.0
             # Step 3: sync inlet_count so all ranks see the bumps
-            MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, inlet_count, op=MPI.MAX)
+            COMM.Allreduce(MPI.IN_PLACE, inlet_count, op=MPI.MAX)
 
         # Initial deposit shape: (1 - bias_frac) of each pit's volume is
         # distributed proportional to local water depth below the target lake
@@ -1435,7 +1437,7 @@ class SEDMesh(object):
             grp = npi.group_by(ids)
             up, sums = grp.sum((water_depth * self.larea)[owned])
             denom[up] = sums
-        MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, denom, op=MPI.SUM)
+        COMM.Allreduce(MPI.IN_PLACE, denom, op=MPI.SUM)
 
         # Bathymetric baseline: thick where the lake is deep, thin near rim.
         delta_init = np.zeros(self.lpoints, dtype=np.float64)
@@ -1479,7 +1481,7 @@ class SEDMesh(object):
             grp = npi.group_by(ids)
             up, sums = grp.sum(vol_per_node)
             actual_vol[up] = sums
-        MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, actual_vol, op=MPI.SUM)
+        COMM.Allreduce(MPI.IN_PLACE, actual_vol, op=MPI.SUM)
 
         with np.errstate(divide="ignore", invalid="ignore"):
             scale = np.where(
@@ -1553,8 +1555,8 @@ class SEDMesh(object):
             dl = (delta * self.larea)[owned]
             dw[up] = grp.sum(dl)[1]
             dwd[up] = grp.sum(dl * depth[owned])[1]
-        MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, dw, op=MPI.SUM)
-        MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, dwd, op=MPI.SUM)
+        COMM.Allreduce(MPI.IN_PLACE, dw, op=MPI.SUM)
+        COMM.Allreduce(MPI.IN_PLACE, dwd, op=MPI.SUM)
 
         depthbar = np.divide(dwd, dw, out=np.zeros(num_pits), where=dw > 0)
 

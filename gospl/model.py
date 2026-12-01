@@ -2,6 +2,8 @@ import os
 import sys
 
 from mpi4py import MPI
+
+from gospl import COMM
 from time import process_time
 
 if "READTHEDOCS" not in os.environ:
@@ -125,8 +127,8 @@ else:
         def report(self, *args, **kwargs):
             return None
 
-MPIrank = MPI.COMM_WORLD.Get_rank()
-MPIsize = MPI.COMM_WORLD.Get_size()
+MPIrank = COMM.Get_rank()
+MPIsize = COMM.Get_size()
 
 _mpi_excepthook_installed = False
 
@@ -177,7 +179,7 @@ def _install_mpi_abort_excepthook():
     collective (a failed KSP solve, a PETSc collective error such as the
     PETSc-3.21 ``garbage_cleanup`` ``MPI_ERR_BUFFER`` bug, …) — leaves the OTHER
     ranks blocked in MPI forever, so the whole job **hangs** and must be killed
-    by hand. ``MPI.COMM_WORLD.Abort(1)`` turns that deadlock into an immediate,
+    by hand. ``COMM.Abort(1)`` turns that deadlock into an immediate,
     clean termination of all ranks that still surfaces the traceback. Idempotent
     and chains to the previous hook so the traceback prints as usual first.
     """
@@ -194,7 +196,7 @@ def _install_mpi_abort_excepthook():
         finally:
             # A lone rank's exception otherwise deadlocks the others waiting in
             # a collective — terminate the entire job.
-            MPI.COMM_WORLD.Abort(1)
+            COMM.Abort(1)
 
     sys.excepthook = _hook
     _mpi_excepthook_installed = True

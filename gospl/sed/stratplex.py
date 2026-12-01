@@ -5,6 +5,8 @@ import petsc4py
 import numpy as np
 
 from mpi4py import MPI
+
+from gospl import COMM
 from time import process_time
 
 from gospl.tools.constants import BEDROCK_SENTINEL, DEPOSIT_FLOOR
@@ -569,7 +571,7 @@ class STRAMesh(object):
         owned = self.inIDs == 1
         a = self.larea
         ff = 1.0 - self._surfaceComposition()             # surface fine fraction
-        comm = MPI.COMM_WORLD
+        comm = COMM
         surfNum = comm.allreduce(float(np.sum((ff * a)[owned])), op=MPI.SUM)
         area = comm.allreduce(float(np.sum(a[owned])), op=MPI.SUM)
         # Pile fine share over the recorded (non-sentinel) layers.
@@ -632,7 +634,7 @@ class STRAMesh(object):
         # Per-class and total recorded-pile volume (area-weighted, owned nodes).
         P = self.stratP[:, b : self.stratStep + 1, :].sum(axis=1)   # (lpoints, prov)
         H = self.stratH[:, b : self.stratStep + 1].sum(axis=1)      # (lpoints,)
-        comm = MPI.COMM_WORLD
+        comm = COMM
         volP = np.ascontiguousarray(
             (P * a[:, None])[owned].sum(axis=0), dtype=np.float64
         )

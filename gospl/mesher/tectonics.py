@@ -4,6 +4,8 @@ import petsc4py
 import numpy as np
 
 from mpi4py import MPI
+
+from gospl import COMM
 from scipy import spatial
 from time import process_time
 
@@ -540,14 +542,14 @@ class Tectonics(object):
         # slightly outside it, and u1 is always an admissible value).
         lo = np.minimum(vmin, newv)
         hi = np.maximum(vmax, newv)
-        u1mass = MPI.COMM_WORLD.allreduce(float(np.sum(area[own] * newv[own])),
+        u1mass = COMM.allreduce(float(np.sum(area[own] * newv[own])),
                                           op=MPI.SUM)
         for _ in range(maxit):
             corr = u2 - newv
-            D = MPI.COMM_WORLD.allreduce(float(np.sum(area[own] * u2[own])),
+            D = COMM.allreduce(float(np.sum(area[own] * u2[own])),
                                          op=MPI.SUM) - u1mass
             w = np.abs(corr)
-            W = MPI.COMM_WORLD.allreduce(float(np.sum(area[own] * w[own])),
+            W = COMM.allreduce(float(np.sum(area[own] * w[own])),
                                          op=MPI.SUM)
             # Global quantities: every rank takes the same branch.
             if W <= 0.0 or abs(D) <= 1.0e-12 * max(abs(u1mass), 1.0e-300):
@@ -756,7 +758,7 @@ class Tectonics(object):
             return None
         if getattr(self, "_remapSpacing", None) is None:
             loc = np.array([self.larea[self.glIDs].sum(), float(len(self.glIDs))])
-            MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, loc, op=MPI.SUM)
+            COMM.Allreduce(MPI.IN_PLACE, loc, op=MPI.SUM)
             self._remapSpacing = float(np.sqrt(loc[0] / loc[1]))
         vmax = float(np.sqrt((np.asarray(hfull, dtype=np.float64) ** 2).sum(axis=1)).max())
         if vmax <= 0.0:

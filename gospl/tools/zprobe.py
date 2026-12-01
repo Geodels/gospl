@@ -57,7 +57,9 @@ always on.
 
 from mpi4py import MPI
 
-MPIrank = MPI.COMM_WORLD.Get_rank()
+from gospl import COMM
+
+MPIrank = COMM.Get_rank()
 
 
 def _inputMeshId(obj, grow):
@@ -72,7 +74,7 @@ def _inputMeshId(obj, grow):
             mid = int(obj.locIDs[obj.glIDs[grow - lo]])
     except Exception:
         mid = -1
-    return MPI.COMM_WORLD.allreduce(mid, op=MPI.MAX)
+    return COMM.allreduce(mid, op=MPI.MAX)
 
 
 def probeZ(obj, tag):
@@ -154,10 +156,10 @@ def reportVolume(obj, tag, thickness, note=""):
         return
 
     owned = obj.inIDs == 1
-    vol = MPI.COMM_WORLD.allreduce(
+    vol = COMM.allreduce(
         float((thickness * obj.larea)[owned].sum()), op=MPI.SUM
     )
-    thmax = MPI.COMM_WORLD.allreduce(
+    thmax = COMM.allreduce(
         float(thickness[owned].max()) if owned.any() else 0.0, op=MPI.MAX
     )
 

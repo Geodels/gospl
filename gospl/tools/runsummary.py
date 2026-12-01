@@ -56,7 +56,9 @@ import json
 import numpy as np
 from mpi4py import MPI
 
-MPIrank = MPI.COMM_WORLD.Get_rank()
+from gospl import COMM
+
+MPIrank = COMM.Get_rank()
 
 
 # ---------------------------------------------------------------------------
@@ -122,7 +124,7 @@ class RunSummary(object):
                     "start": True,
                     "version": __version__,
                     "input": getattr(model, "finput", None),
-                    "nranks": MPI.COMM_WORLD.Get_size(),
+                    "nranks": COMM.Get_size(),
                     "mpoints": int(getattr(model, "mpoints", 0)),
                     "flat": bool(getattr(model, "flatModel", False)),
                     # closed = no drainable outlet (a sphere, an all-wall box):
@@ -178,7 +180,7 @@ class RunSummary(object):
             dv[dv > 0.0].sum(),
         ], dtype=np.float64)
         glob = np.zeros_like(local)
-        MPI.COMM_WORLD.Allreduce(local, glob, op=MPI.SUM)
+        COMM.Allreduce(local, glob, op=MPI.SUM)
 
         if MPIrank != 0:
             return

@@ -10,6 +10,8 @@ import numpy_indexed as npi
 import scipy.sparse
 
 from mpi4py import MPI
+
+from gospl import COMM
 from time import process_time
 
 if "READTHEDOCS" not in os.environ:
@@ -281,7 +283,7 @@ class FAMesh(object):
             if np.isfinite(value) and value > 0.0:
                 cap = int(round(value * self.mpoints)) if value < 1.0 else int(value)
                 cap = max(1, cap)
-        cap = MPI.COMM_WORLD.bcast(cap, root=0)
+        cap = COMM.bcast(cap, root=0)
         if cap is None:
             raise ValueError(
                 "GOSPL_UNDRAINED_CAP='%s' is not a positive number. Use a "
@@ -489,12 +491,12 @@ class FAMesh(object):
                 thr = 1.0e-3 * bnorm if bnorm > 0.0 else 1.0e-3
                 bad_mask_local = (resid.getArray() > thr).copy()  # owned rows
                 nbad = int(np.count_nonzero(bad_mask_local))
-                nbad = MPI.COMM_WORLD.allreduce(nbad, op=MPI.SUM)
+                nbad = COMM.allreduce(nbad, op=MPI.SUM)
                 resid.destroy()
             except Exception:
                 pass
             # Every rank must agree before the mask gates a collective repair.
-            have_mask = MPI.COMM_WORLD.allreduce(
+            have_mask = COMM.allreduce(
                 bad_mask_local is not None, op=MPI.LAND
             )
             # Map the worst node's PETSc global index (partition-dependent) to
@@ -511,7 +513,7 @@ class FAMesh(object):
                     where[1:] = self.lcoords[k]
             except Exception:
                 pass
-            MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, where, op=MPI.MAX)
+            COMM.Allreduce(MPI.IN_PLACE, where, op=MPI.MAX)
             worst_mesh_id = int(where[0]) if np.isfinite(where[0]) else -1
             worst_xyz = where[1:] if worst_mesh_id >= 0 else None
             # A TINY un-drained region on a non-fatal (I - W^T) solve is the
@@ -905,7 +907,7 @@ class FAMesh(object):
         Collective. Returns True when a re-solve converged (global); on
         failure the caller zeroes the solve as before.
         """
-        comm = MPI.COMM_WORLD
+        comm = COMM
         mask = np.asarray(bad, dtype=bool).copy()
         bnorm = vector1.norm()
         tight = 1.0e2 * self.rtol * max(bnorm, 1.0e-300)
@@ -979,7 +981,7 @@ class FAMesh(object):
         row (``-A_ij = W_ji``: input-mesh id and weight), which is where a flow
         cycle shows up. Collective (one gather). Only for mesh-sized systems.
         """
-        comm = MPI.COMM_WORLD
+        comm = COMM
         if vector1.getSize() != self.hGlobal.getSize():
             return
         lines = []
@@ -1163,7 +1165,7 @@ class FAMesh(object):
         if self._dag_on:
             if self._dag_pc is None:
                 self._dag_pc = _DAGBlockPC()
-            acyclic = MPI.COMM_WORLD.allreduce(
+            acyclic = COMM.allreduce(
                 bool(self._dag_pc.prepare(matrix)), op=MPI.LAND)
             if acyclic:
                 if self._ksp_dag is None:
@@ -1403,7 +1405,7 @@ class FAMesh(object):
             _, vol = grp.sum(cellEvap[isPitCell])
             ids = uIDs > -1
             out[uIDs[ids]] = vol[ids]
-        MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, out, op=MPI.SUM)
+        COMM.Allreduce(MPI.IN_PLACE, out, op=MPI.SUM)
         return out
 
     def _lakeEvapCurve(self, hl):
@@ -1434,7 +1436,7 @@ class FAMesh(object):
             for k in range(5):
                 below = h < self.filled_lvl[ids, k]
                 curve[:, k] = np.bincount(ids[below], weights=c[below], minlength=npit)[:npit]
-        MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, curve, op=MPI.SUM)
+        COMM.Allreduce(MPI.IN_PLACE, curve, op=MPI.SUM)
         return curve
 
     def _equilibriumLakeLevel(self, inV0, curve, closed=None):
@@ -1500,7 +1502,7 @@ class FAMesh(object):
         inV[uID[ids]] = vol[ids]
 
         # Combine incoming volume globally
-        MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, inV, op=MPI.SUM)
+        COMM.Allreduce(MPI.IN_PLACE, inV, op=MPI.SUM)
         # Water entering each lake over the step, summed over the cascade
         # passes (the catchment, then what upstream lakes spill): the
         # discharge shown on lake cells in the `fillFA` output.
@@ -1549,7 +1551,7 @@ class FAMesh(object):
                 _, gv = g.sum(gwFlux[isPit])
                 gids = gu > -1
                 gwV[gu[gids]] = gv[gids]
-            MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, gwV, op=MPI.SUM)
+            COMM.Allreduce(MPI.IN_PLACE, gwV, op=MPI.SUM)
             gain = np.maximum(gwV, 0.0)
             loss = np.minimum(inV + gain, np.maximum(-gwV, 0.0))
             inV = inV + gain - loss
@@ -1776,7 +1778,7 @@ class FAMesh(object):
             arriving = np.clip(q + s, 0.0, None)
             s = np.minimum(e, arriving)
             self._evapTaken = s
-            tot = MPI.COMM_WORLD.allreduce(float(s[owned].sum()), op=MPI.SUM)
+            tot = COMM.allreduce(float(s[owned].sum()), op=MPI.SUM)
             if prev is not None and abs(tot - prev) <= 1.0e-4 * max(prev, 1.0):
                 converged = True
                 break

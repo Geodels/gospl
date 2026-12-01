@@ -15,6 +15,8 @@ from scipy import spatial
 from scipy.special import ndtr
 
 from mpi4py import MPI
+
+from gospl import COMM
 from time import process_time
 from vtk.util import numpy_support  # type: ignore
 
@@ -69,7 +71,7 @@ class SEAMesh(object):
                 # Slope erosion needs channels resolved by the mesh: warn on
                 # meshes coarser than GRAVITY_EROSION_MAX_CELL (collective).
                 own = self.inIDs == 1
-                tot = MPI.COMM_WORLD.allreduce(
+                tot = COMM.allreduce(
                     np.array([np.sqrt(self.larea[own]).sum(), float(own.sum())]),
                     op=MPI.SUM)
                 dx = tot[0] / max(tot[1], 1.0)
@@ -278,7 +280,7 @@ class SEAMesh(object):
             changed = fnew != fill
             seed = changed.astype(np.int32)
             fill = fnew
-            if not MPI.COMM_WORLD.allreduce(bool(changed.any()), op=MPI.LOR):
+            if not COMM.allreduce(bool(changed.any()), op=MPI.LOR):
                 break
         out = fill == big
         fill[out] = z[out]
@@ -367,7 +369,7 @@ class SEAMesh(object):
         same on every rank), and the same length smooths the same width at any
         resolution. Collective."""
         own = self.inIDs == 1
-        tot = MPI.COMM_WORLD.allreduce(
+        tot = COMM.allreduce(
             np.array([np.sqrt(self.larea[own]).sum(), float(own.sum())]), op=MPI.SUM)
         dx = tot[0] / max(tot[1], 1.0)
         # default (key absent): two mean cell sizes
@@ -537,7 +539,7 @@ class SEAMesh(object):
         path: ulp-level changes that broke bitwise identity on Linux.
         """
         own = self.inIDs == 1
-        cmax = MPI.COMM_WORLD.allreduce(
+        cmax = COMM.allreduce(
             float(np.abs(col[own]).max()) if own.any() else 0.0, op=MPI.MAX)
         if cmax == 0.0:
             return np.zeros(self.lpoints, dtype=np.float64), None
@@ -658,7 +660,7 @@ class SEAMesh(object):
         owned = self.inIDs == 1
         for _ in range(20):
             over = ero & (eps * Q > cap * (1.0 + 1.0e-9)) & (Q > 0.0)
-            more = MPI.COMM_WORLD.allreduce(bool((over & owned).any()), op=MPI.LOR)
+            more = COMM.allreduce(bool((over & owned).any()), op=MPI.LOR)
             if not more:
                 break
             eps = eps.copy()
@@ -698,7 +700,7 @@ class SEAMesh(object):
             D = self._gW.getDiagonalBlock()
             ia, ja, aa = csr_for_fortran(*D.getValuesCSR())
             order, nord = dagorder(ia, ja, aa)
-            ok = MPI.COMM_WORLD.allreduce(bool(nord == len(ia) - 1), op=MPI.LAND)
+            ok = COMM.allreduce(bool(nord == len(ia) - 1), op=MPI.LAND)
             cache[key] = (ia, ja, aa, order, nord, ok)
         ia, ja, aa, order, nord, ok = cache[key]
         if not ok:
@@ -715,7 +717,7 @@ class SEAMesh(object):
             cap = np.maximum(room, 0.0)[own].copy()
             cap[self._gSink[own]] = np.inf
         dep, out = fracsweep(ia, ja, aa, order, nord, ext0, lamo, cap, usecap)
-        if MPI.COMM_WORLD.Get_size() > 1:
+        if COMM.Get_size() > 1:
             Dd = scipy.sparse.csr_matrix((aa, ja, ia), shape=(nown, nown))
             ext = ext0
             for _ in range(500):
@@ -727,9 +729,9 @@ class SEAMesh(object):
                     e = full - Dd @ out[c]
                     e[np.abs(e) <= 1.0e-12 * np.abs(full)] = 0.0
                     ext2[c] += np.maximum(e, 0.0)
-                ch = MPI.COMM_WORLD.allreduce(
+                ch = COMM.allreduce(
                     float(np.abs(ext2 - ext).max(initial=0.0)), op=MPI.MAX)
-                sc = MPI.COMM_WORLD.allreduce(
+                sc = COMM.allreduce(
                     float(np.abs(ext2).max(initial=0.0)), op=MPI.MAX)
                 ext = ext2
                 dep, out = fracsweep(ia, ja, aa, order, nord, ext, lamo, cap, usecap)
@@ -802,7 +804,7 @@ class SEAMesh(object):
             capped = ~self._gSink
             for _ in range(20):
                 over = capped & (lam * q > cap * (1.0 + 1.0e-9) + 1.0e-9) & (q > 0.0)
-                more = MPI.COMM_WORLD.allreduce(bool((over & owned).any()), op=MPI.LOR)
+                more = COMM.allreduce(bool((over & owned).any()), op=MPI.LOR)
                 if not more:
                     break
                 lam = lam.copy()
@@ -834,7 +836,7 @@ class SEAMesh(object):
 
         label_offset = np.zeros(MPIsize + 1, dtype=int)
         label_offset[MPIrank + 1] = len(coastXYZ)
-        MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, label_offset, op=MPI.MAX)
+        COMM.Allreduce(MPI.IN_PLACE, label_offset, op=MPI.MAX)
         offset = np.cumsum(label_offset)[:-1]
         totpts = np.sum(label_offset)
 
@@ -844,7 +846,7 @@ class SEAMesh(object):
             return
 
         coastpts = np.zeros(((totpts) * 3,), dtype=np.float64)
-        MPI.COMM_WORLD.Allgatherv(
+        COMM.Allgatherv(
             [coastXYZ, MPI.DOUBLE],
             [coastpts, label_offset[1:] * 3, offset * 3, MPI.DOUBLE],
         )
@@ -966,7 +968,7 @@ class SEAMesh(object):
             # force-deposited km-thick in the first shallow pit they reached
             # (fixed 2026-11-12). The deepest smoothed cell now always seeds.
             owned = self.inIDs == 1
-            smin = MPI.COMM_WORLD.allreduce(
+            smin = COMM.allreduce(
                 float(hsmth[owned].min()) if owned.any() else np.inf, op=MPI.MIN
             )
             minh = max(smin + 0.1, self.sealevel + self.oFill)
@@ -1564,7 +1566,7 @@ class SEAMesh(object):
         :arg sedCas: cascade input, total (volume)
         :arg fineCas: cascade input, fine group (volume)
         """
-        comm = MPI.COMM_WORLD
+        comm = COMM
         owned = self.inIDs == 1
         prior = getattr(self, "_marDiffLit", None)
         if prior is None:
@@ -1731,7 +1733,7 @@ class SEAMesh(object):
             self._oceanCSR = (ia, ja, aa, order, nord)
         ia, ja, aa, order, nord = self._oceanCSR
         nown = len(ia) - 1
-        if not MPI.COMM_WORLD.allreduce(bool(nord == nown), op=MPI.LAND):
+        if not COMM.allreduce(bool(nord == nown), op=MPI.LAND):
             return None
         own = self.glIDs
         pos = -np.ones(self.lpoints, dtype=np.int64)
@@ -1767,7 +1769,7 @@ class SEAMesh(object):
 
         dep, out, depc, arrc, outc = sweep(ext, extc if cols else None)
         npass = 1
-        if MPI.COMM_WORLD.Get_size() > 1:
+        if COMM.Get_size() > 1:
             Dd = scipy.sparse.csr_matrix((aa, ja, ia), shape=(nown, nown))
             while True:
                 ext = external(out, Dd)
@@ -1776,9 +1778,9 @@ class SEAMesh(object):
                         np.array([external(outc[c], Dd) for c in range(len(outc))]))
                 dep, out2, depc, arrc, outc = sweep(ext, extc if cols else None)
                 npass += 1
-                ch = MPI.COMM_WORLD.allreduce(float(np.abs(out2 - out).max(initial=0.0)),
+                ch = COMM.allreduce(float(np.abs(out2 - out).max(initial=0.0)),
                                               op=MPI.MAX)
-                sc = MPI.COMM_WORLD.allreduce(float(np.abs(out2).max(initial=0.0)),
+                sc = COMM.allreduce(float(np.abs(out2).max(initial=0.0)),
                                               op=MPI.MAX)
                 out = out2
                 if ch <= 1.0e-12 * max(sc, 1.0) or npass > 200:
@@ -1850,15 +1852,15 @@ class SEAMesh(object):
         # Fine fraction of sediment reaching the marine domain (post-cascade).
         fineNum = float(np.sum(fineFlux[owned]))
         den = float(np.sum(sedFlux[owned]))
-        fineNum = MPI.COMM_WORLD.allreduce(fineNum, op=MPI.SUM)
-        den = MPI.COMM_WORLD.allreduce(den, op=MPI.SUM)
+        fineNum = COMM.allreduce(fineNum, op=MPI.SUM)
+        den = COMM.allreduce(den, op=MPI.SUM)
         ff_mar = fineNum / den if den > 0.0 else 0.0
 
         # Deposit-weighted mean water depth.
         depth = np.maximum(self.sealevel - hl, 0.0)
         mvol = mdep * self.larea
-        dw = MPI.COMM_WORLD.allreduce(float(np.sum(mvol[owned])), op=MPI.SUM)
-        dwd = MPI.COMM_WORLD.allreduce(float(np.sum((mvol * depth)[owned])), op=MPI.SUM)
+        dw = COMM.allreduce(float(np.sum(mvol[owned])), op=MPI.SUM)
+        dwd = COMM.allreduce(float(np.sum((mvol * depth)[owned])), op=MPI.SUM)
         depthbar = dwd / dw if dw > 0.0 else 0.0
 
         if depthbar > 0.0:
@@ -1893,7 +1895,7 @@ class SEAMesh(object):
         :return: per-node fine fraction (local array)
         """
 
-        comm = MPI.COMM_WORLD
+        comm = COMM
         target = ff_mar * dw
         if target <= 0.0:
             # No fine reached the sea (e.g. an all-coarse dual run): exactly 0,
@@ -1976,11 +1978,11 @@ class SEAMesh(object):
         # composition). Computed collectively (every rank participates, so the
         # Allreduce is safe even when only some ranks own such nodes).
         owned = self.inIDs == 1
-        den = MPI.COMM_WORLD.allreduce(float(np.sum(sedFlux[owned])), op=MPI.SUM)
+        den = COMM.allreduce(float(np.sum(sedFlux[owned])), op=MPI.SUM)
         if den > 0.0:
             ffmar = np.zeros(self.provNb)
             for c in range(self.provNb):
-                num = MPI.COMM_WORLD.allreduce(
+                num = COMM.allreduce(
                     float(np.sum((self.provFrac[:, c] * sedFlux)[owned])), op=MPI.SUM
                 )
                 ffmar[c] = num / den
@@ -2406,7 +2408,7 @@ class SEAMesh(object):
             self.gravDep += gC + gF - eTh
             reportVolume(self, "gravity-current deposit", gC + gF)
             owned = self.inIDs == 1
-            sums = MPI.COMM_WORLD.allreduce(
+            sums = COMM.allreduce(
                 np.array([gravSed[owned].sum(),
                           (gDepC + gDepF)[owned].sum(),
                           (gExpC + gExpF)[owned].sum(),

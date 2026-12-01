@@ -144,6 +144,34 @@ from files, the same rates give bitwise the same run (``tests/test_coupling.py``
 For ASPECT, ``scripts/aspect_to_gospl.py`` converts its surface velocities into
 ``tectonics`` events on a goSPL mesh (one-way coupling through files).
 
+**goSPL on part of the ranks.** In a coupled job goSPL can run on a subset of
+the MPI ranks, the other code on the rest. Initialise PETSc on goSPL's
+communicator *before* importing goSPL; goSPL then runs all its collectives on
+it (``gospl.COMM``, the same communicator as ``petsc4py.PETSc.COMM_WORLD``):
+
+.. code-block:: python
+
+    import sys
+    from mpi4py import MPI
+
+    world = MPI.COMM_WORLD
+    color = 0 if world.rank < 8 else 1        # 8 ranks for goSPL
+    comm = world.Split(color, world.rank)
+    if color == 0:
+        import petsc4py
+        petsc4py.init(sys.argv, comm=comm)    # before any goSPL import
+        from gospl.model import Model
+        model = Model("input.yml", verbose=False)
+        ...                                   # exchange with the other ranks on `world`
+    else:
+        ...                                   # the other code, on `comm`
+
+PETSc is initialised once per process, so goSPL and another code that uses
+PETSc share its communicator when they run in the same processes (then on all
+the ranks of the job); on separate ranks each has its own. Two goSPL models on
+the two halves of a 4-rank job give bitwise the results of each model run alone
+on 2 ranks (``tests/test_coupling.py::test_two_models_on_sub_communicators``).
+
 
 Environment variables
 ---------------------

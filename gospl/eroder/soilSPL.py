@@ -8,6 +8,8 @@ import numpy as np
 import numpy_indexed as npi
 
 from mpi4py import MPI
+
+from gospl import COMM
 from time import process_time
 
 from gospl.tools.constants import BEDROCK_EXPOSED, ICE_COVER_MIN, FILL_LEVEL_TOL
@@ -1017,7 +1019,7 @@ class soilSPL(object):
         option is on. Modifies ``x`` at the owned channel cells. Scratch:
         ``self.tmpL``, ``self.tmp1`` and ``self.hl``.
         """
-        comm = MPI.COMM_WORLD
+        comm = COMM
         chan = self._soilChan
         own = np.zeros(self.lpoints, dtype=bool)
         own[self.glIDs] = True
@@ -1142,7 +1144,7 @@ class soilSPL(object):
         if own.any():
             loc[:] = (float(S[own].max()), float(np.max(self.Cd[own])),
                       float(dz[own].max()))
-        MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, loc, op=MPI.MAX)
+        COMM.Allreduce(MPI.IN_PLACE, loc, op=MPI.MAX)
         n = 1
         cdiff = float(getattr(self, "creepDiff", 0.25) or 0.0)
         if cdiff > 0.0:
@@ -1272,14 +1274,14 @@ class soilSPL(object):
         loc = np.array([np.sum(~np.isfinite(h)), np.sum(~np.isfinite(hs)),
                         np.sum(~np.isfinite(zb)), np.sum(~np.isfinite(cd))],
                        dtype=np.float64)
-        MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, loc, op=MPI.SUM)
+        COMM.Allreduce(MPI.IN_PLACE, loc, op=MPI.SUM)
 
         def rng(a):
             a = a[np.isfinite(a)]
             lo = np.array([a.min() if a.size else np.inf])
             hi = np.array([a.max() if a.size else -np.inf])
-            MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, lo, op=MPI.MIN)
-            MPI.COMM_WORLD.Allreduce(MPI.IN_PLACE, hi, op=MPI.MAX)
+            COMM.Allreduce(MPI.IN_PLACE, lo, op=MPI.MIN)
+            COMM.Allreduce(MPI.IN_PLACE, hi, op=MPI.MAX)
             return float(lo[0]), float(hi[0])
 
         f = x.duplicate()

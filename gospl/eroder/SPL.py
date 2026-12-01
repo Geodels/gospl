@@ -6,6 +6,8 @@ import numpy as np
 import numpy_indexed as npi
 
 from mpi4py import MPI
+
+from gospl import COMM
 from time import process_time
 
 if "READTHEDOCS" not in os.environ:
@@ -537,10 +539,10 @@ class SPL(object):
             # near-singular coupled system whose solve time climbs step after
             # step and which can dump a trunk-river load onto a few cells. At
             # G=0.5 the ratio is 0.25 and nothing saturates. Keep G <~ rain/2.
-            _nsat = MPI.COMM_WORLD.allreduce(
+            _nsat = COMM.allreduce(
                 int(((self.fDep >= 0.99) & (self.inIDs == 1)).sum()), op=MPI.SUM
             )
-            _nsub = MPI.COMM_WORLD.allreduce(
+            _nsub = COMM.allreduce(
                 int(((self.fDep > 0.0) & (self.inIDs == 1)).sum()), op=MPI.SUM
             )
             if MPIrank == 0 and self.verbose:
