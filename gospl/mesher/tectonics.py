@@ -121,57 +121,70 @@ class Tectonics(object):
         if nb > self.tecNb or nb == -1:
             if nb == -1:
                 nb = 0
-
-            self.tecNb = nb
-            # An event may carry no map at all (only start/end, e.g. to stop
-            # the motion): `mdata` must exist for the `del` below.
-            mdata = None
-            if nb < len(self.tecdata.index) - 1:
-                timer = self.tecdata.at[nb, "end"] - self.tecdata.at[nb, "start"]
-            else:
-                timer = self.tEnd - self.tecdata.at[nb, "start"]
-
-            # Horizontal displacements
-            # was iloc[nb, -1]; named access is safer — see AGENTS.md
-            # Forcing DataFrame layout contract
-            if self.tecdata.at[nb, "hMap"] != "empty":
-                fname = self.tecdata.at[nb, "hMap"][0] + ".npz"
-                mdata = np.load(fname)
-                key = self.tecdata.at[nb, "hMap"][1]
-                # Read the whole-mesh map once (each npz access re-reads it)
-                # and keep only this rank's rows.
-                hfull = mdata[key]
-                self._horizontalRates(hfull[self.locIDs, :], hfull, timer,
-                                      self.tecdata.at[nb, "start"],
-                                      self.tecdata.at[nb, "end"], (fname, key))
-                del hfull
-            else:
-                self.hdisp = None
-
-            # Vertical displacements
-            if self.tecdata.at[nb, "tMap"] != "empty":
-                fname = self.tecdata.at[nb, "tMap"][0] + ".npz"
-                mdata = np.load(fname)
-                key = self.tecdata.at[nb, "tMap"][1]
-                self.upsub = mdata[key][self.locIDs]
-            else:
-                self.upsub = None
-
-            # Paleo-elevation fitting
-            self.paleoZ = None
-            if self.tecdata.at[nb, "zMap"] != "empty":
-                fname = self.tecdata.at[nb, "zMap"][0] + ".npz"
-                mdata = np.load(fname)
-                key = self.tecdata.at[nb, "zMap"][1]
-                if len(self.tecdata.at[nb, "zMap"]) == 3:
-                    self.paleoZ = mdata[key][self.locIDs]
-
-            del mdata
+            self._loadTecEvent(nb)
 
         # Perform advection based on the flow-Implicit/Outflow-Explicit
         # or a `first-order upwind implicitly scheme.
         if self.hdisp is not None and self.advscheme > 0:
             self._varAdvector()
+
+        return
+
+    def _loadTecEvent(self, nb):
+        """
+        Load the maps of tectonic event ``nb`` (uplift, horizontal rates,
+        paleo-elevation) and set up its horizontal motion (`_horizontalRates`).
+        Called by `getTectonics` when the event changes, and by a restart to
+        reload the event that was active. Collective with ``advect: interp``.
+
+        :arg nb: row of ``tecdata``
+        """
+
+        self.tecNb = nb
+        # An event may carry no map at all (only start/end, e.g. to stop
+        # the motion): `mdata` must exist for the `del` below.
+        mdata = None
+        if nb < len(self.tecdata.index) - 1:
+            timer = self.tecdata.at[nb, "end"] - self.tecdata.at[nb, "start"]
+        else:
+            timer = self.tEnd - self.tecdata.at[nb, "start"]
+
+        # Horizontal displacements
+        # was iloc[nb, -1]; named access is safer — see AGENTS.md
+        # Forcing DataFrame layout contract
+        if self.tecdata.at[nb, "hMap"] != "empty":
+            fname = self.tecdata.at[nb, "hMap"][0] + ".npz"
+            mdata = np.load(fname)
+            key = self.tecdata.at[nb, "hMap"][1]
+            # Read the whole-mesh map once (each npz access re-reads it)
+            # and keep only this rank's rows.
+            hfull = mdata[key]
+            self._horizontalRates(hfull[self.locIDs, :], hfull, timer,
+                                  self.tecdata.at[nb, "start"],
+                                  self.tecdata.at[nb, "end"], (fname, key))
+            del hfull
+        else:
+            self.hdisp = None
+
+        # Vertical displacements
+        if self.tecdata.at[nb, "tMap"] != "empty":
+            fname = self.tecdata.at[nb, "tMap"][0] + ".npz"
+            mdata = np.load(fname)
+            key = self.tecdata.at[nb, "tMap"][1]
+            self.upsub = mdata[key][self.locIDs]
+        else:
+            self.upsub = None
+
+        # Paleo-elevation fitting
+        self.paleoZ = None
+        if self.tecdata.at[nb, "zMap"] != "empty":
+            fname = self.tecdata.at[nb, "zMap"][0] + ".npz"
+            mdata = np.load(fname)
+            key = self.tecdata.at[nb, "zMap"][1]
+            if len(self.tecdata.at[nb, "zMap"]) == 3:
+                self.paleoZ = mdata[key][self.locIDs]
+
+        del mdata
 
         return
 
@@ -215,11 +228,7 @@ class Tectonics(object):
 
         # `advect: interp`: the displacement of an interval that ends now is
         # applied at the start of the next step; apply it before it is replaced
-        if self.plateStep:
-            due = (self.plateTimer == self.tNow if self._remapT is None
-                   else abs(self.plateTimer - self.tNow) < 1.0e-6 * self.dt)
-            if due:
-                self._advectPlates()
+        self.flushTectonics()
 
         self._tecExternal = True
         self.paleoZ = None
@@ -1202,6 +1211,29 @@ class Tectonics(object):
             c0 += w
         return out
 
+    def flushTectonics(self):
+        """
+        Apply the plate-interpolation displacement (``advect: interp``) due at
+        the current time now, if there is one, and mark it done. A run applies
+        it at the start of the step that begins at that time (`updatePaleoZ`);
+        a coupled code calls this after `Model.advance` so the elevation it
+        reads (`Model.getField`) includes the motion of the interval just run.
+        Collective (on every rank, same decision: it depends on global times).
+        """
+
+        if not self.plateStep:
+            return
+        if self._remapT is None:
+            if self.plateTimer == self.tNow:
+                self._advectPlates()
+                # one displacement per event: done
+                self.plateStep = False
+        elif abs(self.plateTimer - self.tNow) < 1.0e-6 * self.dt:
+            self._advectPlates()
+            self._nextRemap()
+
+        return
+
     def updatePaleoZ(self):
         """
         Update surface information based on paleo-reconstruction.
@@ -1210,13 +1242,7 @@ class Tectonics(object):
         :arg minZ: elevation threshold used for fitting
         """
 
-        if self.plateStep:
-            if self._remapT is None:
-                if self.plateTimer == self.tNow:
-                    self._advectPlates()
-            elif abs(self.plateTimer - self.tNow) < 1.0e-6 * self.dt:
-                self._advectPlates()
-                self._nextRemap()
+        self.flushTectonics()
 
         if self.paleoZ is None:
             return

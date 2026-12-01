@@ -1,0 +1,446 @@
+"""
+ASPECT and goSPL, two-way coupling: the Python module that ASPECT's
+surface-process plugin (``Mesh deformation`` model ``landlab``, built on
+``ParallelUnstructuredInterface``; ASPECT configured with
+``ASPECT_WITH_PYTHON`` and ``ASPECT_WITH_LANDLAB``) loads and calls. ASPECT
+gives goSPL the velocity of its top surface at goSPL's nodes; goSPL runs its
+surface processes with that velocity as uplift and horizontal motion and
+returns the change of the topography, which moves ASPECT's surface.
+Design: ``docs/DESIGN_ASPECT_COUPLING.md``.
+
+The script ASPECT loads (``gospl_surface.py`` next to the parameter file)::
+
+    from gospl.coupling.aspect import *
+
+    configure(input="gospl.yml",          # the goSPL input file
+              outer_radius=6336.0e3,      # spherical shell: ASPECT's outer radius (m)
+              smoothing=None)             # optional, m (see below)
+
+and in the ASPECT parameter file::
+
+    subsection Mesh deformation
+      set Mesh deformation boundary indicators = top: landlab
+      subsection Landlab
+        set Script path = ./
+        set Script name = gospl_surface
+        set MPI ranks for Landlab = 1
+      end
+    end
+
+Conventions:
+
+- goSPL is the master of the topography: ASPECT's initial surface is goSPL's
+  initial elevation minus ``datum`` (the goSPL elevation of ASPECT's
+  undeformed top, default 0).
+- Velocities: ASPECT's are in m/s (``YEAR`` = 365.2425 days, ASPECT's
+  ``year_in_seconds``). The vertical (box) or radial (shell) component is
+  goSPL's uplift ``upsub``, the rest its horizontal rate ``hdisp``; on a
+  shell the horizontal rate is scaled by ``R_gospl / R_aspect`` (the same
+  angular velocity on goSPL's sphere).
+- Time: goSPL time = ASPECT time (in years) + ``time_offset``. Each call runs
+  the whole goSPL steps that fit before ASPECT's time and leaves the rest to
+  the next call (the returned change lags by less than one goSPL step);
+  choose goSPL's ``dt`` a few times smaller than ASPECT's steps.
+- Geometries: a 3-D box on a flat goSPL mesh (ASPECT x, y = goSPL x, y +
+  ``xy_offset``), a 3-D spherical shell on a global goSPL mesh, and a 2-D box
+  on a flat goSPL mesh: the ASPECT profile runs along goSPL's
+  ``profile_axis`` (``x`` or ``y``); goSPL receives the profile's velocity at
+  every node and returns the change averaged across the other axis.
+- ASPECT gives each of its surface nodes the change at the nearest goSPL
+  node. When goSPL's mesh is much finer than ASPECT's surface, set
+  ``smoothing`` (m, about ASPECT's surface spacing): the change is smoothed
+  (``(I - L^2 lap) s = dh``, volume-conserving away from open edges)
+  before it is returned.
+- goSPL's flexure must be off (ASPECT carries the load). Horizontal motion
+  needs ``advect`` in the goSPL input (``interp`` with ``interp_remap`` on a
+  sphere). goSPL writes its own outputs (its ``tout``).
+- Restart: at each ASPECT checkpoint goSPL writes its state
+  (`Model.checkpoint`) in ASPECT's ``landlab_checkpoints/<id>/``; when ASPECT
+  restarts, goSPL continues from it (same input file; the number of goSPL
+  ranks may change). goSPL's model is created at its first use, so a restart does not
+  build it twice.
+
+Every function runs on the ranks ASPECT gives to goSPL (``MPI ranks for
+Landlab``), collectively.
+"""
+
+import numpy as np
+
+YEAR = 60.0 * 60.0 * 24.0 * 365.2425
+
+__all__ = ["configure", "initialize", "set_mesh_information", "get_grid_x",
+           "get_grid_y", "get_grid_z", "get_initial_topography", "update_until",
+           "checkpoint_model_grid", "load_model_grid", "write_output", "finalize",
+           "get_model", "YEAR"]
+
+_DEFAULTS = dict(input=None, datum=0.0, xy_offset=(0.0, 0.0), outer_radius=None,
+                 smoothing=None, time_offset=0.0, profile_axis="x",
+                 profile_spacing=None, verbose=False)
+_cfg = dict(_DEFAULTS)
+_st = None
+
+
+def configure(**options):
+    """
+    Set the coupling options (before ASPECT calls `initialize`).
+
+    :arg input: goSPL input file (required)
+    :arg datum: goSPL elevation of ASPECT's undeformed top surface (m)
+    :arg xy_offset: box: ASPECT x, y minus goSPL x, y (m)
+    :arg outer_radius: spherical shell: ASPECT's outer radius (m, required)
+    :arg smoothing: length (m) over which the returned change is smoothed
+    :arg time_offset: goSPL time minus ASPECT time (years)
+    :arg profile_axis: 2-D box: goSPL axis along ASPECT's profile, x or y
+    :arg profile_spacing: 2-D box: spacing of the profile points (m;
+        default the mean goSPL node spacing)
+    :arg verbose: goSPL verbose output and a line per coupling step
+    """
+    bad = set(options) - set(_DEFAULTS)
+    if bad:
+        raise TypeError("configure: unknown option(s) %s" % ", ".join(sorted(bad)))
+    _cfg.update(options)
+
+
+def get_model():
+    """The goSPL `Model` of this rank (created if needed), e.g. to read
+    fields in a driver or a test."""
+    return _model().model
+
+
+class _State(object):
+    """goSPL model and the geometry of the exchange (built at the first
+    `get_grid_*` call, when ASPECT's dimension is known)."""
+
+    def __init__(self, model, comm):
+        from gospl import COMM
+
+        self.model = model
+        self.comm = COMM
+        self.dim = None
+        self.own = model.getOwnedNodes()
+        self.area = model.larea[self.own]
+        self.history = []
+        self._ksp = None
+        self._mat = None
+
+    def setup(self, dim):
+        if self.dim == dim:
+            return
+        if self.dim is not None:
+            raise ValueError("ASPECT dimension changed from %d to %d" % (self.dim, dim))
+        m = self.model
+        self.dim = dim
+        if not m.flatModel:
+            if dim != 3:
+                raise ValueError("a global goSPL mesh couples with a 3-D spherical shell only")
+            if _cfg["outer_radius"] is None:
+                raise ValueError("configure(outer_radius=...): ASPECT's outer radius is "
+                                 "needed with a global goSPL mesh")
+            self.geom = "sphere"
+            xyz = m.lcoords
+            self.Rg = float(np.linalg.norm(xyz[0]))
+            self.unit = xyz / np.linalg.norm(xyz, axis=1)[:, None]
+            self.Ra = float(_cfg["outer_radius"])
+            self.points = self.unit[self.own] * self.Ra
+        elif dim == 3:
+            self.geom = "box"
+            off = np.asarray(_cfg["xy_offset"], dtype=np.float64)
+            self.points = m.lcoords[self.own, :2] + off
+        else:
+            self.geom = "profile"
+            self._setupProfile()
+
+    def _setupProfile(self):
+        from mpi4py import MPI
+
+        m = self.model
+        ax = {"x": 0, "y": 1}[_cfg["profile_axis"]]
+        self.axis = ax
+        self.u = m.lcoords[:, ax] + float(np.asarray(_cfg["xy_offset"])[ax])
+        uo = self.u[self.own]
+        lo = self.comm.allreduce(float(uo.min()), op=MPI.MIN)
+        hi = self.comm.allreduce(float(uo.max()), op=MPI.MAX)
+        sp = _cfg["profile_spacing"]
+        if sp is None:
+            tot = self.comm.allreduce(np.array([self.area.sum(), float(len(self.own))]), op=MPI.SUM)
+            sp = float(np.sqrt(tot[0] / tot[1]))
+        nb = max(2, int(round((hi - lo) / sp)) + 1)
+        self.centres = np.linspace(lo, hi, nb)
+        width = self.centres[1] - self.centres[0]
+        self.bin = np.clip(np.rint((uo - lo) / width).astype(int), 0, nb - 1)
+        self.binArea = self.comm.allreduce(np.bincount(self.bin, self.area, nb), op=MPI.SUM)
+        # the profile points belong to goSPL's first rank
+        self.points = self.centres[:, None] if self.comm.Get_rank() == 0 else np.zeros((0, 1))
+
+    def toAspect(self, f_own):
+        """Owned-node values to the values at this rank's evaluation points
+        (profile: area-weighted mean per profile point). Collective."""
+        if self.geom != "profile":
+            return np.ascontiguousarray(f_own, dtype=np.float64)
+        from mpi4py import MPI
+
+        s = self.comm.allreduce(np.bincount(self.bin, self.area * f_own, len(self.centres)),
+                                op=MPI.SUM)
+        mean = s / np.where(self.binArea > 0, self.binArea, 1.0)
+        if self.binArea.min() <= 0:
+            have = self.binArea > 0
+            mean = np.interp(self.centres, self.centres[have], mean[have])
+        return mean if self.comm.Get_rank() == 0 else np.zeros(0)
+
+    def rates(self, solution):
+        """goSPL rates (m/yr) on this rank's local nodes from ASPECT's
+        solution at the evaluation points: (upsub, hdisp)."""
+        m = self.model
+        if self.geom == "profile":
+            v = None
+            if self.comm.Get_rank() == 0:
+                v = np.column_stack([solution["x velocity"], solution["y velocity"]]) * YEAR
+            v = self.comm.bcast(v, root=0)
+            vh = np.interp(self.u, self.centres, v[:, 0])
+            up = np.interp(self.u, self.centres, v[:, 1])
+            hd = np.zeros((m.lpoints, 3))
+            hd[:, self.axis] = vh
+            return up, hd
+        if self.geom == "box":
+            v = np.column_stack([solution["x velocity"], solution["y velocity"],
+                                 solution["z velocity"]]) * YEAR
+            v = m.localFromOwned(v)
+            hd = np.zeros((m.lpoints, 3))
+            hd[:, :2] = v[:, :2]
+            return v[:, 2], hd
+        v = np.column_stack([solution["x velocity"], solution["y velocity"],
+                             solution["z velocity"]]) * YEAR
+        v = m.localFromOwned(v)
+        up = np.einsum("ij,ij->i", v, self.unit)
+        hd = (v - up[:, None] * self.unit) * (self.Rg / self.Ra)
+        return up, hd
+
+    def whole(self, f_local):
+        """Whole-mesh array (input order, on every rank) from local values
+        (`advect: interp` needs the whole mesh). Collective."""
+        m = self.model
+        ids = m.getLocalIDs()[self.own]
+        parts = self.comm.allgather((ids, np.asarray(f_local)[self.own]))
+        shape = (m.mpoints,) + np.asarray(f_local).shape[1:]
+        out = np.zeros(shape)
+        for i, v in parts:
+            out[i] = v
+        return out
+
+    def smooth(self, dh):
+        """``(I - L^2 lap) s = dh`` on the local nodes. Collective."""
+        import petsc4py
+        from gospl import PCOMM
+
+        m = self.model
+        L = float(_cfg["smoothing"])
+        if self._mat is None:
+            self._mat = m._buildDiffMat(np.full(m.lpoints, L * L))
+            ksp = petsc4py.PETSc.KSP().create(PCOMM)
+            ksp.setType("fgmres")
+            ksp.getPC().setType("bjacobi")
+            ksp.setTolerances(rtol=1.0e-12, atol=1.0e-14, max_it=2000)
+            ksp.setOptionsPrefix("asmooth_")
+            ksp.setFromOptions()
+            ksp.setOperators(self._mat, self._mat)
+            self._ksp = ksp
+        m.tmpL.setArray(dh)
+        m.localToGlobal(m.tmpL, m.tmp1)
+        m.tmp.set(0.0)
+        self._ksp.solve(m.tmp1, m.tmp)
+        if self._ksp.getConvergedReason() < 0:
+            raise RuntimeError("smoothing of the returned change did not converge (%d)"
+                               % self._ksp.getConvergedReason())
+        m.dm.globalToLocal(m.tmp, m.tmpL)
+        out = m.tmpL.getArray().copy()
+        m.tmp.set(0.0)
+        m.tmp1.set(0.0)
+        m.tmpL.set(0.0)
+        return out
+
+    def volume(self, f_own):
+        from mpi4py import MPI
+
+        return self.comm.allreduce(float(np.sum(self.area * f_own)), op=MPI.SUM)
+
+    def destroy(self):
+        for o in (self._ksp, self._mat):
+            if o is not None:
+                o.destroy()
+        self._ksp = self._mat = None
+
+
+def initialize(comm):
+    """
+    ASPECT, once: set goSPL's communicator to the ranks ASPECT gives it. The
+    model is created at its first use, or from a checkpoint by
+    `load_model_grid` when ASPECT restarts.
+
+    :arg comm: ``None`` (goSPL on one rank) or the Fortran handle of the
+        communicator of goSPL's ranks
+    """
+    global _st, _comm
+    from mpi4py import MPI
+    import gospl
+
+    if _cfg["input"] is None:
+        raise ValueError("call configure(input='<goSPL input file>') in the script ASPECT loads")
+    c = MPI.COMM_SELF if comm is None else MPI.Comm.f2py(int(comm))
+    try:
+        gospl.set_comm(c)
+    except RuntimeError:
+        # goSPL's modules were imported before (a driver in the same
+        # process): only acceptable on the same ranks
+        if MPI.Comm.Compare(gospl.COMM, c) not in (MPI.IDENT, MPI.CONGRUENT):
+            raise
+    _comm = c
+    _st = None
+
+
+_comm = None
+
+
+def _model(restart=None):
+    """The goSPL model (created on first use, or from a checkpoint)."""
+    global _st
+    if _st is not None and restart is None:
+        return _st
+    if _comm is None:
+        raise RuntimeError("ASPECT did not call initialize")
+    from gospl.model import Model
+
+    if _st is not None:
+        _st.destroy()
+        _st.model.destroy()
+        _st = None
+    model = Model(_cfg["input"], verbose=bool(_cfg["verbose"]), showlog=False, restart=restart)
+    if model.flexOn:
+        model.destroy()
+        raise ValueError("goSPL flexure must be off when coupled with ASPECT "
+                         "(ASPECT carries the load of erosion and deposition)")
+    _st = _State(model, _comm)
+    return _st
+
+
+def set_mesh_information(info):
+    """ASPECT, at set-up and after a mesh refinement: the model exists
+    (goSPL's mesh is fixed; ASPECT re-evaluates at the same points)."""
+    _model()
+    return None
+
+
+def get_grid_x(dim):
+    """x coordinates (m) of this rank's evaluation points: goSPL's owned
+    nodes (box: + ``xy_offset``; shell: Cartesian on ASPECT's outer
+    radius; 2-D box: the profile points, on goSPL's first rank)."""
+    st = _model()
+    st.setup(dim)
+    return np.ascontiguousarray(st.points[:, 0])
+
+
+def get_grid_y(dim):
+    """y coordinates (m) of this rank's evaluation points (3-D)."""
+    st = _model()
+    st.setup(dim)
+    return np.ascontiguousarray(st.points[:, 1])
+
+
+def get_grid_z(dim):
+    """z coordinates (m) of this rank's evaluation points (spherical shell)."""
+    st = _model()
+    st.setup(dim)
+    return np.ascontiguousarray(st.points[:, 2])
+
+
+def get_initial_topography(dim):
+    """Initial topography (m) at this rank's evaluation points: goSPL's
+    elevation minus ``datum``."""
+    st = _model()
+    st.setup(dim)
+    z = st.model.getField("elev")[st.own] - float(_cfg["datum"])
+    return st.toAspect(z)
+
+
+def update_until(solution, aux):
+    """
+    ASPECT, each time step: run goSPL up to ASPECT's time with ASPECT's
+    surface velocity and return the change of the topography (m) at this
+    rank's evaluation points.
+
+    :arg solution: ASPECT's solution at the evaluation points (``x
+        velocity``, ``y velocity``, ``z velocity`` in m/s, ...)
+    :arg aux: ``ASPECT model time`` (s), ``ASPECT timestep size`` (s), ...
+    """
+    st = _model()
+    m = st.model
+    st.setup(int(aux.get("ASPECT dimension", st.dim or 3)))
+    t = float(aux["ASPECT model time"]) / YEAR + float(_cfg["time_offset"])
+    nstep = int(np.floor((t - m.tNow) / m.dt + 1.0e-6))
+    nstep = min(nstep, int(np.floor((m.tEnd - m.tNow) / m.dt + 1.0e-6)))
+    h0 = m.getField("elev")
+    t0 = m.tNow
+    if nstep >= 1:
+        up, hd = st.rates(solution)
+        target = m.tNow
+        for _ in range(nstep):
+            target += m.dt
+        if m.advscheme == 0:
+            m.setTectonics(upsub=st.whole(up), hdisp=st.whole(hd),
+                           duration=target - m.tNow, whole=True)
+        else:
+            m.setTectonics(upsub=up, hdisp=hd)
+        m.advance(target)
+        m.flushTectonics()
+    dh = m.getField("elev") - h0
+    vol = st.volume(dh[st.own])
+    if _cfg["smoothing"]:
+        dh = st.smooth(dh)
+    out = dh[st.own]
+    st.history.append({"aspect_time": t, "gospl_from": t0, "gospl_to": m.tNow,
+                       "steps": max(nstep, 0), "volume": vol,
+                       "volume_returned": st.volume(out)})
+    if _cfg["verbose"] and st.comm.Get_rank() == 0:
+        print("[gospl-aspect] ASPECT t = %.6g yr: goSPL %.6g -> %.6g yr (%d steps), "
+              "volume change %.6g m3" % (t, t0, m.tNow, max(nstep, 0), vol), flush=True)
+    return st.toAspect(out)
+
+
+def _ckptPath(info, key):
+    import os
+
+    return os.path.join(info["Output directory"], "%d" % int(info[key]))
+
+
+def checkpoint_model_grid(info):
+    """
+    ASPECT checkpoint: goSPL's state at the current time, in
+    ``<Output directory>/<Current checkpoint ID>/`` (ASPECT passes its
+    ``landlab_checkpoints/`` folder), with `Model.checkpoint`.
+    """
+    _model().model.checkpoint(_ckptPath(info, "Current checkpoint ID"))
+
+
+def load_model_grid(info):
+    """
+    ASPECT restart (called after `initialize`, before the first time step):
+    goSPL continues from the checkpoint ``<Output directory>/<Resume
+    checkpoint ID>/`` (`Model(..., restart=...)`).
+    """
+    _model(restart=_ckptPath(info, "Resume checkpoint ID"))
+
+
+def write_output():
+    """goSPL writes its outputs itself, at its ``tout``."""
+    return None
+
+
+def finalize():
+    """Destroy the goSPL model (PETSc objects) and write its end-of-run
+    reports. Call it before MPI is finalised."""
+    global _st
+    if _st is None:
+        return
+    _st.destroy()
+    _st.model.finalise()
+    _st.model.destroy()
+    _st = None

@@ -90,6 +90,62 @@ Launch it under MPI the same way as any mpi4py program::
 The number of processes used to **run** the model is independent of the number
 used later for post-processing.
 
+.. _running_restart:
+
+Restarting a run
+----------------
+
+A run restarts from one of its outputs with ``time: rstep: N`` in the input
+file (output ``N``, at ``start + N * tout``). From Python it can also stop and
+restart at **any time** through a checkpoint:
+
+.. code-block:: python
+
+    from gospl.model import Model
+
+    model = Model("input.yml", verbose=False)
+    model.advance(1.3e6)                  # any time
+    model.checkpoint("ck_1.3Myr")         # folder: the state at 1.3 Myr
+    model.destroy()
+
+    # later, possibly in another job and on another number of processors
+    model = Model("input.yml", verbose=False, restart="ck_1.3Myr")
+    model.advance(model.tEnd)
+    model.finalise()
+    model.destroy()
+
+A checkpoint folder holds the restart fields of the outputs (one HDF5 file per
+processor and the stratigraphy, double precision, with the ``restart`` group of
+the state carried between steps, see :ref:`outputs`) and ``gospl_state.json``
+(time, output and layer counters, flexure interval, the event counter of each
+forcing table, plate-motion state). The restarted run replays the forcing of
+the time it stopped at, so the climate, sea-level, erodibility, Te and
+tectonic events active then are used, and continues writing outputs in the
+same folder at the same times. Use the same input file.
+
+**Another number of processors.** A checkpoint, or the outputs of ``rstep``,
+can be read on a different number of processors than wrote them: each
+processor then reads every file and keeps the rows of its own nodes, each node
+from the processor that owned it (the files record the input-mesh index of
+each row and which rows the processor owned). The restarted state is the same
+node by node (``tests/test_restart.py::test_restart_on_another_number_of_ranks``,
+2 to 3 and 3 to 1 processors). Outputs written before December 2026 lack that
+record and restart only on the number of processors that wrote them. Reading
+every file on every processor is slower than the direct read of a restart on
+the same number; it is done once, at the restart.
+
+What a restart reproduces (``tests/test_restart.py``): the state at the
+restart time exactly, for the modules tested: stratigraphy and dual
+lithology, carbonates and pelagic rain, karst, provenance, soil, groundwater
+and its geochemistry (river and marine solutes included), the glacial model,
+flexure (also within a flexure interval), orography, horizontal motion with
+every scheme, closed and cyclic boundaries. Gravity currents, waves and
+coastal erosion have no restart test yet. The steps after
+it agree with the run that did not stop to round-off: a few iterative solves
+start from the previous step's solution, which is not saved, and on knife
+edges (a lake about to overflow, a drainage capture) that round-off can grow
+over many steps, as between runs on different numbers of processors.
+
 .. _running_coupling:
 
 Driving goSPL step by step (coupling)
@@ -142,7 +198,82 @@ Call every method on every MPI rank (``runStep``, ``advance``, ``finalise`` and
 ``setTectonics`` with ``advect: interp`` are collective). Set in memory or read
 from files, the same rates give bitwise the same run (``tests/test_coupling.py``).
 For ASPECT, ``scripts/aspect_to_gospl.py`` converts its surface velocities into
-``tectonics`` events on a goSPL mesh (one-way coupling through files).
+``tectonics`` events on a goSPL mesh (one-way coupling through files); the
+two-way coupling is below.
+
+**Two-way coupling with ASPECT.** ASPECT's surface-process plugin (mesh
+deformation model ``landlab``, ASPECT configured with ``ASPECT_WITH_PYTHON``
+and ``ASPECT_WITH_LANDLAB``) loads a Python module and calls it at every
+ASPECT step; ``gospl.coupling.aspect`` is that module for goSPL. ASPECT gives
+goSPL the velocity of its top surface at goSPL's nodes, goSPL uses it as uplift
+and horizontal motion, runs its processes and returns the change of the
+topography, which moves ASPECT's surface (so ASPECT carries the load of
+erosion and deposition). Put a two-line script next to the ASPECT parameter
+file, here ``gospl_surface.py``:
+
+.. code-block:: python
+
+    from gospl.coupling.aspect import *
+    configure(input="gospl.yml", outer_radius=6336.0e3)   # shell: ASPECT's outer radius
+
+and select it in the ASPECT parameter file:
+
+.. code-block:: text
+
+    subsection Mesh deformation
+      set Mesh deformation boundary indicators = top: landlab
+      subsection Landlab
+        set Script path = ./
+        set Script name = gospl_surface
+        set MPI ranks for Landlab = 1
+      end
+    end
+
+- Geometries: a 3-D box on a flat goSPL mesh (``xy_offset``: ASPECT x, y minus
+  goSPL x, y), a 3-D spherical shell on a global goSPL mesh (``outer_radius``
+  required; the horizontal velocity is scaled to goSPL's radius, the same
+  angular velocity), a 2-D box on a flat goSPL mesh (``profile_axis``: the
+  goSPL axis along ASPECT's profile; the change is averaged across the other
+  axis).
+- goSPL is the master of the topography: ASPECT's initial surface is goSPL's
+  initial elevation minus ``datum``. goSPL's flexure must be off; horizontal
+  motion needs ``advect`` in the goSPL input. goSPL writes its own outputs.
+- Time: goSPL time = ASPECT time + ``time_offset``; each ASPECT step runs the
+  whole goSPL steps that fit in it and leaves the rest to the next one (choose
+  goSPL's ``dt`` a few times smaller than ASPECT's steps); goSPL's end time
+  should not be before ASPECT's.
+- ASPECT gives each of its surface nodes the change at the nearest goSPL node.
+  With a goSPL mesh much finer than ASPECT's surface, set ``smoothing`` (m,
+  about ASPECT's surface spacing).
+- ASPECT runs this module on ``MPI ranks for Landlab`` ranks, currently 1:
+  ASPECT rejects more (one check in ``Landlab<dim>::parse_parameters``,
+  ``source/mesh_deformation/landlab.cc``, the only ASPECT change goSPL on
+  several ranks needs; goSPL is ready, ``gospl.set_comm`` below). The other
+  possible ASPECT changes are listed in the design note (section 6).
+- Restart: at each ASPECT checkpoint goSPL writes a checkpoint
+  (:ref:`running_restart`) in ASPECT's ``landlab_checkpoints/<id>/``; when
+  ASPECT restarts from it, goSPL continues from the same time (same goSPL
+  input; the number of goSPL ranks may change).
+
+Without ASPECT, ``gospl.coupling.mock_aspect`` drives the same module through
+ASPECT's calls (velocity given as a function, ASPECT's surface as a set of
+nodes moved as ASPECT moves them), to check a set-up on any number of ranks:
+
+.. code-block:: python
+
+    import numpy as np
+    from gospl.coupling import mock_aspect as ma
+
+    def velocity(points, t):                  # m/s at the points, t in s
+        v = np.zeros_like(points)
+        v[:, 2] = 1.0e-3 / ma.YEAR            # 1 mm/yr of uplift
+        return v
+
+    times = np.linspace(0.0, 1.0e5, 21) * ma.YEAR
+    surface = ma.box_surface(0.0, 100.0e3, 0.0, 100.0e3, 26, 26, top=660.0e3)
+    res = ma.run("gospl_surface.py", velocity, times, surface, dim=3)
+
+Design and limits: ``docs/DESIGN_ASPECT_COUPLING.md``.
 
 **goSPL on part of the ranks.** In a coupled job goSPL can run on a subset of
 the MPI ranks, the other code on the rest, whoever initialised PETSc. Give

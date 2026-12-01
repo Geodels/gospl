@@ -154,47 +154,16 @@ class ReadYaml(object):
 
     def _restartUpdate(self):
         """
-        Update some forcing parameters in case of a restart.
+        Settings of a restarted run (from output ``rstep`` or a checkpoint):
+        the output folder is kept. The forcing tables are NOT trimmed: the
+        restart sets their event counters (`WriteMesh._replayCounters`,
+        `WriteMesh._restartForcing`). Until 2026-12 they were trimmed at the
+        restart time, which dropped the event active then when it was not the
+        last one.
         """
 
-        if self.rStep > 0:
-            rNow = self.tStart + self.rStep * self.tout
-
-            if self.raindata is not None:
-                for k in range(len(self.raindata)):
-                    if self.raindata["start"][k] < rNow and k < len(self.raindata) - 1:
-                        self.raindata.loc[k, ["start"]] = rNow - self.tout
-                    elif (
-                        self.raindata["start"][k] < rNow and k == len(self.raindata) - 1
-                    ):
-                        self.raindata.loc[k, ["start"]] = rNow
-                self.raindata = self.raindata[self.raindata["start"] >= rNow]
-                self.raindata.reset_index(drop=True, inplace=True)
-                self.rainNb = len(self.raindata)
-
-            if self.tedata is not None:
-                for k in range(len(self.tedata)):
-                    if self.tedata["start"][k] < rNow and k < len(self.tedata) - 1:
-                        self.tedata.loc[k, ["start"]] = rNow - self.tout
-                    elif (
-                        self.tedata["start"][k] < rNow and k == len(self.tedata) - 1
-                    ):
-                        self.tedata.loc[k, ["start"]] = rNow
-                self.tedata = self.tedata[self.tedata["start"] >= rNow]
-                self.tedata.reset_index(drop=True, inplace=True)
-                self.teNb = len(self.tedata)
-
-            if self.sedfacdata is not None:
-                for k in range(len(self.sedfacdata)):
-                    if self.sedfacdata["start"][k] < rNow and k < len(self.sedfacdata) - 1:
-                        self.sedfacdata.loc[k, ["start"]] = rNow - self.tout
-                    elif (
-                        self.sedfacdata["start"][k] < rNow and k == len(self.sedfacdata) - 1
-                    ):
-                        self.sedfacdata.loc[k, ["start"]] = rNow
-                self.sedfacdata = self.sedfacdata[self.sedfacdata["start"] >= rNow]
-                self.sedfacdata.reset_index(drop=True, inplace=True)
-                self.sedfactNb = len(self.sedfacdata)
+        if self.rStep > 0 or getattr(self, "_ckptDir", None) is not None:
+            self.makedir = False
 
         return
 
@@ -1072,16 +1041,7 @@ class ReadYaml(object):
                 )
                 tecdata = self._concatRows(tecdata, tmpTec, ["start", "end", "tMap", "zMap", "hMap"], prepend=True)
             self.tecdata = tecdata[tecdata["start"] >= self.tStart]
-
-            if self.rStep > 0:
-                rNow = self.tStart + self.rStep * self.tout
-                for k in range(len(self.tecdata)):
-                    if self.tecdata["start"][k] < rNow and k < len(self.tecdata) - 1:
-                        self.tecdata.loc[k, ["start"]] = rNow - self.tout
-                    elif self.tecdata["start"][k] < rNow and k == len(self.tecdata) - 1:
-                        self.tecdata.loc[k, ["start"]] = rNow
-                self.tecdata = self.tecdata[self.tecdata["start"] >= rNow]
-                self.tecdata.reset_index(drop=True, inplace=True)
+            self.tecdata.reset_index(drop=True, inplace=True)
 
         except KeyError:
             self.tecdata = None
@@ -3225,7 +3185,7 @@ class ReadYaml(object):
             self.profileFlag = False
             self.outCompress = "gzip"
 
-        if self.rStep > 0:
+        if self.rStep > 0 or getattr(self, "_ckptDir", None) is not None:
             self.makedir = False
 
         return

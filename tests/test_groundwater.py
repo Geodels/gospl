@@ -885,7 +885,8 @@ def test_groundwater_restart(tmp_path, monkeypatch):
     Protects (water-table + duricrust, **Phase 7 restart**): the water table
     `head` and duricrust thickness `duriH` are model memory (they integrate over
     My) and MUST survive restart. A run restarted from step 1 restores `headL`/
-    `duriHL` from the output HDF5 (and rebuilds `wtDepth`/`duriF`/`duriKarmor`),
+    `duriHL` from the output HDF5, the water-table depth of the groundwater
+    step from its ``restart`` group, and rebuilds `duriF`/`duriKarmor`,
     matching the values written at that step.
     """
     import os
@@ -910,6 +911,9 @@ def test_groundwater_restart(tmp_path, monkeypatch):
     with h5py.File(tmp_path / "gw_out" / "h5" / "gospl.1.p0.h5", "r") as f:
         h1 = np.array(f["wtable"])[:, 0].copy()
         d1 = np.array(f["duricrust"])[:, 0].copy()
+        # the water-table depth of the groundwater step (restart group, since
+        # 2026-12; it was rebuilt from the end-of-step surface before)
+        w1 = np.array(f["restart/wtDepth"]).copy()
 
     # Restart from step 1 and check the state was restored (not re-initialised).
     (tmp_path / "gwr.yml").write_text(base.replace("start: 0.", "start: 0.\n    rstep: 1"))
@@ -917,16 +921,9 @@ def test_groundwater_restart(tmp_path, monkeypatch):
     try:
         assert np.allclose(mr.headL.getArray(), h1, atol=1.0e-4), "head not restored"
         assert np.allclose(mr.duriHL.getArray(), d1, atol=1.0e-6), "duriH not restored"
-        # depth below the surface, clipped like the model
-        # (gwplex: clip(z - h, 0, z - zbed)): 0 where the water table stands
-        # above the ground (a lake), the aquifer thickness where the head is
-        # below the aquifer base
-        z = mr.hLocal.getArray()
-        assert np.allclose(
-            mr.wtDepth, np.clip(z - mr.headL.getArray(), 0.0,
-                                np.maximum(z - mr._gwZbed(z), 0.0)),
-            atol=1.0e-6,
-        )
+        # the water-table depth the groundwater step computed (the continuous
+        # run's), not one rebuilt from the end-of-step surface
+        assert np.array_equal(mr.wtDepth, w1)
         assert np.allclose(mr.duriKarmor, 1.0 - mr.duriArmorMax * mr.duriF)
     finally:
         mr.destroy()

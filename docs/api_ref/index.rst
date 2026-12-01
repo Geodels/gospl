@@ -324,6 +324,22 @@ API reference
     .. grid-item-card::
         :text-align: center
 
+        **Coupling**
+        ^^^
+
+        goSPL driven by another code: the module ASPECT's surface-process plugin loads (``gospl.coupling.aspect``) and a stand-in for ASPECT to test a coupled set-up (``gospl.coupling.mock_aspect``).
+
+        +++
+
+        .. button-ref:: coupling_ref
+            :color: secondary
+            :click-parent:
+
+            See functions and source code.
+
+    .. grid-item-card::
+        :text-align: center
+
         **Run-time utilities**
         ^^^
 
@@ -362,4 +378,5 @@ API reference
     grid_ref
     out_ref
     analyse_ref
+    coupling_ref
     utils_ref

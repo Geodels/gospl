@@ -20,6 +20,7 @@ Class Tectonics
       ~Tectonics.getTectonics
       ~Tectonics.updatePaleoZ
       ~Tectonics.setTectonics
+      ~Tectonics.flushTectonics
 
    .. rubric:: Private Methods
 
@@ -30,6 +31,7 @@ Class Tectonics
       ~Tectonics._varAdvector
       ~Tectonics._readAdvectionData
       ~Tectonics._horizontalRates
+      ~Tectonics._loadTecEvent
       ~Tectonics._remapInterval
       ~Tectonics._barycentricTables
       ~Tectonics._nextRemap
@@ -52,6 +54,7 @@ Public functions
 .. automethod:: mesher.tectonics.Tectonics.getTectonics
 .. automethod:: mesher.tectonics.Tectonics.updatePaleoZ
 .. automethod:: mesher.tectonics.Tectonics.setTectonics
+.. automethod:: mesher.tectonics.Tectonics.flushTectonics
 
 
 Private functions
@@ -62,6 +65,7 @@ Private functions
 .. automethod:: mesher.tectonics.Tectonics._varAdvector
 .. automethod:: mesher.tectonics.Tectonics._readAdvectionData
 .. automethod:: mesher.tectonics.Tectonics._horizontalRates
+.. automethod:: mesher.tectonics.Tectonics._loadTecEvent
 .. automethod:: mesher.tectonics.Tectonics._remapInterval
 .. automethod:: mesher.tectonics.Tectonics._barycentricTables
 .. automethod:: mesher.tectonics.Tectonics._nextRemap

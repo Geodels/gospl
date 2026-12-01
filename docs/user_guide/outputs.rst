@@ -264,6 +264,30 @@ carried over below the deposit floor). The fields a restart reads (``elev``,
 ``iceH``, ``flexIso``, ``gravDep``, ``soilH``, ``wtable``, ``duricrust``,
 ``coastEro``, ``karstDiss``) are stored in double precision.
 
+Since December 2026 a ``restart`` group in each HDF5 file holds the state the
+models carry from one step to the next that the fields above do not hold
+exactly (double precision, integer types kept): the composition of the last
+routed sediment, which the next step's transport-limited river deposit
+(``G > 0``) is recorded with (``fineFrac`` and ``depoFineFrac`` with dual
+lithology, ``litShare`` with several lithologies, ``provFrac``,
+``depoProvFrac`` and ``_lastDepoProvFrac`` with provenance); ``iceHL`` (the ice thickness
+as computed; ``iceH`` is floored and set to 1 m on the sea for viewing);
+with groundwater ``gwZlast`` (surface at the last groundwater update),
+``wtDepth`` (water-table depth of that update), ``gwLakeFlux`` and
+``gwLakeInflow`` (lake exchange), ``rechargeL`` and ``baseflowL`` (the next
+step's runoff source with ``conserve_baseflow``); with the geochemistry
+``gwSolute`` (concentration per species), ``gwSourcePool`` (dissolvable
+pool), ``gwCrustBySpecies`` and ``gwCrustType`` (crust per tracer and its
+type), ``gwCrustProv`` and ``gwCrustSource`` (with provenance), the budgets
+``gwDissolved``, ``gwPrecip`` and ``gwOceanFlux``, and with the river load
+``riverSoluteToOcean``, ``riverSoluteToOceanSp`` and ``riverSoluteLost``.
+The group also records ``locIDs`` (the input-mesh index of each row of the
+file) and ``owned`` (1 for the rows the processor owns), with which a restart
+reads the files on another number of processors. Outputs written before have
+no such group: a restart from them rebuilds that state from the viewing
+fields, approximately, and needs the number of processors that wrote them. The same files, without the XMF
+entries, make a **checkpoint** (:ref:`running_restart`).
+
 Stratigraphy
 ^^^^^^^^^^^^
 

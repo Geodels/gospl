@@ -1,6 +1,7 @@
 import os
 import sys
 
+import numpy as np
 from mpi4py import MPI
 
 from gospl import COMM, PCOMM
@@ -238,15 +239,24 @@ class Model(
     :arg profile: print the cross-rank wall-clock phase profile at the end
     :arg summary: path of a JSON-Lines file receiving one machine-readable
         record per time step (see ``gospl/tools/runsummary.py``); ``None`` = off
+    :arg restart: a checkpoint folder written by `checkpoint`: the run
+        continues from there (same input file; the number of ranks may differ)
 
     """
 
     def __init__(
         self, filename, verbose=True, showlog=False, profile=False, *args,
-        summary=None, **kwargs
+        summary=None, restart=None, **kwargs
     ):
 
         self.showlog = showlog
+
+        # Restart from a checkpoint folder (`checkpoint`): read its state
+        # before the input, which needs the restart time.
+        self._ckptDir = restart
+        self._ckptState = None
+        if restart is not None:
+            self._ckptState = _WriteMesh.readCheckpointState(restart)
 
         # Make any uncaught exception abort ALL ranks instead of deadlocking the
         # job (parallel runs only). Installed first so even an init-time failure
@@ -336,8 +346,12 @@ class Model(
         _Tectonics.__init__(self)
 
         # Check if simulation just restarted
-        if self.rStep > 0:
+        if self.rStep > 0 or self._ckptDir is not None:
+            if self.rStep > 0 and self._ckptDir is not None:
+                raise ValueError("restart from a checkpoint or from `rstep`, not both")
             _WriteMesh.readData(self)
+            # the forcing and tectonic events of the restart time
+            _WriteMesh._restartForcing(self)
 
         if not self.fast:
             # Compute flow accumulation
@@ -347,7 +361,9 @@ class Model(
         # the first flow accumulation so its baseline cumED is in place.
         self._summary = _RunSummary(self, summary) if summary else None
 
-        # Step-by-step driving (`runStep`, `advance`, `finalise`)
+        # Step-by-step driving (`runStep`, `advance`, `finalise`); start time
+        # of the last step run (a checkpoint's replay time)
+        self._tPrev = None if self._ckptState is None else self._ckptState.get("tPrev")
         self._runStart = None
         self._runDoneAt = None
         self._finalised = False
@@ -618,6 +634,7 @@ class Model(
             self._summary.step_end(self)
 
         # Advance time
+        self._tPrev = self.tNow
         self.tNow += self.dt
 
         if MPIrank == 0:
@@ -715,6 +732,35 @@ class Model(
         if name not in vecs:
             raise KeyError("getField: unknown field %r (one of %s)" % (name, ", ".join(vecs)))
         return getattr(self, vecs[name]).getArray().copy()
+
+    def localFromOwned(self, values):
+        """
+        Local array (``lpoints`` rows, the layout of `setTectonics`) from
+        values given on this rank's OWNED nodes only (`getOwnedNodes` order):
+        the ghost rows take their owners' values. For a code that provides
+        data at the owned nodes (ASPECT evaluates its solution once per
+        node). COLLECTIVE.
+
+        Scratch Vecs: ``tmpL`` and ``tmp1`` (left holding the last column).
+
+        :arg values: ``(nowned,)`` or ``(nowned, k)`` array
+        :return: ``(lpoints,)`` or ``(lpoints, k)`` array
+        """
+        values = np.asarray(values, dtype=np.float64)
+        own = self.glIDs
+        if values.shape[0] != len(own):
+            raise ValueError("localFromOwned: expected %d owned rows, got %d"
+                             % (len(own), values.shape[0]))
+        cols = values.reshape(len(own), -1)
+        out = np.zeros((self.lpoints, cols.shape[1]))
+        for k in range(cols.shape[1]):
+            arr = np.zeros(self.lpoints)
+            arr[own] = cols[:, k]
+            self.tmpL.setArray(arr)
+            self.localToGlobal(self.tmpL, self.tmp1)
+            self.dm.globalToLocal(self.tmp1, self.tmpL)
+            out[:, k] = self.tmpL.getArray()
+        return out[:, 0] if values.ndim == 1 else out
 
     @property
     def time(self):

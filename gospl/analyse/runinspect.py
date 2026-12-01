@@ -139,7 +139,9 @@ class Output(object):
         import h5py
 
         with h5py.File(self._file(step, 0), "r") as f:
-            return sorted(k for k in f.keys() if f[k].ndim <= 2)
+            # datasets only: the `restart` group holds restart state
+            return sorted(k for k in f.keys()
+                          if isinstance(f[k], h5py.Dataset) and f[k].ndim <= 2)
 
     def _file(self, step, part):
         return os.path.join(self.h5dir, "%s.%d.p%d.h5" % (self.file_base, step, part))

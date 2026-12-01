@@ -76,8 +76,20 @@ class WriteMesh(object):
         self.outputDir = MPIcomm.bcast(self.outputDir, root=0)
 
         # In case of a restarting simulation, get the corresponding time
-        # values according to the restarting step
-        if self.rStep > 0:
+        # values according to the restarting step (or checkpoint)
+        self._rst = None
+        if getattr(self, "_ckptDir", None) is not None:
+            # restart from a checkpoint (`checkpoint`): the counters as they
+            # were, the forcing replayed in `_restartForcing`
+            st = self._ckptState
+            self.step = int(st["step"])
+            self.tNow = float(st["tNow"])
+            self.rStart = self.tNow
+            self.saveTime = float(st["saveTime"])
+            self.stratStep = int(st["stratStep"])
+            self.saveStrat = float(st["saveStrat"])
+            self._rst = st
+        elif self.rStep > 0:
             self.step = self.rStep + 1
             # The state of the continuous run when it wrote output rStep (at
             # the top of a step, before that step opens its layer): rStep * n
@@ -95,6 +107,7 @@ class WriteMesh(object):
             self.saveStrat = self.tEnd + self.tout
             if self.strat > 0:
                 self.saveStrat = self.tNow
+            self._rst = self._replayCounters()
         else:
             self.rStart = self.tStart
 
@@ -106,6 +119,164 @@ class WriteMesh(object):
         self.upsL = self.hLocal.duplicate()
 
         return
+
+    # ------------------------------------------------------------------
+    # Checkpoint and restart at any time
+    # ------------------------------------------------------------------
+    CKPT_STATE = "gospl_state.json"
+
+    def checkpoint(self, path):
+        """
+        Write the model state at the current time to the folder ``path``, so
+        that ``Model(input, restart=path)`` continues the run from there as if
+        it had not stopped (any time, not only an output time; on any number
+        of MPI ranks, see `_openRestart`). Call it between steps (`runStep` /
+        `advance`). COLLECTIVE.
+
+        The folder holds the restart fields of the outputs (double precision,
+        one file per rank, plus the stratigraphy) and ``gospl_state.json``:
+        the time, the start time of the previous step, the output and layer
+        counters, the flexure interval counter, the event counter of each
+        forcing table and the plate-motion state. A plate-interpolation
+        displacement due now is applied first (`flushTectonics`).
+
+        :arg path: checkpoint folder (created if needed)
+        """
+        import json
+
+        self.flushTectonics()
+        if MPIrank == 0:
+            os.makedirs(path, exist_ok=True)
+        MPIcomm.Barrier()
+        self._outputMesh(ckpt=path)
+        if self.flexOn:
+            h5file = os.path.join(path, "%s.p%d.h5" % (self.file, MPIrank))
+            with h5py.File(h5file, "a") as f:
+                f.create_dataset("hOldFlex", data=self.hOldFlex.getArray()[:, None])
+        state = {
+            "version": 1, "nprocs": MPIsize, "tNow": self.tNow,
+            "tPrev": getattr(self, "_tPrev", None), "dt": self.dt,
+            "step": self.step, "saveTime": self.saveTime,
+            "stratStep": self.stratStep, "saveStrat": self.saveStrat,
+            "flexCount": getattr(self, "flexCount", None),
+            "rainNb": getattr(self, "rainNb", -1), "evapNb": getattr(self, "evapNb", -1),
+            "sedfactNb": getattr(self, "sedfactNb", -1), "teNb": getattr(self, "teNb", -1),
+            "tecNb": getattr(self, "tecNb", -1), "plateStep": bool(getattr(self, "plateStep", False)),
+            "tecExternal": bool(getattr(self, "_tecExternal", False)),
+        }
+        if MPIrank == 0:
+            with open(os.path.join(path, self.CKPT_STATE), "w") as f:
+                json.dump(state, f, indent=1)
+        MPIcomm.Barrier()
+        if MPIrank == 0 and self.verbose:
+            print("Checkpoint written at %.6g yr in %s" % (self.tNow, path), flush=True)
+
+    @staticmethod
+    def readCheckpointState(path):
+        """The ``gospl_state.json`` of a checkpoint folder (rank 0 reads,
+        every rank gets it). COLLECTIVE."""
+        import json
+
+        st = None
+        if MPIrank == 0:
+            f = os.path.join(path, WriteMesh.CKPT_STATE)
+            if not os.path.exists(f):
+                raise ValueError("not a goSPL checkpoint (no %s): %s" % (WriteMesh.CKPT_STATE, path))
+            with open(f) as fh:
+                st = json.load(fh)
+        st = MPIcomm.bcast(st, root=0)
+        return st
+
+    def _replayCounters(self):
+        """
+        Restart from output ``rstep``: the counters the continuous run had at
+        the restart time, from the selection rules of the forcing tables
+        replayed over the start times of the steps before it (the rain,
+        evaporation, erodibility-factor and Te tables advance at most one
+        event at the end of a step, at the step's start time; the tectonic
+        events at the start of a step, ``start < t + dt``). Until 2026-12 the
+        tables were trimmed instead, which dropped the event active at the
+        restart time when it was not the last one (a climate change at 150 yr
+        was applied from a restart at 100 yr).
+        """
+
+        def advance(df, nb, t, strict=False):
+            if df is None:
+                return nb
+            if nb == -1:
+                return 0
+            if nb < len(df) - 1:
+                s = df.at[nb + 1, "start"]
+                if (s < t + self.dt) if strict else (s <= t):
+                    return nb + 1
+            return nb
+
+        tables = {"rainNb": getattr(self, "raindata", None),
+                  "evapNb": getattr(self, "evapdata", None),
+                  "sedfactNb": getattr(self, "sedfacdata", None),
+                  "teNb": getattr(self, "tedata", None)}
+        nb = {k: (0 if df is not None else -1) for k, df in tables.items()}
+        tec = getattr(self, "tecdata", None)
+        tecNb = -1
+        t, tprev, n = self.tStart, None, 0
+        tol = 1.0e-6 * self.dt
+        rNow = self.tNow
+        while t < rNow - tol:
+            tecNb = advance(tec, tecNb, t, strict=True)
+            for k, df in tables.items():
+                nb[k] = advance(df, nb[k], t)
+            tprev = t
+            t += self.dt
+            n += 1
+        st = dict(nb)
+        st.update(tPrev=tprev, tecNb=tecNb, plateStep=None, tecExternal=False,
+                  flexCount=n - 1)
+        return st
+
+    def _restartForcing(self):
+        """
+        At a restart, after the fields are read back: replay the forcing
+        update the continuous run made at the end of its last step (at that
+        step's start time, `UnstMesh._forcingUpdate`, with each event counter
+        one below its value so the active event is selected and its maps
+        loaded again; the sea level of that step, then the next one), reload
+        the tectonic event that was active (at the restart time: the plate
+        remap schedule resumes, a displacement already applied is not applied
+        again) and the flexure interval counter.
+        """
+
+        st = self._rst
+        if st is None:
+            return
+        tPrev = st.get("tPrev")
+        if tPrev is not None:
+            now = self.tNow
+            for k in ("rainNb", "evapNb", "sedfactNb", "teNb"):
+                if k in st and hasattr(self, k):
+                    setattr(self, k, max(int(st[k]) - 1, -1))
+            if hasattr(self, "_iceSeriesIdx"):
+                self._iceSeriesIdx = None
+            self.tNow = float(tPrev)
+            self.sealevel = self.seafunction(self.tNow)
+            self._seaInit = True
+            self._forcingUpdate()
+            if self.flexOn and getattr(self, "tedata", None) is not None:
+                self._updateTe()
+            self.tNow = now
+        if st.get("flexCount") is not None and self.flexOn:
+            self.flexCount = int(st["flexCount"])
+        if st.get("tecExternal"):
+            self._tecExternal = True
+        elif getattr(self, "tecdata", None) is not None and int(st.get("tecNb", -1)) >= 0:
+            self._loadTecEvent(int(st["tecNb"]))
+            # A single plate displacement due at or before now was applied
+            # before the checkpoint (flushed) or before the output (rstep):
+            # not again. (A remap schedule resumes after now by itself.)
+            if st.get("plateStep") is False or (
+                self.plateStep and self._remapT is None
+                and self.plateTimer <= self.tNow + 1.0e-6 * self.dt
+            ):
+                self.plateStep = False
 
     def visModel(self):
         """
@@ -215,7 +386,7 @@ class WriteMesh(object):
 
         return
 
-    def _outputStrat(self):
+    def _outputStrat(self, ckpt=None):
         """
         Saves mesh local stratigraphic information stored in the DMPlex as HDF5 file. The following variables will be recorded:
 
@@ -237,6 +408,8 @@ class WriteMesh(object):
             + str(MPIrank)
             + ".h5"
         )
+        if ckpt is not None:
+            h5file = os.path.join(ckpt, "stratal.p%d.h5" % MPIrank)
         with h5py.File(h5file, "w") as f:
 
             # Write stratal layers elevations per layers
@@ -360,7 +533,7 @@ class WriteMesh(object):
 
         return
 
-    def _outputMesh(self):
+    def _outputMesh(self, ckpt=None):
         """
         Saves mesh local information stored in the DMPlex to HDF5 file. If the file already exists, it will be overwritten. Mesh characteristics are recorded for each partition. The following variables will be available:
 
@@ -378,7 +551,7 @@ class WriteMesh(object):
         """
 
         t = process_time()
-        if self.step == 0:
+        if self.step == 0 and ckpt is None:
             topology = self.outputDir + "/h5/topology.p" + str(MPIrank) + ".h5"
             with h5py.File(topology, "w") as f:
                 f.create_dataset(
@@ -408,6 +581,8 @@ class WriteMesh(object):
             + str(MPIrank)
             + ".h5"
         )
+        if ckpt is not None:
+            h5file = os.path.join(ckpt, "%s.p%d.h5" % (self.file, MPIrank))
         with h5py.File(h5file, "w") as f:
             f.create_dataset(
                 "elev",
@@ -816,12 +991,20 @@ class WriteMesh(object):
                     **self._h5opts,
                 )
                 f["evap"][:, 0] = self.evapVal
+            # state carried between steps that the fields above do not hold
+            # exactly (restart only)
+            self._writeCarriedState(f)
             if self.memclear:
                 del data
                 gc.collect()
 
         if self.stratNb > 0 and self.stratStep > 0:
-            self._outputStrat()
+            self._outputStrat(ckpt)
+
+        if ckpt is not None:
+            # a checkpoint (`checkpoint`): the fields only, no XMF, no step
+            MPIcomm.Barrier()
+            return
 
         if MPIrank == 0:
             self._save_DMPlex_XMF()
@@ -840,6 +1023,141 @@ class WriteMesh(object):
         self.step += 1
 
         return
+
+    # per-rank partial sums over owned nodes (reduced when written): summed
+    # over the old ranks and given to the new rank 0 at a restart on another
+    # number of ranks; other non-node values are global (taken from rank 0)
+    _RESTART_SUMS = ("gwDissolved", "gwPrecip", "gwOceanFlux", "gwLakeInflow")
+
+    def _restartPaths(self, kind, nprocs):
+        """Files of a restart (``kind`` "main" or "strat") written on
+        ``nprocs`` ranks: a checkpoint folder or the outputs of ``rstep``."""
+        ckpt = getattr(self, "_ckptDir", None)
+        out = []
+        for k in range(nprocs):
+            if ckpt is not None:
+                name = ("%s.p%d.h5" % (self.file, k)) if kind == "main" else ("stratal.p%d.h5" % k)
+                out.append(os.path.join(ckpt, name))
+            else:
+                base = self.file if kind == "main" else "stratal"
+                out.append("%s/h5/%s.%d.p%d.h5" % (self.outputDir, base, self.step - 1, k))
+        return out
+
+    def _restartNprocs(self):
+        """Number of ranks the restart files were written on. COLLECTIVE."""
+        st = getattr(self, "_ckptState", None)
+        if st is not None and "nprocs" in st:
+            return int(st["nprocs"])
+        n = None
+        if MPIrank == 0:
+            n = len(glob.glob("%s/h5/%s.%d.p*.h5" % (self.outputDir, self.file, self.step - 1)))
+        return int(MPIcomm.bcast(n, root=0))
+
+    def _openRestart(self, kind):
+        """
+        The restart file of this rank (an open ``h5py.File``), or, when the
+        restart files were written on another number of ranks, a reader that
+        assembles this rank's rows from all of them (`_RemapRestart`).
+        """
+        n = self._restartNprocs()
+        paths = self._restartPaths(kind, n)
+        if n == MPIsize:
+            if not os.path.exists(paths[MPIrank]):
+                raise ValueError("Restart file is missing... (%s)" % paths[MPIrank])
+            return h5py.File(paths[MPIrank], "r")
+        if kind == "main" or getattr(self, "_restartMaps", None) is None:
+            self._restartMaps = _RemapRestart.build(self._restartPaths("main", n), self.locIDs)
+            if MPIrank == 0 and self.verbose:
+                print("Restart written on %d ranks, read on %d: rows redistributed" % (n, MPIsize),
+                      flush=True)
+        return _RemapRestart(paths, self._restartMaps, self.lpoints, self._RESTART_SUMS)
+
+    def _carriedState(self):
+        """
+        State carried from one step to the next that the viewing fields of
+        the outputs do not hold exactly, written to the ``restart`` group of
+        every output and checkpoint (`_writeCarriedState`) and restored by
+        `readData`: ``(name, kind)`` with kind ``vec`` (a local PETSc Vec),
+        ``array`` or ``scalar`` (attributes of the model).
+
+        - sediment composition of the last routing: ``fineFrac``,
+          ``depoFineFrac`` (dual lithology), ``litShare`` (several
+          lithologies), ``provFrac``, ``depoProvFrac``, ``_lastDepoProvFrac``
+          (provenance); the transport-limited river deposit of the next
+          step's erosion is recorded with them (``G > 0``);
+        - ice: the raw thickness ``iceHL`` (``iceH`` is written floored and
+          with 1 m on the sea, for viewing);
+        - groundwater: the surface of the last groundwater update
+          ``gwZlast`` (duricrust breakdown), the water-table depth of that
+          update ``wtDepth``, the across-bed lake flux ``gwLakeFlux`` (read by
+          the next step's cascade) and its running total, the recharge and
+          baseflow ``rechargeL``/``baseflowL`` (the next step's runoff source
+          with ``conserve_baseflow``);
+        - geochemistry: the solute concentrations ``gwSolute``, the
+          dissolvable pools ``gwSourcePool``, the crust per tracer and its type
+          (and per source class and its dominant class with provenance), the
+          cumulative budgets.
+        """
+        out = []
+        # composition of the sediment routed in the previous step: the river
+        # deposit of the next step's erosion (transport-limited, G > 0) is
+        # recorded with it before the routing of that step refreshes it
+        if getattr(self, "stratLith", False):
+            out += [("fineFrac", "array"), ("depoFineFrac", "array")]
+            if getattr(self, "litNb", 1) > 1:
+                out.append(("litShare", "array"))
+        if getattr(self, "provOn", False):
+            out += [("provFrac", "array"), ("depoProvFrac", "array"),
+                    ("_lastDepoProvFrac", "array")]
+        if getattr(self, "iceOn", False):
+            out.append(("iceHL", "vec"))
+        if getattr(self, "gwOn", False):
+            out += [("gwZlast", "array"), ("wtDepth", "array"), ("gwLakeFlux", "array"),
+                    ("gwLakeInflow", "scalar"), ("rechargeL", "vec"), ("baseflowL", "vec")]
+            if getattr(self, "gwGeochemOn", False):
+                out += [("gwSolute", "array"), ("gwSourcePool", "array"),
+                        ("gwCrustBySpecies", "array"), ("gwCrustType", "array"),
+                        ("gwDissolved", "array"), ("gwPrecip", "array"),
+                        ("gwOceanFlux", "array")]
+                if getattr(self, "provOn", False):
+                    out += [("gwCrustProv", "array"), ("gwCrustSource", "array")]
+                if getattr(self, "gwRiverLoad", False):
+                    out += [("riverSoluteToOcean", "scalar"),
+                            ("riverSoluteToOceanSp", "array"), ("riverSoluteLost", "array")]
+        return [(n, k) for n, k in out if getattr(self, n, None) is not None]
+
+    def _writeCarriedState(self, f):
+        """Write `_carriedState` to the ``restart`` group of an open HDF5 file,
+        with the input-mesh index of each local row (``locIDs``) and the rows
+        this rank owns (``owned``), so a restart on another number of ranks
+        can redistribute the rows."""
+        g = f.create_group("restart")
+        g.create_dataset("locIDs", data=np.asarray(self.locIDs, dtype=np.int64))
+        g.create_dataset("owned", data=(np.asarray(self.inIDs) == 1).astype(np.int8))
+        for name, kind in self._carriedState():
+            v = getattr(self, name)
+            if kind == "vec":
+                v = v.getArray().copy()
+            g.create_dataset(name, data=np.asarray(v))
+
+    def _readCarriedState(self, hf):
+        """Restore `_carriedState` from the ``restart`` group of an output or
+        checkpoint (outputs written before 2026-12 have none: the state then
+        restarts from the viewing fields, approximately)."""
+        if "restart" not in hf:
+            return
+        g = hf["restart"]
+        for name, kind in self._carriedState():
+            if name not in g:
+                continue
+            data = g[name][()]
+            if kind == "vec":
+                getattr(self, name).setArray(np.asarray(data, dtype=np.float64))
+            elif kind == "scalar":
+                setattr(self, name, float(data))
+            else:
+                cur = getattr(self, name)
+                setattr(self, name, np.asarray(data, dtype=np.asarray(cur).dtype).copy())
 
     def readData(self):
         """
@@ -861,19 +1179,7 @@ class WriteMesh(object):
 
         """
 
-        h5file = (
-            self.outputDir
-            + "/h5/"
-            + self.file
-            + "."
-            + str(self.step - 1)
-            + ".p"
-            + str(MPIrank)
-            + ".h5"
-        )
-        if not os.path.exists(h5file):
-            raise ValueError("Restart file is missing...")
-        with h5py.File(h5file, "r") as hf:
+        with self._openRestart("main") as hf:
             self.hLocal.setArray(np.array(hf["/elev"])[:, 0])
             self.localToGlobal(self.hLocal, self.hGlobal)
             self.cumEDLocal.setArray(np.array(hf["/erodep"])[:, 0])
@@ -906,6 +1212,9 @@ class WriteMesh(object):
                     self.localFlex = np.array(hf["/flexIso"])[:, 0]
                 else:
                     self.localFlex = np.zeros(self.lpoints)
+                if "/hOldFlex" in hf:
+                    # load reference of the current flexure interval (checkpoint)
+                    self.hOldFlex.setArray(np.array(hf["/hOldFlex"])[:, 0])
 
             if getattr(self, "gravOn", False):
                 # Cumulative gravity-current deposit (older outputs lack it).
@@ -958,18 +1267,11 @@ class WriteMesh(object):
                     self.duriF = self.duriHL.getArray() / float(self.duriMaxThick)
                     self.duriKarmor = 1.0 - self.duriArmorMax * self.duriF
 
+            # the exact carried state (after the fields above, which it refines)
+            self._readCarriedState(hf)
+
         if self.stratNb > 0 and self.stratStep > 0:
-            h5file = (
-                self.outputDir
-                + "/h5/stratal."
-                + str(self.step - 1)
-                + ".p"
-                + str(MPIrank)
-                + ".h5"
-            )
-            if not os.path.exists(h5file):
-                raise ValueError("Restart file is missing...")
-            with h5py.File(h5file, "r") as hf:
+            with self._openRestart("strat") as hf:
                 # as many layers as the output holds (basement included)
                 nL = hf["/stratH"].shape[1]
                 self.stratStep = nL - 1
@@ -1427,3 +1729,90 @@ class WriteMesh(object):
             f.write("</Xdmf>\n")
 
         return
+
+
+class _RemapRestart(object):
+    """
+    Read-only view of restart files written on another number of ranks, with
+    the interface `WriteMesh.readData` uses of an ``h5py.File`` (``in``,
+    ``[name]``, the ``restart`` group): a per-node dataset (first dimension
+    the old rank's number of local rows) comes back as this rank's local
+    array, each node from the old rank that owned it (``restart/locIDs`` and
+    ``restart/owned`` of each file); per-rank partial sums are summed over
+    the old ranks on the new rank 0 (zero elsewhere); other values are taken
+    from the old rank 0. Each rank reads every old file, one dataset at a
+    time, and keeps its own rows only.
+    """
+
+    def __init__(self, paths, maps, lpoints, sums, prefix=""):
+        self.paths, self.maps, self.lpoints = paths, maps, lpoints
+        self.sums, self.prefix = sums, prefix
+
+    @staticmethod
+    def build(paths, myids):
+        """Per old file: (rows to take, local positions, old row count)."""
+        myids = np.asarray(myids, dtype=np.int64)
+        order = np.argsort(myids, kind="stable")
+        srt = myids[order]
+        maps, covered = [], np.zeros(len(myids), dtype=bool)
+        for p in paths:
+            if not os.path.exists(p):
+                raise ValueError("Restart file is missing... (%s)" % p)
+            with h5py.File(p, "r") as f:
+                if "restart" not in f or "locIDs" not in f["restart"]:
+                    raise ValueError(
+                        "%s has no restart/locIDs (written before 2026-12): restart it on "
+                        "the number of ranks that wrote it" % p)
+                ids = f["restart/locIDs"][()]
+                own = f["restart/owned"][()].astype(bool)
+            rows = np.where(own)[0]
+            idx = np.searchsorted(srt, ids[rows])
+            ok = idx < len(srt)
+            ok[ok] = srt[idx[ok]] == ids[rows][ok]
+            pos = order[idx[ok]]
+            covered[pos] = True
+            maps.append((rows[ok], pos, len(ids)))
+        if not covered.all():
+            raise ValueError("restart files do not cover %d of this rank's nodes"
+                             % int((~covered).sum()))
+        return maps
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def _key(self, key):
+        return self.prefix + key.lstrip("/")
+
+    def __contains__(self, key):
+        with h5py.File(self.paths[0], "r") as f:
+            return self._key(key) in f
+
+    def __getitem__(self, key):
+        k = self._key(key)
+        with h5py.File(self.paths[0], "r") as f:
+            if isinstance(f[k], h5py.Group):
+                return _RemapRestart(self.paths, self.maps, self.lpoints, self.sums,
+                                     prefix=k + "/")
+            first = f[k][()]
+        name = k.split("/")[-1]
+        nold0 = self.maps[0][2]
+        if np.ndim(first) >= 1 and np.shape(first)[0] == nold0:
+            out = None
+            for p, (rows, pos, nold) in zip(self.paths, self.maps):
+                with h5py.File(p, "r") as f:
+                    data = f[k][()]
+                if out is None:
+                    out = np.zeros((self.lpoints,) + data.shape[1:], dtype=data.dtype)
+                if len(rows):
+                    out[pos] = data[rows]
+            return out
+        if name in self.sums:
+            tot = np.zeros_like(np.asarray(first, dtype=np.float64))
+            for p in self.paths:
+                with h5py.File(p, "r") as f:
+                    tot = tot + np.asarray(f[k][()], dtype=np.float64)
+            return tot if MPIrank == 0 else np.zeros_like(tot)
+        return np.asarray(first)

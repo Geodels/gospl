@@ -24,6 +24,7 @@ Class Model
       ~Model.getLocalIDs
       ~Model.getOwnedNodes
       ~Model.getField
+      ~Model.localFromOwned
       ~Model.destroy
 
    .. rubric:: Private Methods
@@ -43,6 +44,7 @@ Public functions
 .. automethod:: model.Model.getLocalIDs
 .. automethod:: model.Model.getOwnedNodes
 .. automethod:: model.Model.getField
+.. automethod:: model.Model.localFromOwned
 .. automethod:: model.Model.destroy
 
 

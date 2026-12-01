@@ -291,8 +291,9 @@ def test_model_code_uses_the_gospl_communicator():
     be given ``PCOMM`` (it defaults to PETSc's world). One collective on the
     world communicator deadlocks the coupled job (the other code's ranks
     never call it) or mixes the two codes' data. The post-processing tools
-    (``gospl/analyse``) run on their own and are exempt; ``gospl/__init__.py``
-    defines the defaults. Guarded end to end by
+    (``gospl/analyse``) run on their own and are exempt, as is the stand-in
+    for ASPECT (``gospl/coupling/mock_aspect.py``, the job's world
+    communicator); ``gospl/__init__.py`` defines the defaults. Guarded end to end by
     ``tests/test_coupling.py::test_models_on_part_of_the_ranks``.
     """
     import re
@@ -303,6 +304,9 @@ def test_model_code_uses_the_gospl_communicator():
     bad = []
     for f in sorted(root.rglob("*.py")):
         if "analyse" in f.parts or f.name == "__init__.py" and f.parent == root:
+            continue
+        if f.name == "mock_aspect.py":
+            # plays ASPECT, which runs on the whole job (MPI_COMM_WORLD)
             continue
         for k, line in enumerate(f.read_text().splitlines(), 1):
             code = line.split("#", 1)[0]

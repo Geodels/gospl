@@ -41,6 +41,7 @@ Class UnstMesh
       ~UnstMesh._get_boundary
       ~UnstMesh._readErosionDeposition
       ~UnstMesh._updateRain
+      ~UnstMesh._forcingUpdate
       ~UnstMesh._updateIce
       ~UnstMesh._resolveIceField
       ~UnstMesh._updateEvap
@@ -76,6 +77,7 @@ Private functions
 .. automethod:: mesher.unstructuredmesh.UnstMesh._get_boundary
 .. automethod:: mesher.unstructuredmesh.UnstMesh._readErosionDeposition
 .. automethod:: mesher.unstructuredmesh.UnstMesh._updateRain
+.. automethod:: mesher.unstructuredmesh.UnstMesh._forcingUpdate
 .. automethod:: mesher.unstructuredmesh.UnstMesh._updateIce
 .. automethod:: mesher.unstructuredmesh.UnstMesh._resolveIceField
 .. automethod:: mesher.unstructuredmesh.UnstMesh._updateEvap

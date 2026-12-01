@@ -357,7 +357,7 @@ Setting model temporal evolution
 
         The following parameters are **optional**:
 
-        e. to restart a simulation use the ``rstep`` key and specify the time step number.
+        e. to restart a simulation use the ``rstep`` key and specify the **output** number to restart from (the run continues from time ``start + rstep * tout``, in the same output folder; outputs written since December 2026 can be read on another number of processors). To restart at any time, not only at an output, see the checkpoints of :ref:`running_restart`.
         f. ``strat`` is the stratigraphic timestep interval used to update the stratigraphic record.
 
 

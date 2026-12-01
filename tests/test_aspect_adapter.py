@@ -1,0 +1,405 @@
+"""
+gospl.coupling.aspect (the module ASPECT's surface-process plugin loads),
+driven by gospl.coupling.mock_aspect (ASPECT's calls, without ASPECT).
+
+Each case runs in its own process (the adapter sets goSPL's communicator
+before importing the model): a coupled run through the mock, and goSPL driven
+directly (`setTectonics` + `advance`) or by file events with the same rates.
+"""
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+pytest.importorskip("petsc4py")
+pytest.importorskip("scipy")
+
+pytestmark = [pytest.mark.coupling, pytest.mark.slow]
+
+FIX = Path(__file__).resolve().parent / "fixtures"
+YEAR = 60.0 * 60.0 * 24.0 * 365.2425
+TIMES = [0.0, 1700.0, 4800.0, 7100.0, 10000.0]          # ASPECT times (yr)
+
+_CHILD = r'''
+import json, sys
+import numpy as np
+from mpi4py import MPI
+
+cfg = json.loads(sys.argv[1])
+case, mode = cfg["case"], cfg["mode"]
+Y = 60.0 * 60.0 * 24.0 * 365.2425
+world = MPI.COMM_WORLD
+
+
+def rates_box(p, t):
+    v = np.zeros((len(p), 3))
+    v[:, 0] = 0.01 / Y + 0.0 * p[:, 0]
+    v[:, 1] = -0.004 / Y
+    v[:, 2] = (1.0e-3 + 2.0e-8 * (p[:, 0] - 2000.0)) / Y
+    return v
+
+
+def rates_profile(p, t):
+    v = np.zeros((len(p), 2))
+    v[:, 0] = (0.005 + 2.0e-7 * p[:, 0]) / Y
+    v[:, 1] = (1.0e-3 - 3.0e-8 * p[:, 0]) / Y
+    return v
+
+
+W = np.array([0.0, 0.0, 2.0e-9])                       # rad/yr about z
+VR = 2.0e-3
+
+
+def rates_sphere(p, t):
+    n = p / np.linalg.norm(p, axis=1)[:, None]
+    return (np.cross(W, p) + VR * n) / Y
+
+
+def gather_fields(m, comm):
+    own = m.getOwnedNodes()
+    ids = m.getLocalIDs()[own]
+    parts = comm.gather((ids, m.getField("elev")[own]), root=0)
+    if comm.Get_rank() != 0:
+        return None, None
+    order = np.concatenate([p[0] for p in parts])
+    z = np.zeros(len(order))
+    for i, v in parts:
+        z[i] = v
+    return z, order
+
+
+if mode == "coupled":
+    from gospl.coupling import mock_aspect as ma
+    import gospl.coupling.aspect as A
+
+    vel = {"box": rates_box, "interp": rates_box, "profile": rates_profile,
+           "sphere": rates_sphere}[case]
+    times = np.array(cfg["times"]) * Y
+    if case == "sphere":
+        surf = ma.sphere_surface(800, 6371.0e3)
+        dim, sph = 3, True
+    elif case == "profile":
+        surf = ma.profile_surface(2000.0, 18000.0, 33, 30.0e3)
+        dim, sph = 2, False
+    else:
+        surf = ma.box_surface(2000.0, 18000.0, 2000.0, 18000.0, 9, 9, 30.0e3)
+        dim, sph = 3, False
+    snaps = []
+
+    def on_step(k, t):
+        import gospl
+        snaps.append(gather_fields(A.get_model(), gospl.COMM)[0])
+
+    res = ma.run(cfg["script"], vel, times, surf, dim=dim, spherical=sph,
+                 n_ranks=cfg["n_ranks"], finalize=False, on_step=on_step,
+                 checkpoint_at=cfg.get("checkpoint_at"), resume=cfg.get("resume"))
+    out = {}
+    if world.Get_rank() < cfg["n_ranks"]:
+        import gospl
+        m = A.get_model()
+        z, order = gather_fields(m, gospl.COMM)
+        hist = A._st.history
+        if case == "sphere":
+            # the rates the adapter gives goSPL, against omega x x_goSPL
+            pts = A._st.points
+            v = rates_sphere(pts, 0.0)
+            up, hd = A._st.rates({"x velocity": v[:, 0], "y velocity": v[:, 1],
+                                  "z velocity": v[:, 2]})
+            ex = np.cross(W, m.lcoords)
+            herr = np.abs(hd - ex).max() / np.abs(ex).max()
+            uerr = np.abs(up - VR).max() / VR
+            errs = gospl.COMM.gather((herr, uerr), root=0)
+        if world.Get_rank() == 0:
+            out = dict(z=z, order=order, steps=[h["steps"] for h in hist],
+                       vol=[h["volume"] for h in hist], volret=[h["volume_returned"] for h in hist],
+                       disp=res["displacement"], initial=res["initial"], near=res["near"],
+                       z_steps=np.array(snaps),
+                       disp_steps=np.array([h["displacement"] for h in res["history"]]))
+            if case == "sphere":
+                out["herr"] = max(e[0] for e in errs)
+                out["uerr"] = max(e[1] for e in errs)
+            if case == "profile":
+                out["dh"] = res["dh"]
+                out["centres"] = A._st.centres
+        A.finalize()
+    world.Barrier()
+    if world.Get_rank() == 0:
+        np.savez(cfg["out"], **out)
+else:
+    # goSPL alone, the same rates on its own nodes
+    from gospl.model import Model
+    import gospl
+
+    m = Model(cfg["yml"], verbose=False, showlog=False)
+    z_init, _ = gather_fields(m, gospl.COMM)
+    x = m.lcoords
+    if case == "box":
+        p = x[:, :2] + 2000.0
+        v = rates_box(np.column_stack([p, np.zeros(len(p))]), 0.0) * Y
+        m.setTectonics(upsub=v[:, 2], hdisp=np.column_stack([v[:, 0], v[:, 1], 0.0 * v[:, 0]]))
+        m.advance(cfg["t_end"])
+    elif case == "profile":
+        v = rates_profile(np.column_stack([x[:, 0] + 2000.0]), 0.0) * Y
+        m.setTectonics(upsub=v[:, 1], hdisp=np.column_stack([v[:, 0], 0.0 * v[:, 0], 0.0 * v[:, 0]]))
+        m.advance(cfg["t_end"])
+    elif case == "sphere":
+        # the adapter's arithmetic: ASPECT's velocity on its sphere (m/s),
+        # radial part as uplift, tangential part scaled to goSPL's radius
+        Rg, Ra = float(np.linalg.norm(x[0])), 6371.0e3
+        n = x / np.linalg.norm(x, axis=1)[:, None]
+        v = rates_sphere(n * Ra, 0.0) * Y
+        up = np.einsum("ij,ij->i", v, n)
+        m.setTectonics(upsub=up, hdisp=(v - up[:, None] * n) * (Rg / Ra))
+        m.advance(cfg["t_end"])
+    else:
+        m.runProcesses()           # file events
+    m.finalise()
+    z, order = gather_fields(m, gospl.COMM)
+    m.destroy()
+    if world.Get_rank() == 0:
+        np.savez(cfg["out"], z=z, z_init=z_init)
+'''
+
+
+def _child(tmp, nproc, cfg):
+    from _helpers import MPI_TIMEOUT, mpi_child_env
+
+    if nproc > 1 and shutil.which("mpirun") is None:
+        pytest.skip("mpirun not on PATH")
+    cmd = ([sys.executable] if nproc == 1 else
+           ["mpirun", "-n", str(nproc), sys.executable]) + ["child.py", json.dumps(cfg)]
+    r = subprocess.run(cmd, cwd=tmp, env=mpi_child_env(), capture_output=True, text=True,
+                       timeout=MPI_TIMEOUT)
+    assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-3000:]
+    return dict(np.load(tmp / cfg["out"]))
+
+
+def _flat(tmp, scheme="upwind", extra=""):
+    for f in ("flat_advect.yml", "flat_advect.npz"):
+        shutil.copy(FIX / f, tmp / f)
+    yml = (tmp / "flat_advect.yml").read_text().replace("'iioe2'", "'%s'%s" % (scheme, extra))
+    head, rest = yml.split("tectonics:")
+    yml = head + rest[rest.index("output:"):]
+    (tmp / "flat_advect.yml").write_text(yml)
+    (tmp / "child.py").write_text(_CHILD)
+    return yml
+
+
+def _script(tmp, name, **opts):
+    args = ", ".join("%s=%r" % kv for kv in opts.items())
+    (tmp / (name + ".py")).write_text(
+        "from gospl.coupling.aspect import *\nconfigure(%s)\n" % args)
+    return name + ".py"
+
+
+@pytest.mark.parametrize("np_job,n_ranks", [(1, 1), (4, 2)])
+def test_box_coupling_equals_gospl_alone(tmp_path, np_job, n_ranks):
+    """3-D box, ASPECT time steps that are not multiples of goSPL's: whole
+    goSPL steps each call (0, 0, 1, 1, 2 steps), the coupled run bitwise equal
+    to goSPL driven directly with the same rates; ASPECT's surface = goSPL's
+    elevation - datum at the nearest goSPL node. (4, 2): goSPL on 2 of 4
+    ranks, PETSc initialised on all of them (`initialize` gets the handle)."""
+    if np_job > 1:
+        pytest.importorskip("mpi4py")
+    _flat(tmp_path)
+    s = _script(tmp_path, "gospl_surface", input="flat_advect.yml",
+                xy_offset=(2000.0, 2000.0), datum=100.0)
+    c = _child(tmp_path, np_job, dict(case="box", mode="coupled", script=s, times=TIMES,
+                                      n_ranks=n_ranks, out="c.npz"))
+    r = _child(tmp_path, n_ranks, dict(case="box", mode="alone", yml="flat_advect.yml",
+                                       t_end=1.0e4, out="r.npz"))
+    assert list(c["steps"]) == [0, 0, 1, 1, 2]
+    assert np.array_equal(c["z"], r["z"])
+    ids = c["order"][c["near"]]
+    np.testing.assert_allclose(c["disp"], c["z"][ids] - 100.0, rtol=0, atol=1e-9)
+    # after EVERY ASPECT step its surface is goSPL's current elevation (no lag)
+    for zk, dk in zip(c["z_steps"], c["disp_steps"]):
+        np.testing.assert_allclose(dk, zk[ids] - 100.0, rtol=0, atol=1e-9)
+    # ASPECT's initial surface: goSPL's initial elevation (after its set-up)
+    np.testing.assert_allclose(c["initial"], r["z_init"][ids] - 100.0, rtol=0, atol=1e-12)
+
+
+def test_interp_coupling_equals_file_events(tmp_path):
+    """`advect: interp` with remaps: the coupled run applies each interval's
+    displacement once, when goSPL reaches the end of the interval
+    (`flushTectonics`), as the file events of the same intervals do."""
+    yml = _flat(tmp_path, scheme="interp", extra="\n    interp_remap: 0.5")
+    yml = yml.replace("tout: 1.e4", "tout: 2500.")
+    (tmp_path / "flat_advect.yml").write_text(yml)
+    s = _script(tmp_path, "gospl_surface", input="flat_advect.yml",
+                xy_offset=(2000.0, 2000.0))
+    c = _child(tmp_path, 1, dict(case="interp", mode="coupled", script=s, times=TIMES,
+                                 n_ranks=1, out="c.npz"))
+    # file events: the intervals goSPL ran ([0, 2500], [2500, 5000], [5000, 10000])
+    d = dict(np.load(tmp_path / "flat_advect.npz"))
+    x = d["v"]
+    p = x[:, :2] + 2000.0
+    d["hv"] = np.column_stack([0.01 + 0 * p[:, 0], -0.004 + 0 * p[:, 0], 0 * p[:, 0]])
+    d["up"] = 1.0e-3 + 2.0e-8 * (p[:, 0] - 2000.0)
+    # the same m/s -> m/yr round trip as the adapter
+    d["hv"] = (d["hv"] / YEAR) * YEAR
+    d["up"] = (d["up"] / YEAR) * YEAR
+    np.savez(tmp_path / "rates.npz", **d)
+    ev = "".join("  - start: %r\n    end: %r\n    hdisp: ['rates', 'hv']\n    upsub: ['rates', 'up']\n"
+                 % (a, b) for a, b in ((0.0, 2500.0), (2500.0, 5000.0), (5000.0, 10000.0)))
+    head, tail = yml.split("output:")
+    (tmp_path / "file.yml").write_text(head + "tectonics:\n" + ev + "\noutput:" +
+                                       tail.replace("dir: 'flat_advect'", "dir: 'fileout'"))
+    r = _child(tmp_path, 1, dict(case="interp", mode="alone", yml="file.yml", out="r.npz"))
+    assert list(c["steps"]) == [0, 0, 1, 1, 2]
+    assert np.array_equal(c["z"], r["z"])
+    # each interval's displacement is in the change returned for it: ASPECT's
+    # surface after the call that brought goSPL to 5000 yr (ASPECT 7100 yr)
+    # is goSPL's output at 5000 yr, which includes the displacement due then
+    import h5py
+    ids = c["order"][c["near"]]
+    with h5py.File(tmp_path / "flat_advect" / "h5" / "gospl.2.p0.h5", "r") as h:
+        z5 = np.zeros(len(c["order"]))
+        z5[c["order"]] = h["elev"][:, 0]
+    np.testing.assert_allclose(c["disp_steps"][3], z5[ids], rtol=0, atol=1e-9)
+    for zk, dk in zip(c["z_steps"], c["disp_steps"]):
+        np.testing.assert_allclose(dk, zk[ids], rtol=0, atol=1e-9)
+
+
+def test_profile_coupling(tmp_path):
+    """2-D ASPECT box: the profile's velocity reaches every goSPL node
+    (linear in x: interpolation exact), and the change returned at each
+    profile point is the area-weighted mean across the other axis."""
+    _flat(tmp_path)
+    s = _script(tmp_path, "gospl_surface", input="flat_advect.yml",
+                xy_offset=(2000.0, 2000.0), profile_spacing=500.0)
+    c = _child(tmp_path, 1, dict(case="profile", mode="coupled", script=s, times=TIMES,
+                                 n_ranks=1, out="c.npz"))
+    r = _child(tmp_path, 1, dict(case="profile", mode="alone", yml="flat_advect.yml",
+                                 t_end=1.0e4, out="r.npz"))
+    np.testing.assert_allclose(c["z"], r["z"], rtol=0, atol=1e-9)
+    # returned change = area-weighted bin mean of goSPL's change
+    d = np.load(tmp_path / "flat_advect.npz")
+    v, z0 = d["v"], d["z"]
+    cen = c["centres"]
+    w = cen[1] - cen[0]
+    b = np.clip(np.rint((v[:, 0] + 2000.0 - cen[0]) / w).astype(int), 0, len(cen) - 1)
+    # node areas from the mesh are not at hand here: the mean must lie within
+    # the bin's range of changes
+    dz = c["z"] - z0
+    for k in range(len(cen)):
+        sel = dz[b == k]
+        if len(sel):
+            assert sel.min() - 1e-9 <= c["dh"][k] <= sel.max() + 1e-9
+
+
+def _sphere(tmp):
+    from scipy.spatial import ConvexHull
+
+    n, R = 3000, 6378137.0
+    k = np.arange(n) + 0.5
+    phi = np.arccos(1 - 2 * k / n)
+    th = np.pi * (1 + 5 ** 0.5) * k
+    v = R * np.c_[np.cos(th) * np.sin(phi), np.sin(th) * np.sin(phi), np.cos(phi)]
+    cells = ConvexHull(v).simplices.astype(np.int32)
+    z = 500.0 + 2000.0 * np.exp(-((v[:, 0] / R - 1.0) ** 2 + (v[:, 1] / R) ** 2 + (v[:, 2] / R) ** 2) / 0.05)
+    np.savez(tmp / "sph.npz", v=v, c=cells, z=z)
+    (tmp / "sph.yml").write_text("""name: sphere coupling
+domain:
+    npdata: ['sph','v','c','z']
+    flowdir: 5
+    advect: 'upwind'
+time:
+    start: 0.
+    end: 1.e4
+    tout: 1.e4
+    dt: 2500.
+spl:
+    K: 1.e-6
+    d: 0.
+    m: 0.5
+sea:
+    position: -1000.
+climate:
+  - start: 0.
+    uniform: 1.
+output:
+    dir: 'out'
+""")
+    (tmp / "child.py").write_text(_CHILD)
+
+
+@pytest.mark.parametrize("smoothing", [None, 3.0e5])
+def test_sphere_coupling(tmp_path, smoothing):
+    """Spherical shell with ASPECT's radius (6371 km) != goSPL's (6378 km): a
+    rigid rotation plus a radial uplift give goSPL `omega x x_goSPL` and the
+    uplift (round-off), and the run equals goSPL driven with them; with
+    `smoothing` the returned change keeps the volume (no open edges)."""
+    _sphere(tmp_path)
+    opts = dict(input="sph.yml", outer_radius=6371.0e3)
+    if smoothing:
+        opts["smoothing"] = smoothing
+    s = _script(tmp_path, "gospl_surface", **opts)
+    c = _child(tmp_path, 1, dict(case="sphere", mode="coupled", script=s, times=TIMES,
+                                 n_ranks=1, out="c.npz"))
+    assert float(c["herr"]) < 1e-12 and float(c["uerr"]) < 1e-12
+    if smoothing is None:
+        r = _child(tmp_path, 1, dict(case="sphere", mode="alone", yml="sph.yml",
+                                     t_end=1.0e4, out="r.npz"))
+        assert np.array_equal(c["z"], r["z"])
+        np.testing.assert_allclose(c["vol"], c["volret"], rtol=0, atol=0)
+    else:
+        vol, ret = np.asarray(c["vol"]), np.asarray(c["volret"])
+        moved = np.abs(vol) > 0
+        assert moved.any()
+        np.testing.assert_allclose(ret[moved], vol[moved], rtol=1e-8)
+
+
+def test_adapter_checks(tmp_path):
+    """Clear errors: no input configured; flexure on; a global mesh without
+    ASPECT's radius; unknown option."""
+    code = r'''
+import gospl.coupling.aspect as A
+try:
+    A.configure(nope=1)
+except TypeError as e:
+    print("ERR1", e)
+try:
+    A.initialize(None)
+except ValueError as e:
+    print("ERR2", e)
+A.configure(input="sph.yml")
+A.initialize(None)
+try:
+    A.get_grid_x(3)
+except ValueError as e:
+    print("ERR3", e)
+A.finalize()
+'''
+    _sphere(tmp_path)
+    (tmp_path / "chk.py").write_text(code)
+    r = subprocess.run([sys.executable, "chk.py"], cwd=tmp_path, capture_output=True, text=True,
+                       timeout=300)
+    assert r.returncode == 0, r.stderr[-2000:]
+    assert "ERR1" in r.stdout and "ERR2" in r.stdout and "ERR3 configure(outer_radius" in r.stdout
+
+
+@pytest.mark.parametrize("np_job,n_ranks", [(1, 1), (4, 2)])
+def test_restart_from_aspect_checkpoint(tmp_path, np_job, n_ranks):
+    """ASPECT checkpoints after its step 2 (goSPL at 2500 yr): goSPL writes its
+    state in landlab_checkpoints/2/; a new job restarting from it (ASPECT's
+    order: initialize, load_model_grid, evaluation points) ends as the coupled
+    run that did not stop: goSPL's elevation and ASPECT's surface."""
+    _flat(tmp_path)
+    s = _script(tmp_path, "gospl_surface", input="flat_advect.yml",
+                xy_offset=(2000.0, 2000.0), datum=100.0)
+    full = _child(tmp_path, np_job, dict(case="box", mode="coupled", script=s, times=TIMES,
+                                         n_ranks=n_ranks, out="full.npz"))
+    _child(tmp_path, np_job, dict(case="box", mode="coupled", script=s, times=TIMES[:3],
+                                  n_ranks=n_ranks, checkpoint_at=2, out="part.npz"))
+    assert (tmp_path / "landlab_checkpoints" / "2" / "gospl_state.json").exists()
+    rest = _child(tmp_path, np_job, dict(case="box", mode="coupled", script=s, times=TIMES,
+                                         n_ranks=n_ranks, resume=2, out="rest.npz"))
+    assert list(rest["steps"]) == [1, 2]                # 4800 -> 7100 -> 10000 yr
+    scale = max(np.abs(full["z"]).max(), 1.0)
+    np.testing.assert_allclose(rest["z"], full["z"], rtol=0.0, atol=1.0e-9 * scale)
+    np.testing.assert_allclose(rest["disp"], full["disp"], rtol=0.0, atol=1.0e-9 * scale)

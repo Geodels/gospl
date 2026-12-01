@@ -103,7 +103,9 @@ def _list_fields(h5dir, file_base, step):
     # record (the per-species marine reservoir `marineSolute`, written for the
     # restart) and broke the reassembly
     with h5py.File(f0[0], "r") as f:
-        return [k for k in f.keys() if k not in skip and f[k].ndim == 2]
+        # datasets only: the `restart` group holds restart state
+        return [k for k in f.keys()
+                if k not in skip and isinstance(f[k], h5py.Dataset) and f[k].ndim == 2]
 
 
 def _read_sealevel(h5dir, file_base, step):

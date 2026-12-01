@@ -906,15 +906,11 @@ class UnstMesh(object):
             return
         gvec.setArray(lvec.getArray(readonly=True)[self.glIDs])
 
-    def applyForces(self, tectonics=True):
+    def _forcingUpdate(self):
         """
-        Finds the different values for climatic, tectonic and sea-level forcing that will be applied at any given time interval during the simulation.
-
-        :arg tectonics: also apply the uplift/subsidence
-            (`applyVerticalForcing`). `Model.runProcesses` passes False at the
-            end of a step: it applies the uplift at the START of each step
-            instead. The open-edge reset below always runs here, at the end of
-            the step.
+        Sea level, climate (rain or orographic rain, evaporation), erodibility
+        factor and glacier maps for the next step (`applyForces`; replayed at
+        a restart, see `WriteMesh._restartForcing`).
         """
 
         t0 = process_time()
@@ -959,6 +955,21 @@ class UnstMesh(object):
                 "Update Climatic Forces (%0.02f seconds)" % (process_time() - t0),
                 flush=True,
             )
+
+        return
+
+    def applyForces(self, tectonics=True):
+        """
+        Finds the different values for climatic, tectonic and sea-level forcing that will be applied at any given time interval during the simulation.
+
+        :arg tectonics: also apply the uplift/subsidence
+            (`applyVerticalForcing`). `Model.runProcesses` passes False at the
+            end of a step: it applies the uplift at the START of each step
+            instead. The open-edge reset below always runs here, at the end of
+            the step.
+        """
+
+        self._forcingUpdate()
 
         if tectonics:
             self.applyVerticalForcing()
