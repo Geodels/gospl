@@ -55,7 +55,7 @@ agent.
 | CI runs / logs | `gh run list`, `gh run view <id> --log-failed` (`gh` is authenticated) |
 
 ## What goSPL does
-goSPL is a parallel landscape-evolution model that integrates the stream-power law (river incision), linear and non-linear hillslope diffusion, marine sediment transport, glacial accumulation, flexural isostasy, and horizontal/vertical tectonics on an unstructured Voronoi/Delaunay finite-volume mesh. The mesh is either a 2D flat plane (`self.flatModel == True`) or a global sphere; partitioning, halo exchange, and all linear/non-linear solves run on PETSc DMPlex via petsc4py. Time integration is an explicit outer Euler loop in `Model.runProcesses` with implicit KSP/SNES/TS inner solves for diffusion, flow accumulation, and sediment routing.
+goSPL is a parallel landscape-evolution model that integrates the stream-power law (river incision), linear and non-linear hillslope diffusion, marine sediment transport, glacial accumulation, flexural isostasy, and horizontal/vertical tectonics on an unstructured Voronoi/Delaunay finite-volume mesh. The mesh is either a 2D flat plane (`self.flatModel == True`) or a global sphere; partitioning, halo exchange, and all linear/non-linear solves run on PETSc DMPlex via petsc4py. Time integration is an explicit outer Euler loop (`Model.runProcesses` over `Model.runStep`) with implicit KSP/SNES/TS inner solves for diffusion, flow accumulation, and sediment routing.
 
 ## The numpy ↔ PETSc boundary
 Every state field exists in two parallel representations.
@@ -208,6 +208,8 @@ The IDA system `(I − Wᵀ) q = b` drives discharge and every water/sediment ca
 | 20 | `_Tectonics()` :306 | UnstMesh (`hGlobal`) | `fiso`, `tecNb=-1` |
 
 Permuting any line silently uses an unallocated attribute or overwrites one another mixin has already set.
+
+**One step = `Model.runStep()`** (since 2026-12, branch `feat/aspect-coupling`): `runProcesses` is a loop over it and `finalise()` writes the end-of-run reports; `advance(t)` lets another code drive goSPL (coupling). Add a new process inside `runStep`, never in `runProcesses`. `Tectonics.setTectonics` sets the tectonic rates from memory (`_tecExternal`: the file events are then ignored); the event set-up shared with `getTectonics` is `_horizontalRates`. Guards: `tests/test_coupling.py` (bitwise equal to the file-driven runs).
 
 ## Scratch vector contract (CRITICAL)
 The following PETSc Vecs are **scratch**. Any kernel may overwrite them at any time. They are **NOT persistent state** — they exist only so collective allocations are paid once at init.
@@ -466,7 +468,7 @@ The API reference (`docs/api_ref/*.rst`) is Sphinx **autodoc** — it imports ea
 2. Did you run the full regression suite (`pytest tests/ -n 4`, or at least the markers you touched plus `-m mpi` if you touched a collective, a solver or an assembly)? Did a new guard fail without your fix?
 3. If you added a column to a forcing DataFrame, did you use named access (df.at[nb, col]) not iloc?
 4. If you used a scratch Vec, did you document which ones in the method's docstring?
-5. If you changed a method called by `Model.runProcesses` (`model.py`, `def runProcesses`), did you check every caller AND the mixin init order (`Model.__init__`)?
+5. If you changed a method called by `Model.runStep` (`model.py`, `def runStep`; `runProcesses` loops over it), did you check every caller AND the mixin init order (`Model.__init__`)?
 6. If you added a new KSP/SNES/TS solver, did you pick the right lifecycle (CACHED for hot-path solvers, AD-HOC for nested-fieldsplit) AND, if cached, add the attribute to the `destroy_DMPlex` list in `unstructuredmesh.py`?
 6b. If you added or moved a **collective** call (`localToGlobal`/`Allreduce`/`ksp.solve`/`vec.norm`/`vec.sum`/`garbage_cleanup`/…), is it reached by ALL ranks — NOT inside `if MPIrank==0`, a rank-local `.any()`/`.size`/early-`return`, or a loop with a per-rank trip count? If a rank-local decision must gate it, reduce the flag first (`allreduce(..., op=MPI.LOR)`). Run `python scripts/lint_mpi_collectives.py` and `pytest tests/ -m mpi`.
 7. If you added a new forcing type, did you follow `docs/HOW_TO_ADD_FORCING.md` including the `destroy_DMPlex` registration?

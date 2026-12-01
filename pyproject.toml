@@ -110,6 +110,7 @@ markers = [
     "sediment: sediment routing, marine deposition and diffusion, mass conservation.",
     "boundaries: flat-model boundary conditions (o/f/w/c) and closed-sink deposition.",
     "advection: horizontal advection schemes.",
+    "coupling: step-by-step driving and in-memory tectonic rates (coupling with another code).",
     "flexure: flexural isostasy (flat FEM, global).",
     "orography: orographic precipitation.",
     "ice: diagnostic glacial model.",

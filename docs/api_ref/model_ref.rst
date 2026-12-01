@@ -18,11 +18,35 @@ Class Model
    .. autosummary::
 
       ~Model.runProcesses
+      ~Model.runStep
+      ~Model.advance
+      ~Model.finalise
+      ~Model.getLocalIDs
+      ~Model.getOwnedNodes
+      ~Model.getField
       ~Model.destroy
+
+   .. rubric:: Private Methods
+
+   .. autosummary::
+
+      ~Model._endReports
 
 
 Public functions
 ---------------------
 
 .. automethod:: model.Model.runProcesses
+.. automethod:: model.Model.runStep
+.. automethod:: model.Model.advance
+.. automethod:: model.Model.finalise
+.. automethod:: model.Model.getLocalIDs
+.. automethod:: model.Model.getOwnedNodes
+.. automethod:: model.Model.getField
 .. automethod:: model.Model.destroy
+
+
+Private functions
+---------------------
+
+.. automethod:: model.Model._endReports

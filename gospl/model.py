@@ -345,6 +345,11 @@ class Model(
         # the first flow accumulation so its baseline cumED is in place.
         self._summary = _RunSummary(self, summary) if summary else None
 
+        # Step-by-step driving (`runStep`, `advance`, `finalise`)
+        self._runStart = None
+        self._runDoneAt = None
+        self._finalised = False
+
         if MPIrank == 0:
             print(
                 "--- Initialisation Phase (%0.02f seconds)"
@@ -394,199 +399,278 @@ class Model(
         """
 
         runStart = MPI.Wtime()
+        if self._runStart is None:
+            self._runStart = runStart
 
         while self.tNow <= self.tEnd:
-            tstep = process_time()
-
-            # Flexure interval counter (see GridProcess + flex_interval): the
-            # load reference is snapshotted at interval starts (in the eroder)
-            # and flexure applied at interval ends below.
-            if self.flexOn:
-                self.flexCount += 1
-
-            # Verbose step banner (rank 0, -v): the per-phase output below is
-            # grouped under tagged headers and indented (see `_phase`).
-            if MPIrank == 0 and self.verbose:
-                print(
-                    "=== %.0f yr ==================================" % self.tNow,
-                    flush=True,
-                )
-
-            # Output time step
-            with self.profiler.phase("tectonics"):
-                _Tectonics.updatePaleoZ(self)
-            with self.profiler.phase("output"):
-                _WriteMesh.visModel(self)
-            if self.tNow == self.tEnd:
+            if not self.runStep():
                 break
-            if self._summary is not None:
-                self._summary.step_begin(self)
 
-            # Create new stratal layer
-            newLayer = self.tNow >= self.saveStrat
-            if newLayer:
-                self.stratStep += 1
-                self.saveStrat += self.strat
+        # (re-entrant: raising tEnd and calling it again resumes the run, and
+        # reports again, as before the step API)
+        self._endReports(runStart)
+        self._finalised = True
 
-            # Perform advection and tectonics
-            with self.profiler.phase("tectonics"), self._phase("tectonics"):
-                _Tectonics.getTectonics(self)
-                # This step's uplift/subsidence, BEFORE the surface processes
-                # (see applyVerticalForcing; the open-edge reset stays at the
-                # end of the step, in applyForces).
-                _UnstMesh.applyVerticalForcing(self)
+        return
 
-            if not self.fast:
-                # Elevation-spike probe (verbose only, collective on every
-                # rank): each stage below reports how far it moved the global
-                # elevation maximum, so a runaway local deposit names the stage
-                # that produced it. Scope + limits: tools/zprobe.py.
-                _resetZ(self)
-                _probeZ(self, "step start")
-                if self.iceOn:
-                    # Compute ice accumulation
-                    with self.profiler.phase("ice"), self._phase("ice"):
-                        _IceMesh.iceAccumulation(self)
-                # Compute flow accumulation
-                with self.profiler.phase("flow"), self._phase("flow"):
-                    _FAMesh.flowAccumulation(self)
+    def runStep(self):
+        """
+        Run one time step (``dt``) of the simulation: the output due at the
+        current time, then every process of the step (see `runProcesses`),
+        then the time advances by ``dt``. With `advance` and `finalise`, this
+        lets another code drive goSPL step by step (coupling); `runProcesses`
+        is a loop over it, so a run gives the same result either way.
+        COLLECTIVE: call it on every rank.
 
-                # Karst (opt-in): runoff dissolution of exposed carbonate, after
-                # the discharge is known and before the groundwater step, whose
-                # river routing carries the dissolved carbonate of this step.
-                if getattr(self, "karstOn", False):
-                    with self.profiler.phase("karst"), self._phase("karst"):
-                        _CarbMesh.karstDissolution(self)
-                    _probeZ(self, "after karst")
+        :return: ``True`` when a step was run, ``False`` when the model is at
+            its end time (the last output is then written) or past it
+        """
 
-                # Groundwater (water table) + duricrust (opt-in). After
-                # flowAccumulation (needs seaID / drainage) and before erosion
-                # (which will read the duricrust K-armoring). No-op when gwOn off.
-                if self.gwOn:
-                    with self.profiler.phase("groundwater"), self._phase("groundwater"):
-                        _GWMesh.updateGroundwater(self)
+        if self._runDoneAt == self.tEnd or self.tNow > self.tEnd:
+            return False
+        if self._runStart is None:
+            self._runStart = MPI.Wtime()
 
-                # Perform River Incision/Deposition based on Stream Power Law (different flavors)
-                with self.profiler.phase("erosion"), self._phase("erosion"):
-                    if self.cptSoil:
-                        # Non-linear coupled to soil production
-                        _soilSPL.erodepSPLsoil(self)
-                    elif self.spl_n == 1.0:
-                        # Linear slope dependencies
-                        _SPL.erodepSPL(self)
-                    else:
-                        # Non-linear slope dependencies
-                        _nlSPL.erodepSPLnl(self)
-                _probeZ(self, "after SPL")
+        tstep = process_time()
 
-                # Glacial till: abrasion-produced till transported by ice and
-                # deposited (melt-out) as moraine in the ablation zone (glacial
-                # till only; no-op otherwise). Done before fluvial deposition
-                # so the moraine is reworked by meltwater/rivers this step.
-                if self.iceOn:
-                    with self.profiler.phase("till"), self._phase("glacial-till"):
-                        _IceMesh.glacialTill(self)
+        # Flexure interval counter (see GridProcess + flex_interval): the
+        # load reference is snapshotted at interval starts (in the eroder)
+        # and flexure applied at interval ends below.
+        if self.flexOn:
+            self.flexCount += 1
 
-                # With `diffusion: channelQ` the hillslopes run before the
-                # sediment routing, so what they deliver to channel cells
-                # joins this step's routed load (no lag). Without it, or
-                # without deposition, they run after the deposition below.
-                hillFirst = self.hillChannelQ is not None and not self.nodep
-                if hillFirst:
-                    with self.profiler.phase("hillslope"), self._phase("hillslope"):
-                        _hillSLP.hillslopeBeforeRouting(self)
-                    _probeZ(self, "after hillslope")
+        # Verbose step banner (rank 0, -v): the per-phase output below is
+        # grouped under tagged headers and indented (see `_phase`).
+        if MPIrank == 0 and self.verbose:
+            print(
+                "=== %.0f yr ==================================" % self.tNow,
+                flush=True,
+            )
 
-                if not self.nodep:
-                    # Downstream sediment deposition over the continents. With
-                    # `domain: reuseflow` the sediment follows the flow of the
-                    # accumulation done before the incision (one per step).
-                    if not self.reuseFlow:
-                        with self.profiler.phase("flow"), self._phase("flow"):
-                            _FAMesh.flowAccumulation(self)
-                    with self.profiler.phase("sed"), self._phase("sediment"):
-                        _SEDMesh.sedChange(self)
-                    _probeZ(self, "after continental sed")
-                    if self.seaDepo:
-                        # Downstream sediment deposition in marine environments
-                        if getattr(self, "coastOn", False):
-                            # wave erosion of the coast and the shallow seafloor
-                            with self.profiler.phase("coast"), self._phase("coastal erosion"):
-                                _WaveMesh.coastalErosion(self)
-                            _probeZ(self, "after coastal erosion")
-                        if getattr(self, "carbSupply", None) is not None:
-                            # supply-limited burial: scale of this step's carbonate
-                            _CarbMesh.carbSupplyLimit(self)
-                        if getattr(self, "pelOn", False) and _CarbMesh._pelResuspend(self):
-                            # Pelagic rain handed to this marine step's diffusion
-                            with self.profiler.phase("pelagic"), self._phase("pelagic"):
-                                _CarbMesh.pelagicRain(self, resuspend=True)
+        # Output time step
+        with self.profiler.phase("tectonics"):
+            _Tectonics.updatePaleoZ(self)
+        with self.profiler.phase("output"):
+            _WriteMesh.visModel(self)
+        if self.tNow == self.tEnd:
+            # done for this end time (raising tEnd resumes the run)
+            self._runDoneAt = self.tEnd
+            return False
+        if self._summary is not None:
+            self._summary.step_begin(self)
+
+        # Create new stratal layer
+        newLayer = self.tNow >= self.saveStrat
+        if newLayer:
+            self.stratStep += 1
+            self.saveStrat += self.strat
+
+        # Perform advection and tectonics
+        with self.profiler.phase("tectonics"), self._phase("tectonics"):
+            _Tectonics.getTectonics(self)
+            # This step's uplift/subsidence, BEFORE the surface processes
+            # (see applyVerticalForcing; the open-edge reset stays at the
+            # end of the step, in applyForces).
+            _UnstMesh.applyVerticalForcing(self)
+
+        if not self.fast:
+            # Elevation-spike probe (verbose only, collective on every
+            # rank): each stage below reports how far it moved the global
+            # elevation maximum, so a runaway local deposit names the stage
+            # that produced it. Scope + limits: tools/zprobe.py.
+            _resetZ(self)
+            _probeZ(self, "step start")
+            if self.iceOn:
+                # Compute ice accumulation
+                with self.profiler.phase("ice"), self._phase("ice"):
+                    _IceMesh.iceAccumulation(self)
+            # Compute flow accumulation
+            with self.profiler.phase("flow"), self._phase("flow"):
+                _FAMesh.flowAccumulation(self)
+
+            # Karst (opt-in): runoff dissolution of exposed carbonate, after
+            # the discharge is known and before the groundwater step, whose
+            # river routing carries the dissolved carbonate of this step.
+            if getattr(self, "karstOn", False):
+                with self.profiler.phase("karst"), self._phase("karst"):
+                    _CarbMesh.karstDissolution(self)
+                _probeZ(self, "after karst")
+
+            # Groundwater (water table) + duricrust (opt-in). After
+            # flowAccumulation (needs seaID / drainage) and before erosion
+            # (which will read the duricrust K-armoring). No-op when gwOn off.
+            if self.gwOn:
+                with self.profiler.phase("groundwater"), self._phase("groundwater"):
+                    _GWMesh.updateGroundwater(self)
+
+            # Perform River Incision/Deposition based on Stream Power Law (different flavors)
+            with self.profiler.phase("erosion"), self._phase("erosion"):
+                if self.cptSoil:
+                    # Non-linear coupled to soil production
+                    _soilSPL.erodepSPLsoil(self)
+                elif self.spl_n == 1.0:
+                    # Linear slope dependencies
+                    _SPL.erodepSPL(self)
+                else:
+                    # Non-linear slope dependencies
+                    _nlSPL.erodepSPLnl(self)
+            _probeZ(self, "after SPL")
+
+            # Glacial till: abrasion-produced till transported by ice and
+            # deposited (melt-out) as moraine in the ablation zone (glacial
+            # till only; no-op otherwise). Done before fluvial deposition
+            # so the moraine is reworked by meltwater/rivers this step.
+            if self.iceOn:
+                with self.profiler.phase("till"), self._phase("glacial-till"):
+                    _IceMesh.glacialTill(self)
+
+            # With `diffusion: channelQ` the hillslopes run before the
+            # sediment routing, so what they deliver to channel cells
+            # joins this step's routed load (no lag). Without it, or
+            # without deposition, they run after the deposition below.
+            hillFirst = self.hillChannelQ is not None and not self.nodep
+            if hillFirst:
+                with self.profiler.phase("hillslope"), self._phase("hillslope"):
+                    _hillSLP.hillslopeBeforeRouting(self)
+                _probeZ(self, "after hillslope")
+
+            if not self.nodep:
+                # Downstream sediment deposition over the continents. With
+                # `domain: reuseflow` the sediment follows the flow of the
+                # accumulation done before the incision (one per step).
+                if not self.reuseFlow:
+                    with self.profiler.phase("flow"), self._phase("flow"):
+                        _FAMesh.flowAccumulation(self)
+                with self.profiler.phase("sed"), self._phase("sediment"):
+                    _SEDMesh.sedChange(self)
+                _probeZ(self, "after continental sed")
+                if self.seaDepo:
+                    # Downstream sediment deposition in marine environments
+                    if getattr(self, "coastOn", False):
+                        # wave erosion of the coast and the shallow seafloor
+                        with self.profiler.phase("coast"), self._phase("coastal erosion"):
+                            _WaveMesh.coastalErosion(self)
+                        _probeZ(self, "after coastal erosion")
+                    if getattr(self, "carbSupply", None) is not None:
+                        # supply-limited burial: scale of this step's carbonate
+                        _CarbMesh.carbSupplyLimit(self)
+                    if getattr(self, "pelOn", False) and _CarbMesh._pelResuspend(self):
+                        # Pelagic rain handed to this marine step's diffusion
+                        with self.profiler.phase("pelagic"), self._phase("pelagic"):
+                            _CarbMesh.pelagicRain(self, resuspend=True)
+                    if getattr(self, "carbOn", False):
+                        # Carbonate production: framework in place, loose
+                        # sediment into this marine step
+                        with self.profiler.phase("carbonate"), self._phase("carbonate"):
+                            _CarbMesh.carbProduction(self)
+                        _probeZ(self, "after carbonate")
+                    with self.profiler.phase("sea"), self._phase("marine"):
+                        _SEAMesh.seaChange(self)
                         if getattr(self, "carbOn", False):
-                            # Carbonate production: framework in place, loose
-                            # sediment into this marine step
-                            with self.profiler.phase("carbonate"), self._phase("carbonate"):
-                                _CarbMesh.carbProduction(self)
-                            _probeZ(self, "after carbonate")
-                        with self.profiler.phase("sea"), self._phase("marine"):
-                            _SEAMesh.seaChange(self)
-                            if getattr(self, "carbOn", False):
-                                _CarbMesh.carbClasticRate(self)
-                        _probeZ(self, "after marine sed")
+                            _CarbMesh.carbClasticRate(self)
+                    _probeZ(self, "after marine sed")
 
-                # Pelagic carbonate and hemipelagic clay settling (opt-in)
-                if getattr(self, "pelOn", False):
-                    with self.profiler.phase("pelagic"), self._phase("pelagic"):
-                        _CarbMesh.pelagicRain(self)
-                    _probeZ(self, "after pelagic")
+            # Pelagic carbonate and hemipelagic clay settling (opt-in)
+            if getattr(self, "pelOn", False):
+                with self.profiler.phase("pelagic"), self._phase("pelagic"):
+                    _CarbMesh.pelagicRain(self)
+                _probeZ(self, "after pelagic")
 
-                # Hillslope diffusion (linear and non-linear)
-                if not hillFirst:
-                    with self.profiler.phase("hillslope"), self._phase("hillslope"):
-                        _hillSLP.getHillslope(self)
-                    _probeZ(self, "after hillslope")
+            # Hillslope diffusion (linear and non-linear)
+            if not hillFirst:
+                with self.profiler.phase("hillslope"), self._phase("hillslope"):
+                    _hillSLP.getHillslope(self)
+                _probeZ(self, "after hillslope")
 
-                # Per-step dual-lithology + provenance status lines ([dual] /
-                # [prov]; verbose only, no-op when each is off). Keeps the
-                # sand/mud balance and source-class mix visible throughout the
-                # run, not just in the one-off init summaries.
-                _STRAMesh.logDualState(self)
-                _STRAMesh.logProvState(self)
+            # Per-step dual-lithology + provenance status lines ([dual] /
+            # [prov]; verbose only, no-op when each is off). Keeps the
+            # sand/mud balance and source-class mix visible throughout the
+            # run, not just in the one-off init summaries.
+            _STRAMesh.logDualState(self)
+            _STRAMesh.logProvState(self)
 
-            if newLayer:
-                # Stratigraphic layer porosity and thicknesses under compaction
-                with self.profiler.phase("strat"), self._phase("compaction"):
-                    _STRAMesh.getCompaction(self)
+        if newLayer:
+            # Stratigraphic layer porosity and thicknesses under compaction
+            with self.profiler.phase("strat"), self._phase("compaction"):
+                _STRAMesh.getCompaction(self)
 
-            # Apply flexural isostasy (local and global). With flex_interval > 1
-            # the load accumulates and flexure is solved only at interval ends
-            # (interval = 1 → every step, the default/unchanged behaviour).
-            if self.flexOn and (
-                self.flexCount % self.flex_interval == self.flex_interval - 1
-            ):
-                with self.profiler.phase("flexure"), self._phase("flexure"):
-                    _GridProcess.applyFlexure(self)
-                _probeZ(self, "after flexure")
+        # Apply flexural isostasy (local and global). With flex_interval > 1
+        # the load accumulates and flexure is solved only at interval ends
+        # (interval = 1 → every step, the default/unchanged behaviour).
+        if self.flexOn and (
+            self.flexCount % self.flex_interval == self.flex_interval - 1
+        ):
+            with self.profiler.phase("flexure"), self._phase("flexure"):
+                _GridProcess.applyFlexure(self)
+            _probeZ(self, "after flexure")
 
-            # Update tectonic, sea-level & climatic conditions
-            # (the uplift runs at the start of the next step: see
-            # applyVerticalForcing)
-            if self.tNow < self.tEnd:
-                with self.profiler.phase("forcing"), self._phase("forcing"):
-                    _UnstMesh.applyForces(self, tectonics=False)
+        # Update tectonic, sea-level & climatic conditions
+        # (the uplift runs at the start of the next step: see
+        # applyVerticalForcing)
+        if self.tNow < self.tEnd:
+            with self.profiler.phase("forcing"), self._phase("forcing"):
+                _UnstMesh.applyForces(self, tectonics=False)
 
-            # Per-step run summary (collective: every rank reaches this).
-            if self._summary is not None:
-                self._summary.step_end(self)
+        # Per-step run summary (collective: every rank reaches this).
+        if self._summary is not None:
+            self._summary.step_end(self)
 
-            # Advance time
-            self.tNow += self.dt
+        # Advance time
+        self.tNow += self.dt
 
-            if MPIrank == 0:
-                print(
-                    "--- step done in %0.02f s (now %d yr)"
-                    % (process_time() - tstep, self.tNow),
-                    flush=True,
-                )
+        if MPIrank == 0:
+            print(
+                "--- step done in %0.02f s (now %d yr)"
+                % (process_time() - tstep, self.tNow),
+                flush=True,
+            )
+
+        return True
+
+    def advance(self, t):
+        """
+        Run time steps until the model time reaches ``t`` (yr), or the end
+        time of the input (whose last output is then written). Steps are
+        whole: ``t`` is reached exactly when ``t - tNow`` is a whole number of
+        ``dt``, otherwise the model stops at the first step at or after ``t``.
+        COLLECTIVE.
+
+        :arg t: model time to reach (yr)
+        :return: the model time reached
+        """
+
+        tol = 1.0e-6 * self.dt
+        while self._runDoneAt != self.tEnd and self.tNow < t - tol:
+            if not self.runStep():
+                break
+        if self._runDoneAt != self.tEnd and self.tNow == self.tEnd:
+            # last output at the end time, as `runProcesses` writes it
+            self.runStep()
+
+        return self.tNow
+
+    def finalise(self):
+        """
+        End-of-run reports: the cross-rank wall-clock profile (``profile``)
+        and the run summary (``summary``), once, for a code driving goSPL
+        with `runStep`/`advance`, before `destroy` (`runProcesses` writes
+        them itself). COLLECTIVE; does nothing the second time.
+        """
+
+        if self._finalised:
+            return
+        self._finalised = True
+        self._endReports(self._runStart if self._runStart is not None else MPI.Wtime())
+
+        return
+
+    def _endReports(self, runStart):
+        """
+        Cross-rank wall-clock profile (``profile``) and run summary
+        (``summary``) at the end of a run. COLLECTIVE.
+
+        :arg runStart: wall-clock time (``MPI.Wtime``) the run started
+        """
 
         # Cross-rank wall-clock profile + machine-readable profile.json
         # (collective; a no-op when profiling is disabled).
@@ -596,6 +680,44 @@ class Model(
             self._summary.finish(self)
 
         return
+
+    def getLocalIDs(self):
+        """
+        Input-mesh index of every node of this rank, ghosts included, in the
+        local order of the arrays of `getField` and `setTectonics`
+        (``lpoints``). Rank-local.
+        """
+        return self.locIDs
+
+    def getOwnedNodes(self):
+        """
+        Local indices of the nodes this rank owns (the others are ghost
+        copies of nodes owned by another rank). Taking these rows of every
+        rank gives each input-mesh node once. Rank-local.
+        """
+        return self.glIDs
+
+    def getField(self, name):
+        """
+        Copy of a surface field of this rank's nodes, in local order (see
+        `getLocalIDs`), as written to the outputs. Rank-local.
+
+        :arg name: ``elev`` (elevation, m), ``erodep`` (cumulative erosion
+            (-) and deposition (+), m), ``EDrate`` (erosion/deposition rate
+            of the last step, m/yr), ``FA`` (flow accumulation, m3/yr) or
+            ``fillFA`` (flow accumulation over the filled surface, m3/yr)
+        :return: ``(lpoints,)`` array
+        """
+        vecs = {"elev": "hLocal", "erodep": "cumEDLocal", "EDrate": "EbLocal",
+                "FA": "FAL", "fillFA": "fillFAL"}
+        if name not in vecs:
+            raise KeyError("getField: unknown field %r (one of %s)" % (name, ", ".join(vecs)))
+        return getattr(self, vecs[name]).getArray().copy()
+
+    @property
+    def time(self):
+        """Current model time (yr)."""
+        return self.tNow
 
     def destroy(self):
         """

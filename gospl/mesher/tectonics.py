@@ -38,6 +38,9 @@ class Tectonics(object):
 
         self.hdisp = None
         self.tecNb = -1
+        # tectonic rates set in memory by `setTectonics` (coupling): the
+        # file events of the input are then ignored
+        self._tecExternal = False
         self.paleoZ = None
         self.plateStep = False
         # `interp_remap` schedule (None when off): remap interval (yr), end of
@@ -99,6 +102,12 @@ class Tectonics(object):
             Yet using a fixed mesh has one main advantage: the mesh and Finite Volume discretisation do not have to be rebuilt each time the mesh is advected.
         """
 
+        if self._tecExternal:
+            # rates set in memory (`setTectonics`): no file events
+            if self.hdisp is not None and self.advscheme > 0:
+                self._varAdvector()
+            return
+
         if self.tecdata is None:
             return
 
@@ -130,57 +139,9 @@ class Tectonics(object):
                 # Read the whole-mesh map once (each npz access re-reads it)
                 # and keep only this rank's rows.
                 hfull = mdata[key]
-                self.hdisp = hfull[self.locIDs, :]
-                # In case of advection based on interpolation from plate position
-                if self.advscheme == 0:
-                    tsub = self._remapInterval(hfull, timer)
-                    self.plateStep = True
-                    if tsub is None:
-                        self._remapT = None
-                        self._readAdvectionData(hfull, timer)
-                        self.plateTimer = self.tecdata.at[nb, "end"]
-                    else:
-                        # Apply the event's motion in remaps of `tsub` years
-                        # (tables for a v*tsub displacement, reused at each
-                        # remap; see updatePaleoZ / _nextRemap).
-                        start = self.tecdata.at[nb, "start"]
-                        self._remapT = tsub
-                        self._remapEnd = start + timer
-                        self._remapSrc = (fname, key)
-                        self._readAdvectionData(hfull, tsub)
-                        self._remapCur = tsub
-                        # first remap time after now (a restart resumes the
-                        # schedule; a remap at tNow was done before its output)
-                        k = int(np.floor((self.tNow - start) / tsub + 1.0e-9)) + 1
-                        self.plateTimer = min(start + k * tsub, self._remapEnd)
-                        first = self.plateTimer - (start + (k - 1) * tsub)
-                        if abs(first - tsub) > 1.0e-6 * self.dt:
-                            self._readAdvectionData(hfull, first)
-                            self._remapCur = first
-                else:
-                    # Get the velocity from the input file.
-                    nodeVel = np.zeros((self.lpoints, 3))
-                    if self.cyclicBC:
-                        # Cyclic 2D model: the mesh is a cylinder. The user keeps
-                        # supplying the displacement in the flat (vx, vy) frame
-                        # (as for a planar model); map it onto the cylinder
-                        # tangent so the periodic-axis component advects AROUND
-                        # the seam instead of pushing radially through it.
-                        nodeVel = self._cylinderVelocity(self.hdisp)
-                    elif self.flatModel:
-                        # Planar 2D model: the displacement lives in the (x, y)
-                        # plane (the z component is zero).
-                        nodeVel[:, :2] = self.hdisp[:, :2]
-                    else:
-                        nodeVel = self.hdisp.copy()
-                    # Store velocity on voronoi edges and dot product based on
-                    # vecocity vector and face normals. The face velocities just
-                    # changed, so the cached advection operator must be rebuilt.
-                    getfacevelocity(self.lpoints, nodeVel)
-                    self._advRebuild = True
-                    # The stratigraphy moves with the same node velocity.
-                    self._stratVel = nodeVel.copy()
-                    self._stratAdv = None
+                self._horizontalRates(hfull[self.locIDs, :], hfull, timer,
+                                      self.tecdata.at[nb, "start"],
+                                      self.tecdata.at[nb, "end"], (fname, key))
                 del hfull
             else:
                 self.hdisp = None
@@ -209,6 +170,158 @@ class Tectonics(object):
         # or a `first-order upwind implicitly scheme.
         if self.hdisp is not None and self.advscheme > 0:
             self._varAdvector()
+
+        return
+
+    def setTectonics(self, upsub=None, hdisp=None, duration=None, whole=False):
+        """
+        Set the tectonic rates from memory (coupling with another code)
+        instead of the ``tectonics`` events of the input file, from the next
+        time step on. Call it between steps (`Model.runStep` /
+        `Model.advance`), on EVERY rank (collective with ``advect: interp``).
+        The rates hold until the next call; once it is called, the file events
+        (and their ``zfit`` maps) are ignored for the rest of the run.
+
+        :arg upsub: vertical rate (m/yr): an array of this rank's nodes in
+            local order (``lpoints``, see `Model.getLocalIDs`), or of the
+            whole input mesh with ``whole=True``; ``None``: no vertical motion
+        :arg hdisp: horizontal rate (m/yr), ``(n, 3)``: ``(vx, vy, 0)`` on a
+            flat mesh, the Cartesian velocity on a sphere; same layout as
+            ``upsub``; ``None``: no horizontal motion. With ``advect: interp``
+            it must be the whole mesh (``whole=True``, the same array on every
+            rank) and ``duration`` is required: the motion is applied as one
+            displacement (or in ``interp_remap`` remaps) over
+            ``[tNow, tNow + duration]``
+        :arg duration: length of the interval (yr), ``advect: interp`` only;
+            a whole number of time steps (the displacement is applied at the
+            step that starts at ``tNow + duration``). Without ``advect`` in the
+            input the Eulerian ``upwind`` scheme moves the surface
+        :arg whole: the arrays cover the whole input mesh (input order)
+        """
+
+        def _local(a, ncol):
+            if a is None:
+                return None
+            a = np.asarray(a, dtype=np.float64)
+            n = self.mpoints if whole else self.lpoints
+            shape = (n,) if ncol == 1 else (n, ncol)
+            if a.shape != shape:
+                raise ValueError(
+                    "setTectonics: expected an array of shape %s (%s), got %s"
+                    % (shape, "whole mesh" if whole else "local nodes", a.shape))
+            return a[self.locIDs] if whole else a.copy()
+
+        # `advect: interp`: the displacement of an interval that ends now is
+        # applied at the start of the next step; apply it before it is replaced
+        if self.plateStep:
+            due = (self.plateTimer == self.tNow if self._remapT is None
+                   else abs(self.plateTimer - self.tNow) < 1.0e-6 * self.dt)
+            if due:
+                self._advectPlates()
+
+        self._tecExternal = True
+        self.paleoZ = None
+        self.upsub = _local(upsub, 1)
+
+        # stop the motion of a previous event (file or memory)
+        self.plateStep = False
+        self._remapT = None
+        self.hdisp = None
+        self._stratVel = None
+        self._stratAdv = None
+        if hdisp is None:
+            return
+
+        hloc = _local(hdisp, 3)
+        if self.advscheme == 0:
+            if not whole:
+                raise ValueError(
+                    "setTectonics: advect 'interp' needs the whole-mesh rates (whole=True)")
+            if duration is None or duration <= 0:
+                raise ValueError("setTectonics: advect 'interp' needs a duration > 0")
+            nstep = int(round(duration / self.dt))
+            if nstep < 1:
+                raise ValueError("setTectonics: duration shorter than a time step")
+            # the end time as the steps will reach it (tNow + dt + dt ...), so
+            # the displacement triggers on exactly that step
+            end = self.tNow
+            for _ in range(nstep):
+                end += self.dt
+            hfull = np.asarray(hdisp, dtype=np.float64)
+            self._horizontalRates(hloc, hfull, end - self.tNow, self.tNow, end, hfull)
+        else:
+            self._horizontalRates(hloc, None, duration, self.tNow, None, None)
+
+        return
+
+    def _horizontalRates(self, hloc, hfull, timer, start, end, src):
+        """
+        Set the horizontal velocity of a tectonic event (from a file event in
+        `getTectonics` or from `setTectonics`).
+
+        With `advect: interp` the interpolation tables of the event's motion
+        are built here (whole-mesh rates `hfull`, collective); with the
+        Eulerian schemes the face velocities of this rank's nodes (`hloc`).
+
+        :arg hloc: (lpoints, 3) rates of this rank's nodes (m/yr)
+        :arg hfull: (mpoints, 3) whole-mesh rates (`advect: interp` only)
+        :arg timer: duration of the event's motion (yr)
+        :arg start: start time of the event (yr)
+        :arg end: time at which a single interpolation remap is applied (yr)
+        :arg src: `(npz file, key)` or the whole-mesh array, to reload the
+            rates for a shorter last remap (`interp_remap`)
+        """
+
+        self.hdisp = hloc
+        # In case of advection based on interpolation from plate position
+        if self.advscheme == 0:
+            tsub = self._remapInterval(hfull, timer)
+            self.plateStep = True
+            if tsub is None:
+                self._remapT = None
+                self._readAdvectionData(hfull, timer)
+                self.plateTimer = end
+            else:
+                # Apply the event's motion in remaps of `tsub` years
+                # (tables for a v*tsub displacement, reused at each
+                # remap; see updatePaleoZ / _nextRemap).
+                self._remapT = tsub
+                self._remapEnd = start + timer
+                self._remapSrc = src
+                self._readAdvectionData(hfull, tsub)
+                self._remapCur = tsub
+                # first remap time after now (a restart resumes the
+                # schedule; a remap at tNow was done before its output)
+                k = int(np.floor((self.tNow - start) / tsub + 1.0e-9)) + 1
+                self.plateTimer = min(start + k * tsub, self._remapEnd)
+                first = self.plateTimer - (start + (k - 1) * tsub)
+                if abs(first - tsub) > 1.0e-6 * self.dt:
+                    self._readAdvectionData(hfull, first)
+                    self._remapCur = first
+        else:
+            # Get the velocity from the input file.
+            nodeVel = np.zeros((self.lpoints, 3))
+            if self.cyclicBC:
+                # Cyclic 2D model: the mesh is a cylinder. The user keeps
+                # supplying the displacement in the flat (vx, vy) frame
+                # (as for a planar model); map it onto the cylinder
+                # tangent so the periodic-axis component advects AROUND
+                # the seam instead of pushing radially through it.
+                nodeVel = self._cylinderVelocity(self.hdisp)
+            elif self.flatModel:
+                # Planar 2D model: the displacement lives in the (x, y)
+                # plane (the z component is zero).
+                nodeVel[:, :2] = self.hdisp[:, :2]
+            else:
+                nodeVel = self.hdisp.copy()
+            # Store velocity on voronoi edges and dot product based on
+            # vecocity vector and face normals. The face velocities just
+            # changed, so the cached advection operator must be rebuilt.
+            getfacevelocity(self.lpoints, nodeVel)
+            self._advRebuild = True
+            # The stratigraphy moves with the same node velocity.
+            self._stratVel = nodeVel.copy()
+            self._stratAdv = None
 
         return
 
@@ -681,9 +794,13 @@ class Tectonics(object):
         # when the next remap spans a different time (shorter last remap, or
         # back to the regular interval after a shorter first one on restart)
         if abs(dur - self._remapCur) > tol:
-            fname, key = self._remapSrc
-            with np.load(fname) as mdata:
-                hfull = mdata[key]
+            if isinstance(self._remapSrc, tuple):
+                fname, key = self._remapSrc
+                with np.load(fname) as mdata:
+                    hfull = mdata[key]
+            else:
+                # rates given in memory (`setTectonics`)
+                hfull = self._remapSrc
             self._readAdvectionData(hfull, dur)
             self._remapCur = dur
             del hfull

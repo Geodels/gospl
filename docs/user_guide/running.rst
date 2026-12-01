@@ -90,6 +90,60 @@ Launch it under MPI the same way as any mpi4py program::
 The number of processes used to **run** the model is independent of the number
 used later for post-processing.
 
+.. _running_coupling:
+
+Driving goSPL step by step (coupling)
+-------------------------------------
+
+Another code (a geodynamic model, a climate model, a script) can drive goSPL
+step by step and give it the tectonic rates at every coupling interval,
+instead of the ``tectonics`` events of the input file:
+
+.. code-block:: python
+
+    from gospl.model import Model
+
+    model = Model("input.yml", verbose=False)
+    ids = model.getLocalIDs()          # input-mesh index of each local node
+    t = model.time
+    while t < model.tEnd:
+        t_next = t + 50.0e3            # coupling interval: whole time steps
+        upsub, hdisp = rates_from_the_other_code(t, t_next)   # whole mesh, m/yr
+        model.setTectonics(upsub=upsub[ids], hdisp=hdisp[ids])
+        t = model.advance(t_next)
+        elev = model.getField("elev")  # this rank's nodes, local order
+    model.finalise()
+    model.destroy()
+
+- ``runStep()`` runs one time step; ``advance(t)`` runs steps until the model
+  time reaches ``t`` (whole steps: choose intervals that are a whole number of
+  ``dt``) or the end time, whose last output it writes; ``finalise()`` writes
+  the end-of-run reports (``--profile``, ``--summary``). ``runProcesses()`` is a
+  loop over ``runStep()``, so a run driven this way gives the same result as the
+  input file's run, and the outputs are written at the same times.
+- ``setTectonics(upsub=None, hdisp=None, duration=None, whole=False)`` sets the
+  vertical rate ``upsub`` (m/yr) and the horizontal rate ``hdisp`` (m/yr, ``(n,
+  3)``: ``(vx, vy, 0)`` on a flat mesh, the Cartesian velocity on a sphere) from
+  the next step on, until the next call. The arrays hold this rank's nodes in
+  local order (``lpoints``, ``getLocalIDs()`` gives their input-mesh indices),
+  or the whole input mesh with ``whole=True``. Once it is called, the
+  ``tectonics`` events of the input file are ignored. With ``advect: interp``
+  the horizontal rates must cover the whole mesh (``whole=True``) and
+  ``duration`` (years, whole time steps) gives the interval over which the
+  displacement is applied (at its end, or in ``interp_remap`` remaps); the
+  Eulerian schemes (``upwind``, ``iioe1``, ``iioe2``) move the surface at every
+  step.
+- ``getField(name)`` returns a copy of ``elev``, ``erodep``, ``EDrate``, ``FA``
+  or ``fillFA`` on this rank's nodes; ``getOwnedNodes()`` gives the local
+  indices of the nodes the rank owns (the others are ghost copies), so the
+  owned rows of every rank give each input-mesh node once.
+
+Call every method on every MPI rank (``runStep``, ``advance``, ``finalise`` and
+``setTectonics`` with ``advect: interp`` are collective). Set in memory or read
+from files, the same rates give bitwise the same run (``tests/test_coupling.py``).
+For ASPECT, ``scripts/aspect_to_gospl.py`` converts its surface velocities into
+``tectonics`` events on a goSPL mesh (one-way coupling through files).
+
 
 Environment variables
 ---------------------
