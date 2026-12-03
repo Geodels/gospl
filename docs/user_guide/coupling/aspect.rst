@@ -357,6 +357,10 @@ goes in ``$HOME/coupling``; ``<project>`` is your NCI project code.
 
        DEAL_II_CONFOPTS="-D BLAS_LIBRARIES='${MKL_LIBS}' -D LAPACK_LIBRARIES='${MKL_LIBS}' -D DEAL_II_WITH_PETSC=OFF -D CMAKE_BUILD_TYPE=Release"
 
+   and, at the end of the file, set the clean-up options to:
+
+   .. code-block:: bash
+
        # OPTION {ON|OFF}: Remove build directory after successful installation
        INSTANT_CLEAN_BUILD_AFTER_INSTALL=ON
 
