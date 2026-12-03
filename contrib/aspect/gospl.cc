@@ -45,6 +45,54 @@ namespace aspect
 {
   namespace MeshDeformation
   {
+    namespace
+    {
+      // goSPL, numpy and PETSc compute divisions by zero and invalid
+      // operations on purpose and mask them, so a floating-point trap kills
+      // the run. A debug ASPECT turns the traps on (main.cc, DEBUG and
+      // ASPECT_USE_FP_EXCEPTIONS); an optimized one leaves them off. The code
+      // taken from the landlab plugin turned them off for the import and then
+      // ON unconditionally, which enabled them in an optimized ASPECT too:
+      // SIGFPE in goSPL's first call on Gadi (December 2026). Every call into
+      // Python now runs with the traps off, and the state ASPECT had is
+      // restored afterwards, with the flags Python raised cleared.
+#ifdef ASPECT_USE_FP_EXCEPTIONS
+      class FloatingPointTrapsOff
+      {
+        public:
+          FloatingPointTrapsOff ()
+            : enabled (fegetexcept())
+          {
+            fedisableexcept(FE_ALL_EXCEPT);
+          }
+
+          ~FloatingPointTrapsOff ()
+          {
+            std::feclearexcept(FE_ALL_EXCEPT);
+            feenableexcept(enabled);
+          }
+
+        private:
+          const int enabled;
+      };
+#else
+      class FloatingPointTrapsOff
+      {
+        public:
+          FloatingPointTrapsOff () {}
+      };
+#endif
+
+#ifdef ASPECT_WITH_PYTHON
+      // PythonHelper::call_python_function with the traps off
+      PyObject *call_gospl (PyObject *module, const char *name, PyObject *args)
+      {
+        FloatingPointTrapsOff traps_off;
+        return PythonHelper::call_python_function(module, name, args);
+      }
+#endif
+    }
+
     template <int dim>
     GoSPL<dim>::~GoSPL ()
     {
@@ -57,6 +105,7 @@ namespace aspect
         {
           if (PyObject_HasAttrString(pModule, "finalize"))
             {
+              FloatingPointTrapsOff traps_off;
               PyObject *pValue = PyObject_CallMethod(pModule, "finalize", nullptr);
               if (pValue == nullptr)
                 PyErr_Print();
@@ -131,26 +180,24 @@ namespace aspect
               "import petsc4py\n"
               "petsc4py.init(sys.argv[:1], comm=MPI.Comm.f2py("
               + std::to_string(MPI_Comm_c2f(gospl_communicator)) + "))\n";
-            AssertThrow(PyRun_SimpleString(petsc_init.c_str()) == 0,
+            int petsc_ok;
+            {
+              FloatingPointTrapsOff traps_off;
+              petsc_ok = PyRun_SimpleString(petsc_init.c_str());
+            }
+            AssertThrow(petsc_ok == 0,
                         ExcMessage("The goSPL plugin could not initialise petsc4py on goSPL's ranks "
                                    "(are mpi4py and petsc4py installed in the Python environment?)."));
           }
 
-          // disable floating point exceptions in goSPL Python code during the module import
-          // (the import crashes otherwise with some packages)
-#ifdef ASPECT_USE_FP_EXCEPTIONS
-          fedisableexcept(FE_DIVBYZERO|FE_INVALID);
-#endif
-
           std::cout << "importing '" << script_module_name << "' ..." << std::endl;
-          pModule = PyImport_ImportModule(script_module_name.c_str());
-          if (PyErr_Occurred())
-            PyErr_Print();
+          {
+            FloatingPointTrapsOff traps_off;   // as for every call into Python
+            pModule = PyImport_ImportModule(script_module_name.c_str());
+            if (PyErr_Occurred())
+              PyErr_Print();
+          }
           AssertThrow(pModule, ExcMessage("Failed to load Python module"));
-
-#ifdef ASPECT_USE_FP_EXCEPTIONS
-          feenableexcept(FE_DIVBYZERO|FE_INVALID);
-#endif
 
           // Copy the script to the output directory for reproducibility. Only do this on a single rank
           // to avoid having multiple ranks trying to write the same file.
@@ -173,7 +220,7 @@ namespace aspect
             pArgs = PyTuple_Pack(1, Py_None);
           else
             pArgs = PyTuple_Pack(1, PyLong_FromLong(MPI_Comm_c2f(gospl_communicator)));
-          PyObject *pValue = PythonHelper::call_python_function(pModule, "initialize", pArgs);
+          PyObject *pValue = call_gospl(pModule, "initialize", pArgs);
 
           Py_DECREF(pArgs);
           Py_DECREF(pValue);
@@ -235,7 +282,7 @@ namespace aspect
           {
             // set_mesh_information: call with None
             PyObject *pArgs = PyTuple_Pack(1, Py_None);
-            PyObject *pValue = PythonHelper::call_python_function(pModule, "set_mesh_information", pArgs);
+            PyObject *pValue = call_gospl(pModule, "set_mesh_information", pArgs);
             Py_DECREF(pArgs);
             Py_DECREF(pValue);
           }
@@ -243,7 +290,7 @@ namespace aspect
           {
             // get grid:
             PyObject *pArgs = PyTuple_Pack(1, PyLong_FromLong(dim));
-            PyObject *pgrid_x = PythonHelper::call_python_function(pModule, "get_grid_x", pArgs);
+            PyObject *pgrid_x = call_gospl(pModule, "get_grid_x", pArgs);
 
             // Depending on the ASPECT model geometry and the dimension, we need to
             // include the y coordinates (3D Cartesian), and the z coordinates
@@ -251,9 +298,9 @@ namespace aspect
             PyObject *pgrid_y = nullptr;
             PyObject *pgrid_z = nullptr;
             if (dim == 3)
-              pgrid_y = PythonHelper::call_python_function(pModule, "get_grid_y", pArgs);
+              pgrid_y = call_gospl(pModule, "get_grid_y", pArgs);
             if (dim == 3 && is_spherical)
-              pgrid_z = PythonHelper::call_python_function(pModule, "get_grid_z", pArgs);
+              pgrid_z = call_gospl(pModule, "get_grid_z", pArgs);
             Py_DECREF(pArgs);
             this->get_computing_timer().leave_subsection("goSPL: Create Grid");
 
@@ -394,7 +441,7 @@ namespace aspect
           PyObject *pArgs  = PyTuple_Pack(2, pDict_solution, pDict_auxiliary);
 
           this->get_computing_timer().enter_subsection("goSPL: update");
-          PyObject *pValue = PythonHelper::call_python_function(pModule, "update_until", pArgs);
+          PyObject *pValue = call_gospl(pModule, "update_until", pArgs);
           this->get_computing_timer().leave_subsection("goSPL: update");
 
           // Remove these python objects from memory.
@@ -564,7 +611,7 @@ namespace aspect
         {
           PyObject *pArgs  = PyTuple_Pack(1, PyLong_FromLong(dim));
           this->get_computing_timer().enter_subsection("goSPL: Run initial_topography");
-          PyObject *pValue = PythonHelper::call_python_function(pModule, "get_initial_topography", pArgs);
+          PyObject *pValue = call_gospl(pModule, "get_initial_topography", pArgs);
           this->get_computing_timer().leave_subsection("goSPL: Run initial_topography");
           Py_DECREF(pArgs);
           ArrayView<double> data = PythonHelper::numpy_to_array_view(pValue);
@@ -640,7 +687,7 @@ namespace aspect
                                          pDict
                                         );
           Py_DECREF(pDict);
-          PyObject *pValue = PythonHelper::call_python_function(pModule, "checkpoint_model_grid", pArgs);
+          PyObject *pValue = call_gospl(pModule, "checkpoint_model_grid", pArgs);
           Py_DECREF(pArgs);
           Py_DECREF(pValue);
           status_strings["goSPL Checkpoint ID"] = std::to_string(checkpoint_id);
@@ -675,7 +722,7 @@ namespace aspect
                                          pDict
                                         );
           Py_DECREF(pDict);
-          PyObject *pValue = PythonHelper::call_python_function(pModule, "load_model_grid", pArgs);
+          PyObject *pValue = call_gospl(pModule, "load_model_grid", pArgs);
           Py_DECREF(pArgs);
           Py_DECREF(pValue);
         }
