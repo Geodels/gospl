@@ -494,12 +494,14 @@ goes in ``$HOME/coupling``; ``<project>`` is your NCI project code.
 
    .. code-block:: bash
 
-       cd examples/shell_3d
-       qsub -v ASPECT=$HOME/coupling/aspect/build/aspect-release,GOSPL_VENV=$HOME/gospl-env/bin/activate run_gadi.pbs
+       cd <gospl source>/contrib/aspect/examples/shell_3d   # the plugin is two folders up
+       python make_mesh.py                                   # once, on a login node
+       qsub -v GOSPL_VENV=$HOME/gospl-env/bin/activate run_gadi.pbs
+       # a copy of the example elsewhere: add ,GOSPL_PLUGIN=<gospl source>/contrib/aspect/libgospl.so
 
    The job loads the same modules, activates the environment (ASPECT's
    embedded Python finds goSPL through ``VIRTUAL_ENV``), builds the goSPL
-   mesh if needed and runs ``mpirun -np $PBS_NCPUS aspect shell_3d.prm``: 96
+   mesh if needed and checks the plugin, writes ``shell_3d.run.prm`` (``shell_3d.prm`` with the plugin's path) and runs ``mpirun -np $PBS_NCPUS aspect shell_3d.run.prm``: 96
    ASPECT ranks, goSPL on the first 4 (``MPI ranks for goSPL``). ASPECT
    writes to ``output-shell-3d/`` (its checkpoints, and goSPL's in
    ``output-shell-3d/gospl_checkpoints/``), goSPL to ``gospl_globe/``. To

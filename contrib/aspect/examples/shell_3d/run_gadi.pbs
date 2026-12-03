@@ -5,7 +5,9 @@
 #   python make_mesh.py               # once, on a login node
 #   qsub -v GOSPL_VENV=$HOME/<your env>/bin/activate run_gadi.pbs
 #
-# (ASPECT=... and DEALII_ENV=... override the default ASPECT and deal.II paths.)
+# Submit from this folder in the goSPL source tree (the plugin is found two
+# folders up), or set GOSPL_PLUGIN. ASPECT=... and DEALII_ENV=... override the
+# default ASPECT and deal.II paths.
 #
 # ASPECT built with ASPECT_WITH_PYTHON=ON against the goSPL venv's Python, and
 # libgospl.release.so built in contrib/aspect (contrib/aspect/README.md, "Building and
@@ -42,10 +44,24 @@ source "${DEALII_ENV:-$HOME/coupling/dealii-candi/configuration/enable.sh}"
 source "${GOSPL_VENV:-$HOME/gospl-env/bin/activate}"
 ASPECT="${ASPECT:-$HOME/coupling/aspect/build/aspect-release}"
 
-# goSPL's global mesh (once)
+# The goSPL plugin: by default where it is built, two folders up from this
+# example in the goSPL source tree (submit from that folder). To run a copy
+# of the example elsewhere (e.g. /scratch), give its absolute path:
+#   qsub -v GOSPL_VENV=...,GOSPL_PLUGIN=<gospl source>/contrib/aspect/libgospl.so run_gadi.pbs
+PLUGIN="${GOSPL_PLUGIN:-../../libgospl.so}"
+if [ ! -f "${PLUGIN%.so}.release.so" ]; then
+    echo "goSPL plugin not found: ${PLUGIN%.so}.release.so (from $(pwd))." >&2
+    echo "Submit from contrib/aspect/examples/shell_3d of the goSPL source, or set GOSPL_PLUGIN." >&2
+    exit 1
+fi
+# the parameter file of this run, with the plugin's path
+sed "s#^set Additional shared libraries .*#set Additional shared libraries            = ${PLUGIN}#" \
+    shell_3d.prm > shell_3d.run.prm
+
+# goSPL's global mesh (once; better on a login node beforehand)
 [ -f globe_mesh.npz ] || python3 make_mesh.py
 
 # 96 ASPECT ranks; goSPL runs on the first 4 of them (MPI ranks for goSPL)
-mpirun -np "$PBS_NCPUS" "$ASPECT" shell_3d.prm
+mpirun -np "$PBS_NCPUS" "$ASPECT" shell_3d.run.prm
 
 deactivate
