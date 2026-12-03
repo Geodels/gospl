@@ -512,3 +512,68 @@ A.finalize()
     d = np.load(tmp_path / "res.npz")
     assert d["d"].max() > 1000.0 and d["d"].min() < -1000.0      # plumes up, downwellings down
     assert d["fac"].min() >= 1.0 and d["fac"].max() > 2.5          # the hook set the erodibility
+
+
+_PLUGIN_START = r'''
+import sys, re, traceback
+from mpi4py import MPI
+world = MPI.COMM_WORLD
+def _abort(*exc):                     # an error on one rank must not hang the others
+    traceback.print_exception(*exc)
+    sys.stdout.flush(); sys.stderr.flush()
+    world.Abort(1)
+sys.excepthook = _abort
+n_gospl = int(sys.argv[1])
+runs = world.Get_rank() < n_gospl
+sub = world.Split(1 if runs else 0, world.Get_rank())
+if runs:
+    # the plugin's start-up (contrib/aspect/gospl.cc, initialize()): this
+    # Python code from gospl.cc, then the import of the script, then
+    # initialize(); the other ranks never import goSPL
+    src = open(sys.argv[2]).read()
+    code = re.search(r'petsc_init =\s*((?:"[^"]*"\s*)+)\+ std::to_string', src).group(1)
+    code = "".join(re.findall(r'"([^"]*)"', code)).encode().decode("unicode_escape")
+    exec(code + "%d))\n" % MPI.Comm.py2f(sub))
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("gospl_surface", "gospl_surface.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    mod.initialize(None if n_gospl == 1 else MPI.Comm.py2f(sub))
+    mod.set_mesh_information(None)              # builds the goSPL model
+    import gospl
+    assert gospl.COMM.Get_size() == n_gospl
+    mod.finalize()
+else:
+    assert "gospl" not in sys.modules
+world.Barrier()
+if world.Get_rank() == 0:
+    open("done", "w").write("ok")
+'''
+
+
+@pytest.mark.mpi
+@pytest.mark.parametrize("n_gospl", [1, 2])
+def test_plugin_start_on_part_of_the_ranks(tmp_path, n_gospl):
+    """
+    Protects: contrib/aspect/gospl.cc initialises petsc4py on goSPL's ranks
+    before importing the script. On Gadi (deal.II without PETSc, 4 ASPECT
+    ranks, 1 goSPL rank) the run hung at "importing 'gospl_surface'": the
+    import of `gospl` called petsc4py.init() on MPI_COMM_WORLD, a collective
+    call made by the goSPL ranks only. The mock ASPECT could not show it (it
+    lives in the gospl package, so every rank had initialised PETSc). Here 3
+    ranks run the plugin's start-up, with goSPL on the first 1 or 2 and the
+    others never importing goSPL, using the Python code of gospl.cc itself.
+    """
+    from _helpers import MPI_TIMEOUT, mpi_child_env
+
+    if shutil.which("mpirun") is None:
+        pytest.skip("mpirun not on PATH")
+    for f in ("minimal.yml", "mesh.npz"):
+        shutil.copy(FIX / f, tmp_path / f)
+    _script(tmp_path, "gospl_surface", input="minimal.yml")
+    (tmp_path / "start.py").write_text(_PLUGIN_START)
+    cc = Path(__file__).resolve().parents[1] / "contrib" / "aspect" / "gospl.cc"
+    r = subprocess.run(["mpirun", "-n", "3", sys.executable, "start.py", str(n_gospl), str(cc)],
+                       cwd=tmp_path, env=mpi_child_env(), capture_output=True, text=True,
+                       timeout=MPI_TIMEOUT)
+    assert r.returncode == 0 and (tmp_path / "done").exists(), r.stdout[-3000:] + r.stderr[-3000:]

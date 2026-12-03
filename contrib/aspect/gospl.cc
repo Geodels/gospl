@@ -113,6 +113,29 @@ namespace aspect
           PyRun_SimpleString("sys.path.append(\".\")");
           PyRun_SimpleString(("sys.path.append(\"" + script_path + "\")").c_str());
 
+          // Initialise PETSc on goSPL's ranks only, BEFORE the script imports
+          // goSPL. Importing `gospl` calls petsc4py.init(), which otherwise
+          // initialises PETSc on MPI_COMM_WORLD: a collective call that only
+          // the goSPL ranks make, so the run hangs at the import whenever
+          // ASPECT has more ranks than goSPL (deal.II built without PETSc).
+          // With PETSc initialised here on the sub-communicator, goSPL's call
+          // is a no-op and the sub-communicator is its world. When deal.II
+          // already initialised PETSc on all ranks, this does nothing and
+          // `initialize()` below sets goSPL's communicator (gospl.set_comm).
+          {
+            const std::string petsc_init =
+              "import sys\n"
+              "if not getattr(sys, 'argv', None):\n"
+              "    sys.argv = ['aspect']\n"
+              "from mpi4py import MPI\n"
+              "import petsc4py\n"
+              "petsc4py.init(sys.argv[:1], comm=MPI.Comm.f2py("
+              + std::to_string(MPI_Comm_c2f(gospl_communicator)) + "))\n";
+            AssertThrow(PyRun_SimpleString(petsc_init.c_str()) == 0,
+                        ExcMessage("The goSPL plugin could not initialise petsc4py on goSPL's ranks "
+                                   "(are mpi4py and petsc4py installed in the Python environment?)."));
+          }
+
           // disable floating point exceptions in goSPL Python code during the module import
           // (the import crashes otherwise with some packages)
 #ifdef ASPECT_USE_FP_EXCEPTIONS

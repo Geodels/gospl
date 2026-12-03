@@ -450,6 +450,11 @@ goes in ``$HOME/coupling``; ``<project>`` is your NCI project code.
    $HOME/coupling/aspect/build/aspect-release rift_2d.prm``, a few ASPECT steps then
    stop it: goSPL prints its initialisation and ``gospl_rift/`` gets outputs.
 
+   If the run stops after ``importing 'gospl_surface' ...``, the plugin is
+   older than December 4, 2026 (it let goSPL initialise PETSc on all of
+   ASPECT's ranks, a call only goSPL's ranks make): update the goSPL source
+   and run ``make`` again in ``contrib/aspect``.
+
 6. **Run** the global example as a job (edit the project code in the
    script):
 
