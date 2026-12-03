@@ -294,45 +294,96 @@ Running on NCI Gadi
 
 .. warning::
 
-    An outline, not yet tried on Gadi: module versions and paths may need
-    adjusting (``module avail``).
+    The deal.II build (steps 1 and 2) follows a build made on Gadi; the later
+    steps are an outline, not yet tried there: module versions and paths may
+    need adjusting (``module avail``).
 
 The one constraint that matters is **one PETSc per process**. goSPL's
-petsc4py comes from Gadi's ``petsc/3.21.3`` module, so build deal.II
-**without PETSc** (Trilinos and p4est for ASPECT's solvers); otherwise deal.II
-must use that same PETSc module.
+petsc4py comes from Gadi's ``petsc/3.21.3`` module, so deal.II is built
+**without PETSc** (Trilinos and p4est for ASPECT's solvers). Everything below
+goes in ``$HOME/coupling``; ``<project>`` is your NCI project code.
 
-1. **goSPL's virtual environment**, as in :ref:`installHPC.branch`, with a
-   goSPL that has ``gospl.coupling`` and the plugin. Keep it activated for
-   the next steps: ASPECT is configured with this Python.
-
-   .. code-block:: bash
-
-       module load intel-mpi/2021.13.0 hdf5/1.12.1p petsc/3.21.3 \
-                   netcdf/4.9.2p intel-mkl/2023.2.0 python3/3.11.7
-       export PYTHONPATH=$PETSC_BASE/lib/mpich/Intel:$PYTHONPATH PYTHONNOUSERSITE=1
-       source ~/envi_gospl/bin/activate
-
-2. **deal.II** with `candi <https://github.com/dealii/candi>`_ (a few hours;
-   in ``/g/data/PRJ`` or ``$HOME``). ASPECT requires **deal.II 9.6.0 or newer
-   built with p4est, Trilinos and SUNDIALS** (its ``CMakeLists.txt``) and does
-   not need PETSc: keep ``p4est``, ``trilinos`` and ``sundials`` in the package
-   list of ``candi.cfg`` and remove ``petsc`` (and ``slepc``). Load a C++17
-   compiler and CMake first (a recent ``gcc`` and ``cmake`` module; ``module
-   avail gcc cmake``), and use Intel MPI's compiler wrappers:
+1. **An interactive job on a compute node** (the build takes a few hours; do
+   not run it on a login node), with the modules goSPL was installed with,
+   ``gcc`` for deal.II and ASPECT, and goSPL's virtual environment, installed
+   as in :ref:`installHPC.branch` with a goSPL that has ``gospl.coupling`` and
+   the plugin. Keep it activated for all the next steps: ASPECT is configured
+   with this Python.
 
    .. code-block:: bash
 
-       git clone https://github.com/dealii/candi.git && cd candi
-       CC=mpicc CXX=mpicxx FC=mpif90 ./candi.sh -j 8 --prefix=$HOME/dealii-candi
+       qsub -I -P <project> -q normal -l ncpus=8,mem=32GB,walltime=08:00:00,storage=gdata/<project>+scratch/<project>
 
-3. **ASPECT** with Python, against that deal.II and the venv's Python:
+       module load intel-mpi/2021.13.0 hdf5/1.12.1p petsc/3.21.3 netcdf/4.9.2p \
+                   intel-mkl/2023.2.0 python3/3.11.7 gcc/13.2.0
+       export PYTHONPATH="${PYTHONPATH:-}:/apps/petsc/3.21.3/lib/mpich/Intel"
+       export PYTHONNOUSERSITE=1
+       source ~/gospl-env/bin/activate      # your goSPL environment
+
+2. **deal.II** with `candi <https://github.com/dealii/candi>`_. ASPECT requires
+   **deal.II 9.6.0 or newer built with p4est, Trilinos and SUNDIALS** (its
+   ``CMakeLists.txt``) and does not need PETSc.
 
    .. code-block:: bash
 
+       mkdir -p $HOME/coupling && cd $HOME/coupling
+       git clone https://github.com/dealii/candi.git
+       cd candi
+
+   In ``candi.cfg``, comment out the PETSc and SLEPc packages:
+
+   .. code-block:: bash
+
+       #PACKAGES="${PACKAGES} once:petsc"
+       #PACKAGES="${PACKAGES} once:slepc"
+
+   and replace the MKL block with the following (MKL is given explicitly,
+   with its GNU interface layer, to Trilinos and deal.II; deal.II without
+   PETSc, in Release mode):
+
+   .. code-block:: bash
+
+       # Option {ON|OFF}: Do you want to use MKL?
+       MKL=OFF   # keep OFF: we pass MKL explicitly below with the GNU interface layer
+
+       MKL_LIBS="${MKLROOT}/lib/intel64/libmkl_gf_lp64.so;${MKLROOT}/lib/intel64/libmkl_sequential.so;${MKLROOT}/lib/intel64/libmkl_core.so;-lpthread;-lm;-ldl"
+
+       TRILINOS_CONFOPTS="\
+         -D TPL_BLAS_LIBRARIES:STRING='${MKL_LIBS}' \
+         -D TPL_LAPACK_LIBRARIES:STRING='${MKL_LIBS}' \
+         -D Trilinos_ENABLE_FLOAT:BOOL=OFF \
+         -D Tpetra_INST_FLOAT:BOOL=OFF \
+         -D Tpetra_INST_COMPLEX_FLOAT:BOOL=OFF"
+
+       DEAL_II_CONFOPTS="-D BLAS_LIBRARIES='${MKL_LIBS}' -D LAPACK_LIBRARIES='${MKL_LIBS}' -D DEAL_II_WITH_PETSC=OFF -D CMAKE_BUILD_TYPE=Release"
+
+       # OPTION {ON|OFF}: Remove build directory after successful installation
+       INSTANT_CLEAN_BUILD_AFTER_INSTALL=ON
+
+       # OPTION {ON|OFF}: Remove downloaded packed src after successful installation
+       INSTANT_CLEAN_SRC_AFTER_INSTALL=OFF
+
+       # OPTION {ON|OFF}: Remove unpack directory after successful installation
+       INSTANT_CLEAN_UNPACK_AFTER_INSTALL=ON
+
+   Then, from ``$HOME/coupling/candi``, build with Intel MPI's compiler
+   wrappers and the cluster platform file:
+
+   .. code-block:: bash
+
+       CC=mpicc CXX=mpicxx FC=mpif90 ./candi.sh \
+           --platform=./deal.II-toolchain/platforms/supported/linux_cluster.platform \
+           -j 8 --prefix=$HOME/coupling/dealii-candi
+
+3. **ASPECT** with Python, against that deal.II and the environment's Python
+   (same job, same modules):
+
+   .. code-block:: bash
+
+       cd $HOME/coupling
        git clone https://github.com/geodynamics/aspect.git
        mkdir aspect/build && cd aspect/build
-       cmake -D DEAL_II_DIR=$HOME/dealii-candi/deal.II-<version> \
+       cmake -D DEAL_II_DIR=$HOME/coupling/dealii-candi/deal.II-<version> \
              -D ASPECT_WITH_PYTHON=ON -D Python3_EXECUTABLE=$(which python3) ..
        make -j 8                         # ./aspect
 
@@ -341,13 +392,13 @@ must use that same PETSc module.
    .. code-block:: bash
 
        cd <gospl clone>/contrib/aspect
-       cmake -D Aspect_DIR=$HOME/aspect/build -D Python3_EXECUTABLE=$(which python3) .
+       cmake -D Aspect_DIR=$HOME/coupling/aspect/build -D Python3_EXECUTABLE=$(which python3) .
        make                              # libgospl.so
 
-5. **Check** on the login node with the 2-D rift (small): ``cd
+5. **Check** in the same interactive job with the 2-D rift (small): ``cd
    examples/rift_2d && python make_mesh.py && mpirun -n 4
-   $HOME/aspect/build/aspect rift_2d.prm``, a few ASPECT steps then stop it:
-   goSPL prints its initialisation and ``gospl_rift/`` gets outputs.
+   $HOME/coupling/aspect/build/aspect rift_2d.prm``, a few ASPECT steps then
+   stop it: goSPL prints its initialisation and ``gospl_rift/`` gets outputs.
 
 6. **Run** the global example as a job (edit the project code in the
    script):
@@ -355,13 +406,13 @@ must use that same PETSc module.
    .. code-block:: bash
 
        cd examples/shell_3d
-       qsub -v ASPECT=$HOME/aspect/build/aspect,GOSPL_VENV=$HOME/envi_gospl/bin/activate run_gadi.pbs
+       qsub -v ASPECT=$HOME/coupling/aspect/build/aspect,GOSPL_VENV=$HOME/gospl-env/bin/activate run_gadi.pbs
 
-   The job loads the same modules, activates the venv (ASPECT's embedded
-   Python finds goSPL through ``VIRTUAL_ENV``), builds the goSPL mesh if
-   needed and runs ``mpirun -np $PBS_NCPUS aspect shell_3d.prm``: 96 ASPECT
-   ranks, goSPL on the first 4 (``MPI ranks for goSPL``). ASPECT writes to
-   ``output-shell-3d/`` (its checkpoints, and goSPL's in
+   The job loads the same modules, activates the environment (ASPECT's
+   embedded Python finds goSPL through ``VIRTUAL_ENV``), builds the goSPL
+   mesh if needed and runs ``mpirun -np $PBS_NCPUS aspect shell_3d.prm``: 96
+   ASPECT ranks, goSPL on the first 4 (``MPI ranks for goSPL``). ASPECT
+   writes to ``output-shell-3d/`` (its checkpoints, and goSPL's in
    ``output-shell-3d/gospl_checkpoints/``), goSPL to ``gospl_globe/``. To
    restart, set ``set Resume computation = true`` in ``shell_3d.prm`` and
    submit again.
