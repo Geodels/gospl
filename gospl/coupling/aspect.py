@@ -72,6 +72,8 @@ Every function runs on the ranks ASPECT gives to goSPL (``MPI ranks for
 goSPL``), collectively.
 """
 
+import time
+
 import numpy as np
 
 YEAR = 60.0 * 60.0 * 24.0 * 365.2425
@@ -558,6 +560,18 @@ def update_until(solution, aux):
     """
     st = _model()
     m = st.model
+    clock = [time.time()]
+
+    def phase(name):
+        # verbose: each phase is announced when it starts, with the time of
+        # the previous one, so a hang or a slow phase shows where it is
+        if _cfg["verbose"] and st.comm.Get_rank() == 0:
+            now = time.time()
+            print("[gospl-aspect]   %s (previous phase %.2f s)" % (name, now - clock[0]),
+                  flush=True)
+            clock[0] = now
+
+    phase("setup")
     st.setup(int(aux.get("ASPECT dimension", st.dim or 3)))
     t = float(aux["ASPECT model time"]) / YEAR + float(_cfg["time_offset"])
     nstep = int(np.floor((t - m.tNow) / m.dt + 1.0e-6))
@@ -566,18 +580,26 @@ def update_until(solution, aux):
     t0 = m.tNow
     if nstep >= 1:
         if _cfg["fields_hook"] is not None:
+            phase("fields hook")
             _cfg["fields_hook"](m, st.fields(solution))
+        phase("rates at goSPL's nodes")
         up, hd = st.rates(solution)
         target = m.tNow
         for _ in range(nstep):
             target += m.dt
         if m.advscheme == 0:
-            m.setTectonics(upsub=st.whole(up), hdisp=st.whole(hd),
-                           duration=target - m.tNow, whole=True)
+            phase("whole-mesh rates")
+            upw, hdw = st.whole(up), st.whole(hd)
+            phase("setTectonics")
+            m.setTectonics(upsub=upw, hdisp=hdw, duration=target - m.tNow, whole=True)
+            del upw, hdw
         else:
+            phase("setTectonics")
             m.setTectonics(upsub=up, hdisp=hd)
+        phase("goSPL to %.6g yr" % target)
         m.advance(target)
         m.flushTectonics()
+    phase("change returned to ASPECT")
     dh = m.getField("elev") - h0
     vol = st.volume(dh[st.own])
     if _cfg["smoothing"]:
@@ -588,6 +610,7 @@ def update_until(solution, aux):
                        "steps": max(nstep, 0), "volume": vol,
                        "volume_returned": (st.volumeReturned(ret) if st.coarse
                                            else st.volume(out))})
+    phase("done")
     if _cfg["verbose"] and st.comm.Get_rank() == 0:
         print("[gospl-aspect] ASPECT t = %.6g yr: goSPL %.6g -> %.6g yr (%d steps), "
               "volume change %.6g m3" % (t, t0, m.tNow, max(nstep, 0), vol), flush=True)
