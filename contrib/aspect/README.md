@@ -31,8 +31,9 @@ Design and limits: `docs/DESIGN_ASPECT_COUPLING.md`; user guide: the page
 Written against ASPECT `main` at `4f97e0375d` (2026-11-27). Compiled and
 run on NCI Gadi in December 2026 with ASPECT 3.2.0-pre (`fb0a70cde`) and
 deal.II 9.8.0: `examples/rift_2d` on 4 ranks (goSPL on 1) ran its 1 Myr in
-43 s; `examples/rift_2d/plot_results.py` draws its results (figures in the user
-guide, *Coupling with ASPECT*). The 3-D shell example is not yet run. The
+43 s; `examples/shell_3d` on 96 ranks (goSPL on 4) ran its 2 Myr in 241 s
+(goSPL 11 % of the wall time). Each example's `plot_results.py` draws its
+results (figures in the user guide, *Coupling with ASPECT*). The
 goSPL side (`gospl.coupling.aspect`) is also tested through
 `gospl.coupling.mock_aspect`, which makes ASPECT's calls
 (`tests/test_aspect_adapter.py`, including this folder's examples).
@@ -169,6 +170,7 @@ model `mesh deformation`), as with the FastScape and Landlab plugins.
       cd examples/shell_3d
       python make_mesh.py               # globe_mesh.npz
       mpirun -n 96 aspect shell_3d.prm
+      python plot_results.py            # 3-D view, maps, history (pyvista, cartopy)
 
 Without ASPECT, the goSPL side of both examples runs through the mock
 (`tests/test_aspect_adapter.py::test_contrib_aspect_rift_example`,
@@ -180,9 +182,8 @@ Without ASPECT, the goSPL side of both examples runs through the mock
 
 ## Building and running on NCI Gadi
 
-Steps 1 to 5 follow the builds and the first coupled run made on Gadi
-(December 2026); **the 3-D shell job (step 6) is not yet tried there**.
-Module versions and paths may need adjusting (`module avail`). The one
+These steps follow the builds and the coupled runs made on Gadi in December
+2026. Module versions and paths may need adjusting (`module avail`). The one
 constraint that matters: one PETSc per process. goSPL's petsc4py comes from Gadi's `petsc/3.21.3` module, so
 deal.II is built **without PETSc** (Trilinos and p4est for ASPECT's solvers).
 Everything goes in `$HOME/coupling`; `<project>` is your NCI project code.

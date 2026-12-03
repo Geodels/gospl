@@ -74,9 +74,11 @@ erosion and deposition.
 
 .. note::
 
-    The plugin is written against ASPECT ``main`` of November 2026 and the
-    goSPL side is tested without ASPECT (see *Testing without ASPECT*); the
-    plugin itself has not been compiled and run with ASPECT yet.
+    The plugin is written against ASPECT ``main`` of November 2026. It was
+    compiled and run on NCI Gadi in December 2026 with ASPECT 3.2.0-pre and
+    deal.II 9.8.0: both examples, the 2-D rift and the 3-D spherical shell
+    (:ref:`results <aspect_rift_gadi>`). The goSPL side is also tested without
+    ASPECT (see *Testing without ASPECT*).
 
 Build
 ^^^^^
@@ -321,10 +323,9 @@ Running on NCI Gadi
 
 .. warning::
 
-    Steps 1 to 5 follow the builds and the first coupled run made on Gadi
-    (December 2026, :ref:`results below <aspect_rift_gadi>`); the 3-D shell
-    job (step 6) is not yet tried there. Module versions and paths may need
-    adjusting (``module avail``).
+    These steps follow the builds and the coupled runs made on Gadi in
+    December 2026 (:ref:`results below <aspect_rift_gadi>`). Module versions
+    and paths may need adjusting (``module avail``).
 
 The one constraint that matters is **one PETSc per process**. goSPL's
 petsc4py comes from Gadi's ``petsc/3.21.3`` module, so deal.II is built
@@ -562,18 +563,6 @@ the evaluation grid at the start and after the two initial mesh refinements).
    shoulders are eroded by up to 190 m, and sediment fills narrow belts in
    the rift.
 
-.. figure:: ../../images/aspect_rift_surface.png
-   :width: 100 %
-   :align: center
-
-   goSPL's strip at 300, 600 and 1000 kyr (the strip is stretched twice
-   across): elevation, rivers and coastline (sea level -200 m), and the
-   cumulative erosion and deposition at 1 Myr. The rivers of the shoulders
-   drain to the two ends of the strip (fixed outlets) and into the rift.
-   The deep erosion along the southern edge between 15 and 40 km is a river
-   trapped against the wall of this narrow strip, an effect of the 20 km
-   width, not of the coupling.
-
 .. figure:: ../../images/aspect_rift_budget.png
    :width: 100 %
    :align: center
@@ -588,6 +577,98 @@ the example folder:
 .. code-block:: bash
 
     python plot_results.py --aspect output-rift-2d --gospl gospl_rift --out figures
+
+.. _aspect_shell_gadi:
+
+The spherical-shell example on Gadi
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+``contrib/aspect/examples/shell_3d`` as it is in the repository (December
+2026): whole-mantle convection in ASPECT's 3-D spherical shell (3,481 to
+6,336 km, 49,152 cells, 1.67 million unknowns), driven by a 50 K, degree 3-4
+temperature anomaly, with goSPL on a global mesh (40,962 nodes, about 110 km)
+on its surface; ASPECT's strain rate is sent to goSPL and sets its
+erodibility (``fields_hook``). Same ASPECT and deal.II as above, matrix-based
+Stokes solver (``block AMG``, for the surface stabilization).
+
+**Run time.** 2 Myr in 27 ASPECT steps (the first of 1 kyr, then up to
+100 kyr; goSPL runs 100 steps of 20 kyr) took 241 s of wall time on 96 ranks
+of two Gadi nodes, goSPL on the first 4, and 32 GB of memory. From ASPECT's
+timers:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 60 20 20
+
+   * - Part of the run
+     - Wall time (s)
+     - Share
+   * - ASPECT: Stokes system (assembly, preconditioner, solve)
+     - 99
+     - 41 %
+   * - ASPECT: mesh deformation (without goSPL)
+     - 72
+     - 30 %
+   * - ASPECT: other (temperature, output, set-up)
+     - 23
+     - 10 %
+   * - Exchange between the codes (ASPECT's solution at goSPL's nodes)
+     - 20
+     - 8 %
+   * - goSPL (its grid, then 100 steps of about 0.16 s each)
+     - 27
+     - 11 %
+
+goSPL runs on 4 of the 96 ranks while ASPECT's other ranks wait, so its share
+of the wall time is set by the length of its steps: here 11 %. ASPECT's
+summary at the end of the run gives the same table (``log.txt``).
+
+.. figure:: ../../images/aspect_shell_3d_view.png
+   :width: 90 %
+   :align: center
+
+   The coupled model at 2 Myr, cut open: ASPECT's mantle temperature anomaly
+   (temperature minus its mean at the same depth) inside, with hot plumes
+   (red) and cold downwellings (blue), and goSPL's surface outside (elevation
+   exaggerated 40 times; ASPECT's top 250 km are left out so that goSPL's
+   surface is not hidden). The surface rises above the plumes and sinks above
+   the downwellings, and goSPL erodes and deposits on it.
+
+.. figure:: ../../images/aspect_shell_maps.png
+   :width: 100 %
+   :align: center
+
+   Global maps at 2 Myr. Top: goSPL's elevation (black: the coastline) and
+   its cumulative erosion and deposition: the uplifted regions are cut by
+   radial valleys (up to about 6 km of erosion) and ringed by deposition, the
+   sediment filling the margins of the sinking regions. Bottom: ASPECT's
+   surface topography, the same surface (ASPECT's surface points are
+   coarser), and its temperature anomaly at 1,000 km depth: the highs lie over
+   the plumes, the lows over the downwellings.
+
+.. figure:: ../../images/aspect_shell_history.png
+   :width: 100 %
+   :align: center
+
+   Left: lowest and highest points of the surface in ASPECT (lines, every
+   step) and goSPL (dots, every 200 kyr), and ASPECT's root-mean-square
+   velocity (dotted). In the first 20 kyr the initial topography of goSPL's
+   mesh, which nothing supports in this mantle-only model, relaxes (the
+   velocity drops tenfold); the dynamic topography of the convection then
+   grows to -6.4/+5.3 km. Right: volumes goSPL eroded and deposited; on a
+   closed sphere they balance.
+
+These figures are drawn from a run, with ASPECT's output folder and goSPL's
+in the example folder, by:
+
+.. code-block:: bash
+
+    python plot_results.py --aspect output-shell-3d --gospl gospl_globe --out figures
+
+which also prints the run time and the share of each code (it needs pyvista
+and cartopy). The example is a demonstration of the coupling: its mantle has
+no lithosphere and its initial topography is not compensated, so its
+amplitudes are not those of the Earth.
 
 Testing without ASPECT
 ^^^^^^^^^^^^^^^^^^^^^^
