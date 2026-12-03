@@ -1206,8 +1206,8 @@ class SEDMesh(object):
         """
         Tilt each lake's deposited surface very slightly toward its spill
         point so the next flow-routing step doesn't have to deal with large
-        flat areas. The tilt is mass-conservative per pit (mean removed) and
-        small enough (~1e-6 m/m) to be physically negligible.
+        flat areas. The tilt (~1e-6 m/m) is bounded by half of each node's
+        deposit and balanced per pit by area, so each pit keeps its volume.
 
         :arg delta: per-node deposit thickness from bottom-up fill
         :arg pit_select: boolean array (num_pits) selecting tilted pits
@@ -1235,36 +1235,43 @@ class SEDMesh(object):
         diff_xyz = self.lcoords - spill_xyz[pit_safe]
         dist = np.linalg.norm(diff_xyz, axis=1)
 
-        # Per-pit mean distance over selected nodes (MPI reduced)
-        # Build local per-pit sums and counts then reduce.
-        local_sum = np.zeros(num_pits, dtype=np.float64)
-        local_cnt = np.zeros(num_pits, dtype=np.float64)
+        # Per-pit area-weighted mean distance over selected owned nodes
+        # (MPI reduced).
         sel_local_owned = sel_node & (self.inIDs == 1)
-        if sel_local_owned.any():
-            ids = self.pitIDs[sel_local_owned]
-            grp = npi.group_by(ids)
-            up, sums = grp.sum(dist[sel_local_owned])
-            _, cnts = grp.sum(np.ones_like(dist[sel_local_owned]))
-            local_sum[up] = sums
-            local_cnt[up] = cnts
+        ids = self.pitIDs[sel_local_owned]
+        a = self.larea[sel_local_owned]
+        local_sum = np.bincount(ids, weights=a * dist[sel_local_owned],
+                                minlength=num_pits)
+        local_area = np.bincount(ids, weights=a, minlength=num_pits)
         COMM.Allreduce(MPI.IN_PLACE, local_sum, op=MPI.SUM)
-        COMM.Allreduce(MPI.IN_PLACE, local_cnt, op=MPI.SUM)
-        with np.errstate(divide="ignore", invalid="ignore"):
-            mean_dist = np.where(
-                local_cnt > 0, local_sum / np.maximum(local_cnt, 1.0), 0.0
-            )
+        COMM.Allreduce(MPI.IN_PLACE, local_area, op=MPI.SUM)
+        mean_dist = np.divide(local_sum, local_area, out=np.zeros(num_pits),
+                              where=local_area > 0)
 
         # Slope coefficient: ~1e-6 m/m. Lake surface is higher far from the
         # spill, lower near it -- gentle gradient pointing toward outlet.
+        # The tilt is bounded by half the node's deposit, so it never removes
+        # more than the node received; on a depression thousands of km wide
+        # 1e-6 x distance reaches metres against a centimetre deposit, and
+        # clipping the negative side created volume (2026-12-04).
         slope_coeff = 1.0e-6
         tilt = slope_coeff * (dist - mean_dist[pit_safe])
         tilt[~sel_node] = 0.0
+        tilt = np.clip(tilt, -0.5 * delta, 0.5 * delta)
 
-        # Final delta with tilt; clip negatives in case tilt would push the
-        # surface below bedrock (shouldn't happen with such a small slope).
-        tilted = delta + tilt
-        tilted[tilted < 0] = 0.0
-        return tilted
+        # Balance the tilt per pit: scale down whichever side (raised or
+        # lowered volume) is larger, so the pit's volume is unchanged and the
+        # bounds above still hold.
+        pos = np.bincount(ids, weights=a * np.maximum(tilt[sel_local_owned], 0.0),
+                          minlength=num_pits)
+        neg = np.bincount(ids, weights=a * np.maximum(-tilt[sel_local_owned], 0.0),
+                          minlength=num_pits)
+        COMM.Allreduce(MPI.IN_PLACE, pos, op=MPI.SUM)
+        COMM.Allreduce(MPI.IN_PLACE, neg, op=MPI.SUM)
+        fpos = np.divide(neg, pos, out=np.ones(num_pits), where=pos > neg)
+        fneg = np.divide(pos, neg, out=np.ones(num_pits), where=neg > pos)
+        tilt = np.where(tilt > 0.0, tilt * fpos[pit_safe], tilt * fneg[pit_safe])
+        return delta + tilt
 
     def _identifyPitInlets(self):
         """

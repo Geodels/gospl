@@ -102,7 +102,7 @@ When a depression is small or shallow (volume below ``nlPitVolume`` *or* depth b
 
    \mathrm{\delta_i = \max(0,\; \min(\eta^t,\; \eta^f_i) - \eta_i)}
 
-A barely-perceptible (~:math:`\mathrm{10^{-6}}` m/m) tilt toward the spill point is then added so the next flow-routing step does not face a perfectly flat lake surface.
+A barely-perceptible (~:math:`\mathrm{10^{-6}}` m/m) tilt toward the spill point is then added so the next flow-routing step does not face a perfectly flat lake surface. The tilt is bounded by half of each node's deposit and balanced over the depression by area, so it moves no volume in or out of the depression (until 2026-12-04 it was clipped at zero after removing its mean, which added volume to depressions thousands of km wide with a thin deposit).
 
 **Path 2 — bathymetric pile + inlet bias (large and deep pits).**
 

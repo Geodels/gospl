@@ -1507,3 +1507,91 @@ def test_reuseflow_marine_input_counted_once(minimal_model):
         assert abs(sedFlux.sum() - 2.0 * m.dt) < 1e-9 * m.dt
     finally:
         m.destroy()
+
+
+def test_pit_micro_tilt_conserves_volume(tmp_path):
+    """
+    Protects: `SEDMesh._addPitMicroTilt` keeps each depression's deposited
+    volume.
+
+    Silent failure prevented: the tilt (1e-6 x distance to the spill point)
+    had its per-pit mean removed by node count and its negative side clipped
+    at zero. On a depression thousands of km wide the tilt reached metres
+    against a centimetre deposit, so most of the negative side was clipped
+    and the pit gained up to 140 times its deposit: a closed sphere under a
+    0.5 % uplift pattern gained 2 % more volume a step than the uplift
+    (fixed 2026-12-04, docs/dev/FIXED_BUGS.md).
+
+    Invariant: on a closed sphere (no sea) whose plain gets cm-scale
+    depressions from a patterned uplift, the volume change of a step is the
+    uplift volume, and the tilt was exercised.
+    """
+    import os
+
+    from scipy.spatial import ConvexHull
+
+    from gospl.model import Model
+    from gospl.sed.sedplex import SEDMesh
+
+    n, R = 3000, 6378137.0
+    k = np.arange(n) + 0.5
+    phi = np.arccos(1 - 2 * k / n)
+    th = np.pi * (1 + 5 ** 0.5) * k
+    v = R * np.c_[np.cos(th) * np.sin(phi), np.sin(th) * np.sin(phi), np.cos(phi)]
+    c = ConvexHull(v).simplices.astype(np.int32)
+    z = 500.0 + 2000.0 * np.exp(-(((v[:, 0] / R - 1.0) ** 2 + (v[:, 1] / R) ** 2
+                                   + (v[:, 2] / R) ** 2) / 0.05))
+    np.savez(tmp_path / "sph.npz", v=v, c=c, z=z)
+    (tmp_path / "sph.yml").write_text("""name: pit micro-tilt volume
+domain:
+    npdata: ['sph','v','c','z']
+    flowdir: 5
+time:
+    start: 0.
+    end: 5000.
+    tout: 5000.
+    dt: 2500.
+spl:
+    K: 1.e-6
+    d: 0.
+    m: 0.5
+sea:
+    position: -1000.
+climate:
+  - start: 0.
+    uniform: 1.
+output:
+    dir: 'out'
+""")
+    seen = []
+    orig = SEDMesh._addPitMicroTilt
+
+    def spy(self, delta, sel):
+        out = orig(self, delta, sel)
+        seen.append(float(np.abs(out - delta).max()))
+        return out
+
+    cwd = os.getcwd()
+    os.chdir(tmp_path)
+    SEDMesh._addPitMicroTilt = spy
+    model = None
+    try:
+        model = Model("sph.yml", verbose=False, showlog=False)
+        own = model.getOwnedNodes()
+        A = model.larea[own]
+        x = model.lcoords / np.linalg.norm(model.lcoords, axis=1)[:, None]
+        lon, lat = np.arctan2(x[:, 1], x[:, 0]), np.arcsin(x[:, 2])
+        up = 2.0e-3 * (1.0 + 0.005 * np.sin(3 * lon) * np.cos(2 * lat))
+        model.setTectonics(upsub=up)
+        for _ in range(2):
+            h0 = model.getField("elev")[own].copy()
+            model.advance(model.tNow + model.dt)
+            dv = (A * (model.getField("elev")[own] - h0)).sum()
+            uv = (A * up[own]).sum() * model.dt
+            assert abs(dv - uv) <= 1.0e-6 * uv, (dv, uv)   # 2e-2 before the fix
+    finally:
+        SEDMesh._addPitMicroTilt = orig
+        if model is not None:
+            model.destroy()
+        os.chdir(cwd)
+    assert seen and max(seen) > 0.0
