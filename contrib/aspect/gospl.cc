@@ -114,6 +114,26 @@ namespace aspect
             }
           Py_DECREF(pModule);
           pModule = nullptr;
+
+          // Finalize PETSc now, on goSPL's ranks, while MPI still runs:
+          // ASPECT finalizes MPI before Python, and petsc4py's exit handler
+          // would otherwise finalize PETSc after it ("Attempting to use an
+          // MPI routine ... after finalizing MPICH", exit status 1 on Gadi).
+          // Only when this plugin initialised PETSc (on goSPL's communicator,
+          // see initialize()): when deal.II did, on MPI_COMM_WORLD, deal.II
+          // finalizes it before MPI, on every rank.
+          {
+            FloatingPointTrapsOff traps_off;
+            if (PyRun_SimpleString("try:\n"
+                                   "    from mpi4py import MPI as _M\n"
+                                   "    from petsc4py import PETSc as _P\n"
+                                   "    if (_P.Sys.isInitialized() and not _P.Sys.isFinalized()\n"
+                                   "            and _M.Comm.Compare(_P.COMM_WORLD.tompi4py(), _M.COMM_WORLD) != _M.IDENT):\n"
+                                   "        _P._finalize()\n"
+                                   "except Exception as _e:\n"
+                                   "    print('goSPL plugin: PETSc finalize failed:', _e)\n") != 0)
+              PyErr_Print();
+          }
         }
       if (gospl_communicator != MPI_COMM_NULL)
         MPI_Comm_free(&gospl_communicator);
@@ -594,6 +614,17 @@ namespace aspect
       (void) variable_data;
       (void) variable_names;
 #endif
+    }
+
+
+
+    template <int dim>
+    bool
+    GoSPL<dim>::needs_surface_stabilization () const
+    {
+      // see the declaration: ASPECT's free-surface stabilization on goSPL's
+      // boundary, as for FastScape (the landlab plugin did not ask for it)
+      return true;
     }
 
 

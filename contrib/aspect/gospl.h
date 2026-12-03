@@ -65,6 +65,16 @@ namespace aspect
         void update() override;
 
         /**
+         * goSPL moves the surface with ASPECT's velocity over a whole time
+         * step (an explicit free surface): ask ASPECT to apply its free-surface
+         * stabilization on this boundary (Kaus et al. 2010, `Free surface
+         * stabilization theta`), as the FastScape plugin does. Without it a
+         * time step longer than the relaxation time of the topography makes
+         * the surface oscillate (the "drunken sailor" instability).
+         */
+        bool needs_surface_stabilization () const override;
+
+        /**
          * Provide values for compositional fields at the boundary.
          */
         virtual

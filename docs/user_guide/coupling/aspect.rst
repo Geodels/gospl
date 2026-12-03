@@ -254,6 +254,19 @@ velocity, of relative size ``dt / dt_ASPECT``, at the cost of rebuilding
 goSPL's cached operators at every step; with ``dt`` a fifth of ASPECT's step
 or less the gain is small (design note, section 2.3).
 
+**Surface stabilization.** goSPL moves ASPECT's surface by the uplift of ASPECT's
+velocity over a whole step: an explicit free surface. When ASPECT's step is
+longer than the time the topography takes to relax (the viscosity divided by
+the density, gravity and wavelength: about 10 kyr for 10\ :sup:`22` Pa s over
+1,000 km), the surface overshoots and swings from step to step (the "drunken
+sailor" instability). The plugin asks ASPECT to apply its free-surface
+stabilization on goSPL's boundary (Kaus et al., 2010), as the FastScape plugin
+does: ``set Free surface stabilization theta`` in ``subsection Mesh
+deformation`` (default 0.5). Until December 2026 it did not (inherited from the
+landlab plugin), and the first run of ``shell_3d`` on Gadi swung between
+about +/-20 and +/-80 km. If the surface still oscillates, lower ``Maximum time
+step``.
+
 Restart
 ^^^^^^^
 

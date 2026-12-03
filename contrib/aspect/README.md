@@ -98,6 +98,12 @@ Time: ASPECT passes its model time; goSPL runs the whole steps of its own
 `dt` a few times smaller than ASPECT's steps and cap them (`Maximum time
 step`).
 
+Stability: the plugin asks ASPECT to apply its free-surface stabilization on
+goSPL's boundary (`Free surface stabilization theta` in `subsection Mesh
+deformation`, default 0.5), as the FastScape plugin does; without it, ASPECT
+steps longer than the relaxation time of the topography make the surface
+swing from step to step. If it still oscillates, lower `Maximum time step`.
+
 Restart: at each ASPECT checkpoint goSPL writes its state in
 `<output>/gospl_checkpoints/<id>/`; an ASPECT restart continues goSPL from
 it (the number of goSPL ranks may change).
