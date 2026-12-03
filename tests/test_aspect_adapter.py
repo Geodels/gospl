@@ -355,6 +355,33 @@ def test_sphere_coupling(tmp_path, smoothing):
         np.testing.assert_allclose(ret[moved], vol[moved], rtol=1e-8)
 
 
+def test_relative_coupling_spinup(tmp_path):
+    """`configure(relative=True, spinup=5000)`: ASPECT's surface starts
+    undeformed (goSPL keeps its relief), moves with ASPECT's own vertical
+    velocity until 5 kyr, including the part of the step that crosses it
+    (4.8 -> 7.1 kyr: 200 yr), with goSPL frozen; goSPL's clock then starts and
+    its run equals goSPL alone over 5 kyr with the same rates."""
+    _sphere(tmp_path)
+    s = _script(tmp_path, "gospl_surface", input="sph.yml", outer_radius=6371.0e3,
+                relative=True, spinup=5000.0)
+    c = _child(tmp_path, 1, dict(case="sphere", mode="coupled", script=s, times=TIMES,
+                                 n_ranks=1, out="c.npz"))
+    assert np.abs(c["initial"]).max() == 0.0
+    assert list(c["steps"]) == [0, 0, 0, 0, 2]
+    # ASPECT's surface during the spin-up: the radial velocity VR over the
+    # elapsed spin-up time (the uplift is uniform), goSPL's relief untouched
+    disp = c["disp_steps"]
+    for k, free in ((1, 1700.0), (2, 4800.0), (3, 5000.0)):
+        np.testing.assert_allclose(disp[k], 2.0e-3 * free, rtol=1e-10)
+        np.testing.assert_array_equal(c["z_steps"][k], c["z_steps"][0])
+    r = _child(tmp_path, 1, dict(case="sphere", mode="alone", yml="sph.yml",
+                                 t_end=5000.0, out="r.npz"))
+    assert np.array_equal(c["z"], r["z"])
+    # after the spin-up ASPECT's surface follows goSPL's change
+    dz = c["z"] - c["z_steps"][0]
+    assert np.abs(dz).max() > 1.0
+
+
 def test_adapter_checks(tmp_path):
     """Clear errors: no input configured; flexure on; a global mesh without
     ASPECT's radius; unknown option."""

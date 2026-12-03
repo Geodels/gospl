@@ -179,7 +179,16 @@ and the ASPECT parameter file selects the plugin:
        from the full exchange (589 points for 3,000 nodes, a rigid rotation
        and radial uplift, erosion off)
    * - ``time_offset``
-     - goSPL time minus ASPECT time (years)
+     - goSPL time minus ASPECT time (years), after the spin-up
+   * - ``relative``
+     - ``True``: ASPECT's initial surface is its undeformed top, not goSPL's
+       elevation, and only changes are exchanged (default ``False``); see
+       *Relief that ASPECT does not support*
+   * - ``spinup``
+     - ASPECT time (years, default 0) until which goSPL is frozen and
+       ASPECT's surface moves with ASPECT's own vertical velocity (a free
+       surface); goSPL time = ASPECT time - ``spinup`` + ``time_offset``.
+       Meant for ``relative=True``
    * - ``verbose``
      - goSPL's verbose output and a line per coupling step
    * - ``fields_hook``
@@ -192,7 +201,8 @@ and the ASPECT parameter file selects the plugin:
   ASPECT's profile (the profile's velocity at every node; the change averaged
   across the strip).
 - **Topography**: goSPL is the master: ASPECT's initial surface is goSPL's
-  initial elevation minus ``datum``.
+  initial elevation minus ``datum`` (with ``relative=True``, ASPECT's
+  undeformed top).
 - **Load**: goSPL's flexure must be off; ASPECT carries the load.
 - **Horizontal motion** needs ``advect`` in the goSPL input (``interp`` with
   ``interp_remap`` on a sphere).
@@ -227,6 +237,40 @@ the fields on goSPL's local nodes:
 ``model.sedfacVal`` multiplies goSPL's erodibility ``K`` node by node (leave
 the ``sedfactor`` block out of the goSPL input: its maps would replace it at
 every step). A rock-type compositional field can set it the same way.
+
+Relief that ASPECT does not support
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+goSPL's elevation becomes ASPECT's surface. If ASPECT's density structure
+does not hold that relief up (today's topography in a mantle model without
+the crust and the lithosphere that support it), ASPECT relaxes it at metres
+per year, goSPL takes that motion as uplift and subsidence, and the coupled
+surface soon swings out of control (a present-day global test reached
+-25 / +26 km after two goSPL steps, December 2026). Either build the support
+into ASPECT (crustal thickness and density, a lithosphere from seafloor ages)
+or exchange only changes:
+
+.. code-block:: python
+
+    configure(input="gospl.yml", outer_radius=6371.0e3,
+              relative=True,      # ASPECT starts from its undeformed top
+              spinup=1.0e5)       # ASPECT alone for 100 kyr, goSPL frozen
+
+- With ``relative=True`` ASPECT's surface starts undeformed and is, at every
+  step, the change of goSPL's elevation since the start, while goSPL keeps
+  the real relief for its surface processes. ASPECT sees the load of the
+  erosion and deposition and returns the motion it causes, but not the
+  stresses of the relief itself.
+- A flat surface is not in balance with the mantle below either: the dynamic
+  topography grows on it over the relaxation time of the surface (about
+  10 kyr per 10\ :sup:`21` Pa s over 1,000 km). goSPL would take that
+  growth as uplift, although today's relief already contains the dynamic
+  topography. ``spinup`` runs ASPECT alone first: until that ASPECT time
+  goSPL is frozen and ASPECT's surface moves with ASPECT's own vertical
+  velocity (an explicit free surface, stabilized like goSPL's); goSPL's
+  clock then starts at its ``start`` time. Choose it a few relaxation times
+  long, and check in ASPECT's ``Topography`` statistics that the surface has
+  stopped changing quickly by then.
 
 Time steps
 ^^^^^^^^^^

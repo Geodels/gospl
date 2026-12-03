@@ -134,7 +134,16 @@ area-weighted mean change of the nodes nearest to each point.
     radii differ: 6378137 m in goSPL, 6371 km in ASPECT's default shell).
 - `get_initial_topography`: goSPL's elevation minus a datum (`datum`, the
   goSPL elevation of ASPECT's undeformed top, usually 0 = sea level). goSPL
-  is the master of the topography, as in both ASPECT plugins.
+  is the master of the topography, as in both ASPECT plugins. With
+  `relative=True` (2026-12) it is 0: ASPECT starts from its undeformed top
+  and its surface is the change of goSPL's. This is for a relief ASPECT's density
+  structure does not support (today's Earth without its crust and
+  lithosphere): given to ASPECT, it relaxed at m/yr and the coupled
+  present-day test went unstable after two steps (surface at -25 / +26 km).
+  `spinup` (ASPECT years) freezes goSPL at the start and moves ASPECT's
+  surface with ASPECT's own vertical velocity (a free surface), so its
+  dynamic topography settles before goSPL takes it as uplift; goSPL's clock
+  then starts (`t = time / year - spinup + time_offset`).
 - Checks: goSPL flexure must be off (ASPECT carries the load; on both it is
   counted twice); the goSPL mesh must cover ASPECT's surface (box) or be
   global (shell); horizontal motion needs `advect` in the goSPL input
@@ -169,8 +178,8 @@ of the step it computes, `aux["ASPECT model time"]`, s) and its step size;
 goSPL never changes ASPECT's step.
 
 **What is implemented, (a) whole goSPL steps with the remainder carried.**
-`update_until` converts ASPECT's time to goSPL's clock (`t = time / year +
-time_offset`, `year` = 365.2425 days), runs the whole goSPL steps that fit
+`update_until` converts ASPECT's time to goSPL's clock (`t = time / year -
+spinup + time_offset`, `year` = 365.2425 days), runs the whole goSPL steps that fit
 before it, `n = floor((t - tNow) / dt)` (`advance` to `tNow + n dt`, stopping
 at goSPL's end time), with ASPECT's surface velocity of this call as the
 uplift and horizontal rates of all `n` steps, and returns the change over

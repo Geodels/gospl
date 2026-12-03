@@ -36,13 +36,23 @@ Conventions:
 
 - goSPL is the master of the topography: ASPECT's initial surface is goSPL's
   initial elevation minus ``datum`` (the goSPL elevation of ASPECT's
-  undeformed top, default 0).
+  undeformed top, default 0). With ``relative=True`` ASPECT's initial surface
+  is its undeformed top instead, and only changes are exchanged: for a
+  topography ASPECT's density structure does not support (today's relief
+  without its crust and lithosphere), ASPECT's surface is then the change of
+  goSPL's.
+- ``spinup`` (years of ASPECT time): until then goSPL is frozen and ASPECT's
+  surface moves with ASPECT's own vertical velocity (a free surface), so that
+  its dynamic topography settles before goSPL starts; goSPL's clock then
+  starts (goSPL time = ASPECT time - ``spinup`` + ``time_offset``). Meant for
+  ``relative=True``: otherwise ASPECT's surface leaves goSPL's elevation
+  during the spin-up.
 - Velocities: ASPECT's are in m/s (``YEAR`` = 365.2425 days, ASPECT's
   ``year_in_seconds``). The vertical (box) or radial (shell) component is
   goSPL's uplift ``upsub``, the rest its horizontal rate ``hdisp``; on a
   shell the horizontal rate is scaled by ``R_gospl / R_aspect`` (the same
   angular velocity on goSPL's sphere).
-- Time: goSPL time = ASPECT time (in years) + ``time_offset``. Each call runs
+- Time: goSPL time = ASPECT time (in years) - ``spinup`` + ``time_offset``. Each call runs
   the whole goSPL steps that fit before ASPECT's time and leaves the rest to
   the next call (the returned change lags by less than one goSPL step);
   choose goSPL's ``dt`` a few times smaller than ASPECT's steps.
@@ -85,7 +95,8 @@ __all__ = ["configure", "initialize", "set_mesh_information", "get_grid_x",
 
 _DEFAULTS = dict(input=None, datum=0.0, xy_offset=(0.0, 0.0), outer_radius=None,
                  smoothing=None, exchange=None, time_offset=0.0, profile_axis="x",
-                 profile_spacing=None, verbose=False, fields_hook=None)
+                 profile_spacing=None, verbose=False, fields_hook=None, relative=False,
+                 spinup=0.0)
 _cfg = dict(_DEFAULTS)
 _st = None
 
@@ -107,7 +118,14 @@ def configure(**options):
         (about ASPECT's surface cell size), goSPL interpolates its velocity
         and fields to its nodes (linearly, in the triangles of the points), and returns at each point the area-weighted mean change of
         the goSPL nodes nearest to it (the returned volume is goSPL's)
-    :arg time_offset: goSPL time minus ASPECT time (years)
+    :arg time_offset: goSPL time minus ASPECT time (years), after the spin-up
+    :arg relative: ASPECT's initial surface is its undeformed top, not goSPL's
+        elevation: only changes are exchanged (a topography ASPECT does not
+        support isostatically, e.g. today's relief without its crust)
+    :arg spinup: ASPECT time (years) until which goSPL is frozen and ASPECT's
+        surface moves with ASPECT's vertical velocity (a free surface), to
+        let its dynamic topography settle; goSPL time = ASPECT time - spinup
+        + time_offset. Meant for ``relative=True``
     :arg profile_axis: 2-D box: goSPL axis along ASPECT's profile, x or y
     :arg profile_spacing: 2-D box: spacing of the profile points (m;
         default the mean goSPL node spacing)
@@ -541,10 +559,12 @@ def get_grid_z(dim):
 
 def get_initial_topography(dim):
     """Initial topography (m) at this rank's evaluation points: goSPL's
-    elevation minus ``datum``."""
+    elevation minus ``datum``, or 0 with ``relative``."""
     st = _model()
     st.setup(dim)
     z = st.model.getField("elev")[st.own] - float(_cfg["datum"])
+    if _cfg["relative"]:
+        z = np.zeros_like(z)
     return st.toAspect(z)
 
 
@@ -573,17 +593,28 @@ def update_until(solution, aux):
 
     phase("setup")
     st.setup(int(aux.get("ASPECT dimension", st.dim or 3)))
-    t = float(aux["ASPECT model time"]) / YEAR + float(_cfg["time_offset"])
+    t_aspect = float(aux["ASPECT model time"]) / YEAR
+    spinup = float(_cfg["spinup"])
+    t = t_aspect - spinup + float(_cfg["time_offset"])
+    # spin-up: the part of this ASPECT step before `spinup` moves ASPECT's
+    # surface with its own vertical velocity, goSPL frozen
+    step = float(aux.get("ASPECT timestep size", 0.0)) / YEAR
+    free = min(max(spinup - (t_aspect - step), 0.0), step)
     nstep = int(np.floor((t - m.tNow) / m.dt + 1.0e-6))
     nstep = min(nstep, int(np.floor((m.tEnd - m.tNow) / m.dt + 1.0e-6)))
     h0 = m.getField("elev")
     t0 = m.tNow
+    up = hd = None
+    if free > 0.0:
+        phase("spin-up: ASPECT's free surface over %.6g yr" % free)
+        up, hd = st.rates(solution)
     if nstep >= 1:
         if _cfg["fields_hook"] is not None:
             phase("fields hook")
             _cfg["fields_hook"](m, st.fields(solution))
         phase("rates at goSPL's nodes")
-        up, hd = st.rates(solution)
+        if up is None:
+            up, hd = st.rates(solution)
         target = m.tNow
         for _ in range(nstep):
             target += m.dt
@@ -601,19 +632,23 @@ def update_until(solution, aux):
         m.flushTectonics()
     phase("change returned to ASPECT")
     dh = m.getField("elev") - h0
+    if free > 0.0:
+        dh = dh + up * free
     vol = st.volume(dh[st.own])
     if _cfg["smoothing"]:
         dh = st.smooth(dh)
     out = dh[st.own]
     ret = st.toAspect(out)
-    st.history.append({"aspect_time": t, "gospl_from": t0, "gospl_to": m.tNow,
+    st.history.append({"aspect_time": t_aspect, "spinup": free, "gospl_from": t0, "gospl_to": m.tNow,
                        "steps": max(nstep, 0), "volume": vol,
                        "volume_returned": (st.volumeReturned(ret) if st.coarse
                                            else st.volume(out))})
     phase("done")
     if _cfg["verbose"] and st.comm.Get_rank() == 0:
-        print("[gospl-aspect] ASPECT t = %.6g yr: goSPL %.6g -> %.6g yr (%d steps), "
-              "volume change %.6g m3" % (t, t0, m.tNow, max(nstep, 0), vol), flush=True)
+        print("[gospl-aspect] ASPECT t = %.6g yr: goSPL %.6g -> %.6g yr (%d steps)%s, "
+              "volume change %.6g m3" % (t_aspect, t0, m.tNow, max(nstep, 0),
+                                         ", spin-up %.6g yr" % free if free > 0.0 else "", vol),
+              flush=True)
     return ret
 
 

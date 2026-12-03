@@ -89,7 +89,10 @@ shell: ASPECT's outer radius, required), `profile_axis` and
 when goSPL's mesh is much finer), `exchange` (shell or 3-D box: spacing, m,
 of the points where ASPECT is evaluated instead of every goSPL node; about
 ASPECT's surface cell size with a fine goSPL mesh), `time_offset` (goSPL time
-minus ASPECT time, years), `verbose`.
+minus ASPECT time, years), `relative` (ASPECT starts from its undeformed top
+and only changes are exchanged: a relief ASPECT does not support), `spinup`
+(ASPECT time, years, until which goSPL is frozen and ASPECT's surface moves
+with its own velocity), `verbose`.
 
 Geometries: 3-D box on a flat goSPL mesh, 3-D spherical shell (or chunk) on a
 global goSPL mesh, 2-D box on a flat goSPL strip. goSPL's flexure must be
