@@ -294,9 +294,9 @@ Running on NCI Gadi
 
 .. warning::
 
-    The deal.II build (steps 1 and 2) follows a build made on Gadi; the later
-    steps are an outline, not yet tried there: module versions and paths may
-    need adjusting (``module avail``).
+    The deal.II and ASPECT builds (steps 1 to 3) follow builds made on Gadi;
+    the plugin and the runs (steps 4 to 6) are an outline, not yet tried
+    there: module versions and paths may need adjusting (``module avail``).
 
 The one constraint that matters is **one PETSc per process**. goSPL's
 petsc4py comes from Gadi's ``petsc/3.21.3`` module, so deal.II is built
@@ -379,17 +379,40 @@ goes in ``$HOME/coupling``; ``<project>`` is your NCI project code.
            --platform=./deal.II-toolchain/platforms/supported/linux_cluster.platform \
            -j 8 --prefix=$HOME/coupling/dealii-candi
 
-3. **ASPECT** with Python, against that deal.II and the environment's Python
-   (same job, same modules):
+3. **ASPECT** with Python, against that deal.II and the environment's Python.
+   In the same job (or a new one), with the modules, ``cmake``, deal.II's
+   ``enable.sh`` (written by candi) and the goSPL environment:
 
    .. code-block:: bash
 
+       module load intel-mpi/2021.13.0 hdf5/1.12.1p petsc/3.21.3 netcdf/4.9.2p \
+                   intel-mkl/2023.2.0 python3/3.11.7 gcc/13.2.0 cmake
+       export PYTHONPATH=$PETSC_BASE/lib/mpich/Intel:$PYTHONPATH PYTHONNOUSERSITE=1
+       source ~/coupling/dealii-candi/configuration/enable.sh   # deal.II and its libraries
+       source ~/gospl-env/bin/activate                          # your goSPL environment
+
        cd $HOME/coupling
-       git clone https://github.com/geodynamics/aspect.git
-       mkdir aspect/build && cd aspect/build
-       cmake -D DEAL_II_DIR=$HOME/coupling/dealii-candi/deal.II-<version> \
-             -D ASPECT_WITH_PYTHON=ON -D Python3_EXECUTABLE=$(which python3) ..
-       make -j 8                         # ./aspect
+       git clone https://github.com/geodynamics/aspect.git && cd aspect
+       mkdir build && cd build
+       rm -rf CMakeCache.txt CMakeFiles                         # when reconfiguring
+       cmake -D DEAL_II_DIR=$HOME/coupling/dealii-candi/deal.II-v9.8.0 \
+             -D CMAKE_BUILD_TYPE=Release -D ASPECT_WITH_PYTHON=ON \
+             -D Python3_EXECUTABLE=$(which python3) ..
+       make -j 8                                                # ./aspect-release
+
+   Check that it runs, with the same modules and ``enable.sh`` loaded and the
+   environment active. The ``ldd`` line must print nothing: a library listed
+   there is missing from the environment (``enable.sh``).
+
+   .. code-block:: bash
+
+       mpirun -np 2 ./aspect-release --version
+       ldd ./aspect-release | grep -i "not found"
+
+   ``ASPECT_WITH_PYTHON=ON`` links ASPECT against the Python 3.11.7 of the
+   module, not the virtual environment itself: goSPL and its packages are
+   found at run time only because the environment is active, so keep it
+   activated in the job script (the coupling relies on it).
 
 4. **The plugin**, against that ASPECT:
 
@@ -401,7 +424,7 @@ goes in ``$HOME/coupling``; ``<project>`` is your NCI project code.
 
 5. **Check** in the same interactive job with the 2-D rift (small): ``cd
    examples/rift_2d && python make_mesh.py && mpirun -n 4
-   $HOME/coupling/aspect/build/aspect rift_2d.prm``, a few ASPECT steps then
+   $HOME/coupling/aspect/build/aspect-release rift_2d.prm``, a few ASPECT steps then
    stop it: goSPL prints its initialisation and ``gospl_rift/`` gets outputs.
 
 6. **Run** the global example as a job (edit the project code in the
@@ -410,7 +433,7 @@ goes in ``$HOME/coupling``; ``<project>`` is your NCI project code.
    .. code-block:: bash
 
        cd examples/shell_3d
-       qsub -v ASPECT=$HOME/coupling/aspect/build/aspect,GOSPL_VENV=$HOME/gospl-env/bin/activate run_gadi.pbs
+       qsub -v ASPECT=$HOME/coupling/aspect/build/aspect-release,GOSPL_VENV=$HOME/gospl-env/bin/activate run_gadi.pbs
 
    The job loads the same modules, activates the environment (ASPECT's
    embedded Python finds goSPL through ``VIRTUAL_ENV``), builds the goSPL
