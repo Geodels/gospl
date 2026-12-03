@@ -42,9 +42,58 @@ Tectonic forcing parameters
 
   Here again, these forcing files are defined as numpy zip array (**.npz**). These files use specific keys to identify the tectonic forcing that are specified by the user in the input file. For vertical only condition, the displacements (in m/yr) is a **1D vector** with values on each node of the grid. For the horizontal condition, the key is a **3D array** containing the displacement rates along the x, y and z axis (in m/yr). When the horizontal advection is for 2D grids, the provided displacements also need to be in 3D but with the third dimension set to 0.0.
 
+Volcanic emplacement
+^^^^^^^^^^^^^^^^^^^^
+
+An event may also lay down volcanic material (lava flows, ignimbrites, volcanic edifices) with ``volcanic``, a map of the **thickness in metres** emplaced over the event, and optionally its density ``volcanic_density`` (kg/m³, default 2800):
+
+.. code:: yaml
+
+    tectonics:
+        - start: -2.e6
+          end: -1.5e6
+          volcanic: ['data/volc_unit1', 'th']
+          volcanic_density: 2700.
+        - start: -1.e6
+          end: -0.8e6
+          volcanic: ['data/volc_unit2', 'th']
+
+The thickness is added to the surface uniformly in time between ``start`` and ``end`` (a time step that straddles an end gets its share, so the total is the map whatever ``dt``), like an ``upsub`` rate of ``thickness / (end - start)``. The difference with ``upsub`` is the flexure: imposed uplift and subsidence are taken as already compensated and never load the plate, while the volcanic material does, as a load ``thickness × volcanic_density × g`` (with ``flexure`` on; see the technical `information <../tech_guide/tecto.html#flexural-isostasy>`_). Its later erosion unloads the plate as any erosion does, at the ``rhoc`` of the ``flexure`` block: set ``rhoc`` close to ``volcanic_density`` when the volcanic pile is a large part of what is eroded. Several events may overlap, an event may combine ``volcanic`` with ``upsub`` and ``hdisp``, and negative values of a map are ignored. When the tectonic rates are set from a coupled code (``setTectonics``), the ``tectonics`` events of the input, ``volcanic`` included, are ignored.
+
+By default the material joins the surface as bedrock: it erodes with the bedrock erodibility and no stratigraphic layer records it. Four optional keys of the event give it its own properties:
+
+.. code:: yaml
+
+    strata:
+        dual: True
+        lithologies:
+          - {name: basalt, size: coarse, phi0: 0.0, z0: 1000., k_factor: 0.5,
+             diff_factor: 0.5, bedrock_frac: 0.0}
+
+    provenance:
+        classes: 3
+        map: ['data/rock_classes', 'c']       # classes 0 and 1: the basement
+
+    tectonics:
+        - start: -2.e6
+          end: -1.5e6
+          volcanic: ['data/volc_unit1', 'th']
+          volcanic_density: 2900.
+          volcanic_lithology: basalt          # recorded as this lithology
+          volcanic_K: 0.2                      # erodibility multiplier while in place
+          volcanic_class: 2                    # provenance (rock) class
+          volcanic_pool: [0.0, 0.3]            # weatherable fraction per geochemistry species
+
+- ``volcanic_lithology``: the material is laid in the stratigraphic layer of the time of emplacement as this lithology (one of ``strata: lithologies``, or ``coarse``; needs ``strata: dual: True``). The lithology sets its porosity (``phi0: 0.`` for rock that does not compact), its erodibility factor ``k_factor`` and diffusivity factor ``diff_factor``. Erosion then removes the most recent layers first (the volcanics are buried by later sediment and exhumed by its erosion), and the eroded volcanic material travels and deposits as that lithology (volcaniclastic sediment), with the same ``k_factor``.
+- ``volcanic_K``: an erodibility multiplier of the volcanic rock while it is in place (the layer's ``stratK``; needs ``volcanic_lithology``). It does not follow the eroded material, so a resistant lava can have a low ``volcanic_K`` while the lithology's ``k_factor`` describes its reworked sediment. Sediment deposited in the same stratigraphic layer is averaged with it by thickness: choose a ``strat`` interval short enough to separate the volcanic units from the sediment between them.
+- ``volcanic_class``: the provenance class of the material (needs ``provenance`` and ``volcanic_lithology``; without it the material takes the bedrock class of the node), so its sediment is traced from source to sink. Give the volcanics a class of their own (``classes`` one more than the basement classes).
+- ``volcanic_pool``: one value per species of the groundwater geochemistry (``groundwater: geochem:``), the volume of each species released by the complete weathering of one volume of the rock; ``thickness × cell area × value`` is added to the species' weatherable pool where the material is emplaced.
+
+With ``volcanic_class`` and the geochemistry's ``weatherability_from: surface_class``, the ``weatherability_by_class`` tables set what the volcanic surface releases while it is exposed (for example silica and alkalinity from a basalt) and what it stops releasing when it is buried or eroded away.
+
 .. note::
 
-  There is no requirement to impose continuous tectonics forcing and you might chose to have periods without displacement by making discontinuous events using the ``start`` and ``end`` keys. An event may also carry no map at all (only ``start`` and ``end``), for instance to stop the motion after a plate stage; such an event leaves both vertical and horizontal displacements off for its duration.
+  There is no requirement to impose continuous tectonics forcing and you might chose to have periods without displacement by making discontinuous events using the ``start`` and ``end`` keys. An event may also carry no map at all (only ``start`` and ``end``), for instance to stop the motion after a plate stage; such an event leaves both vertical and horizontal displacements off for its duration. Between the ``end`` of an event and the ``start`` of the next, and after the ``end`` of the last event, there is no displacement either. (Until December 2026 an event went on until the next one started, and the last one until the end of the run: an ``upsub`` rate kept raising the surface through a gap. Runs with gaps between their events, or a last event ending before the run, change.)
 
 .. note::
 
@@ -148,7 +197,9 @@ goSPL provides two solvers, selected by ``method``:
 
         The following keys apply to **both** methods:
 
-        h. ``interval``: apply flexure only every ``interval`` goSPL steps, accumulating the load in between (default ``1`` = every step). The elastic response is instantaneous, so this only coarsens the temporal resolution of the loading history.
+        h. ``interval``: apply flexure only every ``interval`` goSPL steps, accumulating the load in between (default ``1`` = every step). The elastic response is instantaneous, so this only coarsens the temporal resolution of the loading history. (Until December 2026 the ``upsub`` uplift of every step but the first of an interval was counted as a load; it no longer is, as with ``interval: 1``.)
+
+        The load is the change of the surface by erosion and deposition (density ``rhoc``), the ice (``ice:``, 910 kg/m³) and the volcanic material of the ``tectonics`` events (``volcanic``, its own density). The imposed vertical motion (``upsub``) is not a load.
 
         For the ``'global'`` ``method`` (spherical-harmonic solve) the following additional keys are available:
 

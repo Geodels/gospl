@@ -33,6 +33,7 @@ Class ReadYaml
       ~ReadYaml._storeTectonics
       ~ReadYaml._defineTectonics
       ~ReadYaml._readTectonics
+      ~ReadYaml._tectonicGaps
       ~ReadYaml._defineErofactor
       ~ReadYaml._readErofactor
       ~ReadYaml._getTe
@@ -87,6 +88,7 @@ Private functions
 .. automethod:: tools.inputparser.ReadYaml._storeTectonics
 .. automethod:: tools.inputparser.ReadYaml._defineTectonics
 .. automethod:: tools.inputparser.ReadYaml._readTectonics
+.. automethod:: tools.inputparser.ReadYaml._tectonicGaps
 .. automethod:: tools.inputparser.ReadYaml._defineErofactor
 .. automethod:: tools.inputparser.ReadYaml._readErofactor
 .. automethod:: tools.inputparser.ReadYaml._getTe

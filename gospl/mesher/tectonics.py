@@ -59,6 +59,25 @@ class Tectonics(object):
         self._stratVel = None
         self._stratAdv = None
 
+        # Volcanic emplacement (`volcanic:` maps of the tectonic events, see
+        # `_volcanicStep`): this rank's thickness map of each event that
+        # overlaps the current step, loaded when the event starts and dropped
+        # when it ends; and, with flexure on, the volcanic load accumulated
+        # since the last flexure solve (m of equivalent `rhoc` material),
+        # added to the erosion/deposition load by `applyFlexure`.
+        self._volcSrc = {}
+        self._volcParts = []
+        self._volcKBlend = False
+        self._volcEmplaced = 0.0
+        self.volcLoad = None
+        if getattr(self, "volcOn", False) and self.flexOn:
+            self.volcLoad = np.zeros(self.lpoints)
+        if getattr(self, "volcOn", False) and self.tecdata is not None:
+            for nb in self.tecdata.index:
+                opt = self.tecdata.at[nb, "vOpt"]
+                if not isinstance(opt, str):
+                    self._volcCheck(nb, opt)
+
         self.fiso = self.hGlobal.duplicate()
 
         # Cached horizontal-advection operator (FV upwind / IIOE). The matrix
@@ -187,6 +206,168 @@ class Tectonics(object):
         del mdata
 
         return
+
+    def _volcanicStep(self):
+        """
+        Volcanic thickness emplaced on this rank's nodes during the step
+        ``[tNow, tNow + dt]``: the sum over the tectonic events with a
+        ``volcanic`` map of the map times the fraction of the event that falls
+        in the step (the thickness is laid down uniformly in time between the
+        event's ``start`` and ``end``, whatever the step, so the total is exact
+        when the steps do not fall on the event times). Several events may
+        overlap. Negative values of a map are ignored.
+
+        With flexure on, the step's thickness times
+        ``volcanic_density / rhoc`` is added to `volcLoad`, the volcanic load
+        of the current flexure interval.
+
+        Rank-local (no collective); whether it returns None depends only on the
+        input and the time, the same on every rank. File events are ignored
+        when the rates are set in memory (`setTectonics`).
+
+        :return: thickness (m, local nodes) or None when nothing is emplaced
+        """
+
+        if not getattr(self, "volcOn", False) or self.tecdata is None or self._tecExternal:
+            return None
+
+        t0 = self.tNow
+        t1 = self.tNow + self.dt
+        thick = None
+        self._volcParts = []
+        for nb in self.tecdata.index:
+            vmap = self.tecdata.at[nb, "vMap"]
+            if isinstance(vmap, str):
+                continue
+            start = float(self.tecdata.at[nb, "start"])
+            end = float(self.tecdata.at[nb, "end"])
+            overlap = min(t1, end) - max(t0, start)
+            if overlap <= 0.0:
+                self._volcSrc.pop(nb, None)
+                continue
+            if nb not in self._volcSrc:
+                mdata = np.load(vmap[0] + ".npz")
+                vth = np.asarray(mdata[vmap[1]][self.locIDs], dtype=np.float64).reshape(-1)
+                del mdata
+                self._volcSrc[nb] = np.maximum(vth, 0.0)
+            dz = self._volcSrc[nb] * (overlap / (end - start))
+            self._volcParts.append((nb, dz))
+            thick = dz if thick is None else thick + dz
+            if self.volcLoad is not None:
+                self.volcLoad += dz * (float(self.tecdata.at[nb, "vRho"]) / self.flex_rhos)
+
+        return thick
+
+    def _volcCheck(self, nb, opt):
+        """
+        Check the recording options of volcanic event ``nb`` against the
+        strata, provenance and geochemistry blocks (all read by now) and
+        resolve the lithology name to its index (``opt["lit"]``: -1 for the
+        coarse clastic remainder). Raises on every rank alike.
+        """
+        lit = opt.get("lithology")
+        if lit is not None:
+            if self.stratNb == 0 or not getattr(self, "stratLith", False):
+                raise ValueError(
+                    "Tectonic event %d: volcanic_lithology needs the stratigraphy "
+                    "with lithologies (strata: dual: True, and a lithologies list "
+                    "for a volcanic lithology)." % nb)
+            if lit == "coarse":
+                opt["lit"] = -1
+            elif lit in self.litName:
+                opt["lit"] = self.litName.index(lit)
+            else:
+                raise ValueError(
+                    "Tectonic event %d: volcanic_lithology '%s' is not a lithology "
+                    "(coarse, %s)." % (nb, lit, ", ".join(self.litName)))
+        if opt.get("K") is not None:
+            self._volcKBlend = True
+        if opt.get("class") is not None:
+            if not getattr(self, "provOn", False):
+                raise ValueError(
+                    "Tectonic event %d: volcanic_class needs a provenance block." % nb)
+            if opt["class"] >= self.provNb:
+                raise ValueError(
+                    "Tectonic event %d: volcanic_class %d is not a provenance class "
+                    "(0 to %d)." % (nb, opt["class"], self.provNb - 1))
+        if opt.get("pool") is not None:
+            if not getattr(self, "gwGeochemOn", False):
+                raise ValueError(
+                    "Tectonic event %d: volcanic_pool needs the groundwater "
+                    "geochemistry (groundwater: geochem:)." % nb)
+            if len(opt["pool"]) != int(self.gwNspecies):
+                raise ValueError(
+                    "Tectonic event %d: volcanic_pool needs one value per "
+                    "geochemistry species (%d), got %d." % (nb, int(self.gwNspecies),
+                                                           len(opt["pool"])))
+
+    def _volcanicRecord(self):
+        """
+        Record the volcanic material emplaced this step (`_volcParts`, set by
+        `_volcanicStep`), after the surface has been raised by it:
+
+        - ``volcanic_pool``: adds ``thickness * cell area * pool[k]`` to the
+          weatherable source pool of each geochemistry species
+          (``gwSourcePool``), the fresh rock its weathering draws from;
+        - ``volcanic_lithology``: lays the thickness in the current
+          stratigraphic layer as that lithology (`deposeStrat` with a one-hot
+          composition), with the erodibility multiplier ``volcanic_K`` while
+          in place and the provenance class ``volcanic_class`` (the bedrock
+          ``source_class`` without it). The sediment composition carried
+          between steps (``depoFineFrac``, ``litShare``, ``depoProvFrac``,
+          ``_lastDepoProvFrac``) and the deposit budgets are restored: the
+          emplacement is a source, like the bedrock, not a deposit of routed
+          sediment (its volume is in ``_volcEmplaced``).
+
+        Collective when a lithology is recorded (`deposeStrat` syncs the halo);
+        whether it is depends only on the input and the time. Scratch Vecs:
+        ``self.tmp``/``self.tmpL`` hold the last deposit on exit.
+        """
+        for nb, dz in self._volcParts:
+            opt = self.tecdata.at[nb, "vOpt"]
+            if isinstance(opt, str):
+                continue
+            if opt.get("pool") is not None:
+                self.gwSourcePool += (dz * self.larea)[:, None] * np.asarray(opt["pool"])[None, :]
+            if opt.get("lithology") is None:
+                continue
+            lit = opt["lit"]
+            keep = {"depoFineFrac": self.depoFineFrac.copy()}
+            for name in ("litShare", "depoProvFrac", "_lastDepoProvFrac"):
+                v = getattr(self, name, None)
+                keep[name] = None if v is None else v.copy()
+            budgets = {}
+            for name in ("_litDeposited", "_provDeposited", "_fineDeposited"):
+                v = getattr(self, name, None)
+                if v is not None:
+                    budgets[name] = np.array(v, dtype=np.float64, copy=True) \
+                        if not np.isscalar(v) else v
+            fine = lit >= 0 and self.litFine[lit]
+            self.depoFineFrac[:] = 1.0 if fine else 0.0
+            if self.litShare is not None:
+                self.litShare[:] = 0.0
+                if lit >= 0:
+                    self.litShare[lit][:] = 1.0
+            if getattr(self, "provOn", False):
+                self.depoProvFrac[:] = 0.0
+                cls = opt.get("class")
+                if cls is not None:
+                    self.depoProvFrac[:, cls] = 1.0
+                else:
+                    self.depoProvFrac[np.arange(self.lpoints), self.source_class] = 1.0
+            self.tmpL.setArray(dz)
+            self.localToGlobal(self.tmpL, self.tmp)
+            self.deposeStrat(kdep=opt.get("K") if opt.get("K") is not None else 1.0)
+            for name, v in budgets.items():
+                if isinstance(v, np.ndarray) and isinstance(getattr(self, name), list):
+                    setattr(self, name, list(v))
+                else:
+                    setattr(self, name, v)
+            for name, v in keep.items():
+                if v is not None:
+                    setattr(self, name, v)
+            own = self.inIDs == 1
+            self._volcEmplaced += float(np.sum((dz * self.larea)[own]))
 
     def setTectonics(self, upsub=None, hdisp=None, duration=None, whole=False):
         """

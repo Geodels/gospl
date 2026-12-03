@@ -805,6 +805,15 @@ class FAMesh(object):
             # exact block inverses by one sweep, so the routing system needs
             # one iteration serially and about one per partition crossing in
             # parallel. None when a block has a cycle: the ILU primary below.
+            # `_solveIDAExact` always warm-starts from the solution Vec, so a
+            # zero-guess call (guess=False) zeroes it first. Without this the
+            # drainage-order solve started from whatever the Vec held: the
+            # per-lithology routing (`_routeLithologies`) started each
+            # lithology from the previous one's flux, which left noise at the
+            # solve tolerance and, for a lithology with no source yet, failed
+            # the true-residual test every step (2026-12-03).
+            if not guess:
+                vector2.set(0.0)
             r = self._solveIDAExact(matrix, vector1, vector2, key, dag_only=True)
             if r is not None and r < 0:
                 # Not solved (true residual too large): the usual path below.
@@ -815,6 +824,8 @@ class FAMesh(object):
         elif routing and self._ida_exact:
             # Sticky: an earlier routing solve in this run needed the exact
             # rescue, so go straight to it (the primary would grind first).
+            if not guess:
+                vector2.set(0.0)              # zero initial guess, as above
             r = self._solveIDAExact(matrix, vector1, vector2, key)
         else:
             self._stall_on = routing and self._ida_exact_allowed

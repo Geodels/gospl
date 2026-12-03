@@ -1240,6 +1240,59 @@ def test_stale_warm_start_guess_is_reset(minimal_model):
     A.destroy(); b.destroy()
 
 
+def test_zero_guess_routing_ignores_the_solution_vec(minimal_model):
+    """
+    Protects: flowplex._solve_KSP with guess=False on the drainage-order path
+    (`_solveIDAExact`, which always warm-starts). A zero-guess routing solve
+    must not depend on what its solution Vec held: `_routeLithologies` routes
+    each lithology into the same Vec, so a lithology with no source started
+    from the previous one's flux, failed the true-residual test (one
+    `ksp_primary_failed` per step on goSPL-examples volcanic_field) and the
+    others carried that flux as noise at the solve tolerance (2026-12-03).
+    """
+    import petsc4py
+    PETSc = petsc4py.PETSc
+    m = minimal_model
+    _fresh_flow_ksps(m)
+    n = 400                                   # one drainage chain: (I - W^T)
+    A = PETSc.Mat().createAIJ([n, n], nnz=2, comm=PETSc.COMM_WORLD)
+    lo, hi = A.getOwnershipRange()
+    for i in range(lo, hi):
+        A.setValue(i, i, 1.0)
+        if i > 0:
+            A.setValue(i, i - 1, -0.9)
+    A.assemble()
+    calls = []
+    real = m._solveIDAExact
+
+    def spy(*a, **k):
+        r = real(*a, **k)
+        calls.append(r)
+        return r
+
+    m._solveIDAExact = spy
+    b = A.createVecLeft()
+    x = b.duplicate()
+    try:
+        ref = None
+        for src in (1.0, 0.0):
+            b.set(src)
+            outs = []
+            for stale in (0.0, 1.0e14):
+                x.set(stale)
+                calls.clear()
+                m._solve_KSP(False, A, b, x, route=True)
+                assert calls and calls[0] is not None and calls[0] >= 0, (
+                    "source %g, stale %g: drainage-order solve failed (%s)" % (src, stale, calls))
+                outs.append(x.getArray().copy())
+            np.testing.assert_array_equal(outs[0], outs[1])
+            if src == 0.0:
+                assert np.all(outs[0] == 0.0)
+    finally:
+        del m._solveIDAExact
+        A.destroy(); b.destroy(); x.destroy()
+
+
 def test_receiver_distances_match_their_receivers(incising_model):
     """
     Protects: fortran mfdreceivers (and mfdrcvrs). When a node has more

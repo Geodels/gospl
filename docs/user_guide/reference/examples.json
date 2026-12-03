@@ -1458,6 +1458,96 @@
   ]
  },
  {
+  "example": "volcanic_field",
+  "group": "regional",
+  "input": "input-composition.yml",
+  "page": "examples/generated/volcanic_field/index",
+  "duration_yr": 1000000.0,
+  "dt_yr": 5000.0,
+  "steps": 200,
+  "strat_yr": 10000.0,
+  "modules": [
+   "climate",
+   "core",
+   "deposition",
+   "dual",
+   "flexure_flat",
+   "geochem",
+   "groundwater",
+   "hillslope",
+   "lithologies",
+   "marine_deposition",
+   "provenance",
+   "river_load",
+   "sea",
+   "strata",
+   "volcanic"
+  ],
+  "nodes": 30351,
+  "spacing_m": 896.0425316549748,
+  "flat": true,
+  "extent_km": [
+   160.0,
+   120.0
+  ]
+ },
+ {
+  "example": "volcanic_field",
+  "group": "regional",
+  "input": "input-upsub.yml",
+  "page": "examples/generated/volcanic_field/index",
+  "duration_yr": 1000000.0,
+  "dt_yr": 5000.0,
+  "steps": 200,
+  "strat_yr": 10000.0,
+  "modules": [
+   "climate",
+   "core",
+   "deposition",
+   "flexure_flat",
+   "hillslope",
+   "marine_deposition",
+   "sea",
+   "strata",
+   "tectonics_vertical"
+  ],
+  "nodes": 30351,
+  "spacing_m": 896.0425316549748,
+  "flat": true,
+  "extent_km": [
+   160.0,
+   120.0
+  ]
+ },
+ {
+  "example": "volcanic_field",
+  "group": "regional",
+  "input": "input-volcanic.yml",
+  "page": "examples/generated/volcanic_field/index",
+  "duration_yr": 1000000.0,
+  "dt_yr": 5000.0,
+  "steps": 200,
+  "strat_yr": 10000.0,
+  "modules": [
+   "climate",
+   "core",
+   "deposition",
+   "flexure_flat",
+   "hillslope",
+   "marine_deposition",
+   "sea",
+   "strata",
+   "volcanic"
+  ],
+  "nodes": 30351,
+  "spacing_m": 896.0425316549748,
+  "flat": true,
+  "extent_km": [
+   160.0,
+   120.0
+  ]
+ },
+ {
   "example": "carbonate_global",
   "group": "global",
   "input": "input-carb.yml",

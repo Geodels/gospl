@@ -272,6 +272,8 @@ routed sediment, which the next step's transport-limited river deposit
 lithology, ``litShare`` with several lithologies, ``provFrac``,
 ``depoProvFrac`` and ``_lastDepoProvFrac`` with provenance); ``iceHL`` (the ice thickness
 as computed; ``iceH`` is floored and set to 1 m on the sea for viewing);
+``volcLoad`` (with flexure and ``volcanic`` tectonic events: the volcanic load
+emplaced since the last flexure solve, m of ``rhoc`` material);
 with groundwater ``gwZlast`` (surface at the last groundwater update),
 ``wtDepth`` (water-table depth of that update), ``gwLakeFlux`` and
 ``gwLakeInflow`` (lake exchange), ``rechargeL`` and ``baseflowL`` (the next

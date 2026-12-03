@@ -870,12 +870,20 @@ class STRAMesh(object):
             litho = litho * (1.0 - self.duriArmorMax * self.duriF)
         return litho
 
-    def deposeStrat(self):
+    def deposeStrat(self, kdep=None):
         """
         Add deposition on top of an existing stratigraphic layer. The following variables will be recorded:
 
         - thickness of each stratigrapic layer `stratH` accounting for both erosion & deposition events.
         - porosity of sediment `phiS` in each stratigraphic layer computed at center of each layer.
+        - erodibility multiplier `stratK` of the layer: the deposit's
+          (``kdep``, default 1, or ``Ksoil/K`` in regolith mode) replaces the
+          layer's, or, when a volcanic event sets ``volcanic_K``
+          (``_volcKBlend``), is averaged with it by thickness, so volcanic rock
+          and the sediment of the same layer each keep their share.
+
+        :arg kdep: erodibility multiplier of the deposit (volcanic emplacement
+            with ``volcanic_K``); None for sediment.
 
         In dual-lithology mode the deposit is split into a coarse and a fine
         fraction using the **per-node deposit fine fraction** ``self.depoFineFrac``.
@@ -952,10 +960,18 @@ class STRAMesh(object):
         #   bedrock term Kbr*stratK = Ksoil — fresh unconsolidated sediment erodes
         #   like soil, reusing the already-defined soilK (regolith mode implies
         #   cptSoil, so Ksoil is defined). See DESIGN_SOIL_REGOLITH.md §5.
-        if getattr(self, "regolithSoil", False) and self.K > 0.0:
-            self.stratK[ids, self.stratStep] = self.Ksoil / self.K
+        if kdep is None:
+            kdep = self.Ksoil / self.K if (getattr(self, "regolithSoil", False) and self.K > 0.0) else 1.0
+        if getattr(self, "_volcKBlend", False):
+            # Thickness-weighted average with what the layer already holds
+            # (only when an in-place volcanic multiplier exists: otherwise the
+            # layer takes the deposit's value, as before).
+            hnew = self.stratH[ids, self.stratStep]
+            hold = np.maximum(hnew - depo[ids], 0.0)
+            self.stratK[ids, self.stratStep] = (
+                self.stratK[ids, self.stratStep] * hold + kdep * depo[ids]) / hnew
         else:
-            self.stratK[ids, self.stratStep] = 1.0
+            self.stratK[ids, self.stratStep] = kdep
 
         # Cleaning arrays
         if self.memclear:

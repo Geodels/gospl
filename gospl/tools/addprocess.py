@@ -689,6 +689,13 @@ class GridProcess(object):
             dIce = self.iceHL.getArray() - self.iceFlex.getArray()
             local_dZ += dIce * 910.0 / self.flex_rhos  # 910 kg/m3 ice density
 
+        # Volcanic material emplaced since the last flexure solve, as an
+        # equivalent thickness of `rhoc` material (`Tectonics._volcanicStep`):
+        # it raised the surface like `upsub`, which the load above leaves out.
+        if getattr(self, "volcLoad", None) is not None:
+            local_dZ += self.volcLoad
+            self.volcLoad[:] = 0.0
+
         # Parallel mixed-FV biharmonic flexure for FLAT models (opt-in
         # `method: 'fem'`): solved directly on the DMPlex with no gather-to-root,
         # no regular grid. Returns the local deflection; apply and exit.

@@ -945,7 +945,10 @@ class ReadYaml(object):
 
         return
 
-    def _storeTectonics(self, k, tecStart, hMap, tMap, zMap, tecEnd, tecdata):
+    TEC_COLUMNS = ["start", "end", "tMap", "zMap", "hMap", "vMap", "vRho", "vOpt"]
+
+    def _storeTectonics(self, k, tecStart, hMap, tMap, zMap, tecEnd, tecdata,
+                        vMap=None, vRho=0.0, vOpt=None):
         """
         Record tectonic conditions.
 
@@ -956,6 +959,10 @@ class ReadYaml(object):
         :arg zMap: elevation information
         :arg tEnd: tectonic event end time
         :arg tecdata: pandas dataframe storing each tectonic event
+        :arg vMap: volcanic thickness emplaced over the event (file, key)
+        :arg vRho: density of the volcanic material (kg/m3)
+        :arg vOpt: volcanic recording options (dict: ``lithology``, ``K``,
+            ``class``, ``pool``) or None
 
         :return: appended tecdata
         """
@@ -966,14 +973,19 @@ class ReadYaml(object):
             hMap = "empty"
         if zMap is None:
             zMap = "empty"
+        if vMap is None:
+            vMap = "empty"
+        if vOpt is None:
+            vOpt = "empty"
 
         tmpTec = []
-        tmpTec.insert(0, {"start": tecStart, "end": tecEnd, "tMap": tMap, "zMap": zMap, "hMap": hMap})
+        tmpTec.insert(0, {"start": tecStart, "end": tecEnd, "tMap": tMap, "zMap": zMap,
+                          "hMap": hMap, "vMap": vMap, "vRho": float(vRho), "vOpt": vOpt})
 
         if k == 0:
-            tecdata = pd.DataFrame(tmpTec, columns=["start", "end", "tMap", "zMap", "hMap"])
+            tecdata = pd.DataFrame(tmpTec, columns=self.TEC_COLUMNS)
         else:
-            tecdata = self._concatRows(tecdata, tmpTec, ["start", "end", "tMap", "zMap", "hMap"])
+            tecdata = self._concatRows(tecdata, tmpTec, self.TEC_COLUMNS)
 
         return tecdata
 
@@ -1016,9 +1028,92 @@ class ReadYaml(object):
         zMap = tecSort[k].get("zfit")
         self._isKeyinFile(zMap)
 
-        tecdata = self._storeTectonics(k, tecStart, hMap, tMap, zMap, tecEnd, tecdata)
+        # Volcanic emplacement: a thickness map (m) laid down uniformly in
+        # time over the event, raising the surface like `upsub` but loading
+        # the flexure with its own density (`volcanic_density`, kg/m3).
+        vMap = tecSort[k].get("volcanic")
+        self._isKeyinFile(vMap)
+        vRho = tecSort[k].get("volcanic_density", 2800.0)
+        if vMap is not None:
+            self.volcOn = True
+            if not float(vRho) > 0.0:
+                raise ValueError(
+                    "Tectonic event {}: volcanic_density must be positive "
+                    "(kg/m3), got {}".format(k, vRho)
+                )
+            if not float(tecEnd) > float(tecStart):
+                raise ValueError(
+                    "Tectonic event {}: a volcanic map needs end > start (the "
+                    "thickness is emplaced over the event)".format(k)
+                )
+
+        # Recording of the volcanic material in the stratigraphy (checked
+        # against the strata, provenance and geochemistry blocks in
+        # `Tectonics.__init__`, once they are all read): `volcanic_lithology`
+        # (a lithology of `strata: lithologies`), `volcanic_K` (erodibility
+        # multiplier while in place), `volcanic_class` (provenance class) and
+        # `volcanic_pool` (weatherable fraction per geochemistry species).
+        vOpt = None
+        okeys = ("volcanic_lithology", "volcanic_K", "volcanic_class", "volcanic_pool")
+        if any(key in tecSort[k] for key in okeys):
+            if vMap is None:
+                raise ValueError(
+                    "Tectonic event {}: {} need a volcanic map".format(
+                        k, ", ".join(key for key in okeys if key in tecSort[k]))
+                )
+            vOpt = {"lithology": tecSort[k].get("volcanic_lithology"),
+                    "K": tecSort[k].get("volcanic_K"),
+                    "class": tecSort[k].get("volcanic_class"),
+                    "pool": tecSort[k].get("volcanic_pool")}
+            if vOpt["K"] is not None:
+                vOpt["K"] = float(vOpt["K"])
+                if not vOpt["K"] > 0.0:
+                    raise ValueError(
+                        "Tectonic event {}: volcanic_K must be positive".format(k))
+            if vOpt["class"] is not None:
+                vOpt["class"] = int(vOpt["class"])
+                if vOpt["class"] < 0:
+                    raise ValueError(
+                        "Tectonic event {}: volcanic_class must be >= 0".format(k))
+            if vOpt["pool"] is not None:
+                pool = vOpt["pool"]
+                if not isinstance(pool, (list, tuple)):
+                    pool = [pool]
+                vOpt["pool"] = [float(v) for v in pool]
+                if min(vOpt["pool"]) < 0.0:
+                    raise ValueError(
+                        "Tectonic event {}: volcanic_pool values must be >= 0".format(k))
+            if (vOpt["K"] is not None or vOpt["class"] is not None) and vOpt["lithology"] is None:
+                raise ValueError(
+                    "Tectonic event {}: volcanic_K and volcanic_class record the "
+                    "material in the stratigraphy, which needs volcanic_lithology".format(k)
+                )
+
+        tecdata = self._storeTectonics(k, tecStart, hMap, tMap, zMap, tecEnd, tecdata,
+                                       vMap=vMap, vRho=vRho, vOpt=vOpt)
 
         return tecdata
+
+    def _tectonicGaps(self, tecdata):
+        """
+        Insert an empty event (no map) in each gap of the sorted tectonic
+        events: between an event's ``end`` and the next ``start``, and after
+        the last event's ``end`` when the run goes on.
+
+        :arg tecdata: sorted tectonic events
+        :return: the events with the gaps filled
+        """
+        rows = tecdata.to_dict("records")
+        out = []
+        for k, row in enumerate(rows):
+            out.append(row)
+            nxt = rows[k + 1]["start"] if k + 1 < len(rows) else max(float(self.tEnd), row["end"])
+            if row["end"] < nxt:
+                out.append({"start": row["end"], "end": nxt, "tMap": "empty", "zMap": "empty",
+                            "hMap": "empty", "vMap": "empty", "vRho": 0.0, "vOpt": "empty"})
+        if len(out) == len(rows):
+            return tecdata
+        return pd.DataFrame(out, columns=self.TEC_COLUMNS)
 
     def _readTectonics(self):
         """
@@ -1026,6 +1121,7 @@ class ReadYaml(object):
         """
 
         tecdata = None
+        self.volcOn = False
         # TODO-REFACTOR: complex except, needs manual review (outer-section: sets self.tecdata = None on missing "tectonics")
         try:
             tecDict = self.input["tectonics"]
@@ -1037,9 +1133,16 @@ class ReadYaml(object):
             if tecdata["start"][0] > self.tStart:
                 tmpTec = []
                 tmpTec.insert(
-                    0, {"start": self.tStart, "end": tecdata["start"][0], "tMap": "empty", "zMap": "empty", "hMap": "empty"}
+                    0, {"start": self.tStart, "end": tecdata["start"][0], "tMap": "empty", "zMap": "empty",
+                        "hMap": "empty", "vMap": "empty", "vRho": 0.0, "vOpt": "empty"}
                 )
-                tecdata = self._concatRows(tecdata, tmpTec, ["start", "end", "tMap", "zMap", "hMap"], prepend=True)
+                tecdata = self._concatRows(tecdata, tmpTec, self.TEC_COLUMNS, prepend=True)
+            # Gaps between events (an event ending before the next one starts,
+            # or the last one before the end of the run) get an explicit empty
+            # event: `getTectonics` moves to the next row only when it starts,
+            # so until 2026-12 an event's uplift and motion went on through the
+            # gap (and the last event to the end of the run).
+            tecdata = self._tectonicGaps(tecdata)
             self.tecdata = tecdata[tecdata["start"] >= self.tStart]
             self.tecdata.reset_index(drop=True, inplace=True)
 

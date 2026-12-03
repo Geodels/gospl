@@ -32,6 +32,9 @@ Class Tectonics
       ~Tectonics._readAdvectionData
       ~Tectonics._horizontalRates
       ~Tectonics._loadTecEvent
+      ~Tectonics._volcanicStep
+      ~Tectonics._volcanicRecord
+      ~Tectonics._volcCheck
       ~Tectonics._remapInterval
       ~Tectonics._barycentricTables
       ~Tectonics._nextRemap
@@ -66,6 +69,9 @@ Private functions
 .. automethod:: mesher.tectonics.Tectonics._readAdvectionData
 .. automethod:: mesher.tectonics.Tectonics._horizontalRates
 .. automethod:: mesher.tectonics.Tectonics._loadTecEvent
+.. automethod:: mesher.tectonics.Tectonics._volcanicStep
+.. automethod:: mesher.tectonics.Tectonics._volcanicRecord
+.. automethod:: mesher.tectonics.Tectonics._volcCheck
 .. automethod:: mesher.tectonics.Tectonics._remapInterval
 .. automethod:: mesher.tectonics.Tectonics._barycentricTables
 .. automethod:: mesher.tectonics.Tectonics._nextRemap

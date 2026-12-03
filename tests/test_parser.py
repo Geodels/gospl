@@ -125,11 +125,10 @@ def test_forcing_column_order():
     parser.input = {"tectonics": [{"start": 0.0, "end": 1000.0}]}
     parser._readTectonics()
     assert list(parser.tecdata.columns) == [
-        "start", "end", "tMap", "zMap", "hMap",
+        "start", "end", "tMap", "zMap", "hMap", "vMap", "vRho", "vOpt",
     ], (
         "tecdata column order drift. AGENTS.md says: "
-        "start, end, tMap, zMap, hMap. tectonics.py:78 reads iloc[nb,-1] "
-        "expecting hMap."
+        "start, end, tMap, zMap, hMap, vMap, vRho, vOpt (read by name)."
     )
 
     # ---- raindata: built via _readRain (uniform-only path) ----

@@ -26,6 +26,25 @@ In the most simple case of vertical-only displacements (*i.e.* uplift or subside
 During the model run and for each time step, the prescribed rates are applied on all vertices of all partition by increasing or decreasing their elevation values following imposed local subsidence or uplift rates. The vertical displacement is applied at the start of each time step, before the surface processes, so an output is the state after a complete step (uplift and erosion both applied) and a steady-state landscape does not depend on the time step. (Until November 2026 it was applied at the end of the step, and every output carried one un-eroded increment :math:`\mathrm{U\,\Delta t}`.)
 
 
+Volcanic emplacement
+---------------------------------
+
+A tectonic event may carry a map :yaml:`volcanic` of volcanic thickness :math:`T_v` (m) laid down between its :yaml:`start` and :yaml:`end` times :math:`t_s, t_e`. At the start of each step :math:`[t, t+\Delta t]`, with the uplift, the surface rises by
+
+.. math::
+
+  \Delta z_v = \sum_{\text{events}} T_v \, \frac{\min(t + \Delta t, t_e) - \max(t, t_s)}{t_e - t_s}
+
+(positive overlaps only), so the total is exactly :math:`T_v` whether or not the steps fall on the event times, and overlapping events add up. Unlike :yaml:`upsub`, this material loads the plate (next section). By default it joins the surface as bedrock: erosion removes it with the bedrock erodibility, and no stratigraphic layer records it.
+
+With :yaml:`volcanic_lithology` the step's :math:`\Delta z_v` is laid in the current stratigraphic layer as that lithology, through the same routine as a sediment deposit with a one-hot composition (all of it in the lithology's pile, porosity :math:`\phi_0` of the lithology). Its erodibility at the surface is then :math:`K \, k_s \, k_l`, with :math:`k_l` the lithology's factor (blended with the other lithologies of the top layer by thickness, as for any deposit) and :math:`k_s` the layer multiplier ``stratK``, set to :yaml:`volcanic_K` (default 1) for the volcanic part. When volcanic rock and sediment share a layer, ``stratK`` is their thickness-weighted average:
+
+.. math::
+
+  k_s \leftarrow \frac{k_s H_{old} + k_{dep} \, \Delta z}{H_{old} + \Delta z}
+
+(:math:`k_{dep}` = :yaml:`volcanic_K` for volcanic material, 1 for sediment, or ``Ksoil/K`` in regolith mode). The average is used only when an event sets :yaml:`volcanic_K`; otherwise a deposit sets the layer's multiplier, as before. Eroded volcanic material is sediment of its lithology: it carries :math:`k_l`, not :math:`k_s`. With provenance the deposit takes :yaml:`volcanic_class` (or the bedrock class), and with the groundwater geochemistry :yaml:`volcanic_pool` adds :math:`\Delta z_v \, A \, p_k` to the weatherable pool of species :math:`k`. The emplacement is a source of material, like the bedrock: it is not counted in the deposit budgets of the lithologies and provenance classes (a run summary of erosion and deposition sees the volcanic material when it is eroded).
+
 Horizontal advection
 ---------------------------------
 
@@ -165,6 +184,14 @@ When running goSPL in 2D, it is possible to compute the flexural isostasy equili
   The 2D solve runs **in parallel** directly on the mesh (no gather-to-root, no regular grid) and caches its operator and factorisation across time steps — only the surface load changes between steps — so it stays fast even on small meshes. Spatially-varying elastic thickness is handled in a single linear solve.
 
 It takes an initial (at time :math:`t`) and final topography (at time :math:`t + \Delta t`) (*i.e.* before and after erosion/deposition) and returns a corrected final topography that includes the effect of erosional/depositional unloading/loading. 
+
+The load of a flexure interval (one step, or ``interval`` steps) is, as an equivalent thickness of material of density :math:`\rho_c` (``rhoc``),
+
+.. math::
+
+  \Delta h_q = \left(h - h_{ref} - \sum \Delta z_{imposed}\right) + \Delta H_{ice} \frac{\rho_{ice}}{\rho_c} + \Delta z_v \frac{\rho_v}{\rho_c}, \qquad q = \rho_c \, g \, \Delta h_q
+
+where :math:`h_{ref}` is the surface after the vertical forcing of the interval's first step, :math:`\Delta z_{imposed}` the vertical forcing (:yaml:`upsub` and volcanic) of its later steps, :math:`\Delta H_{ice}` the change of ice thickness (:math:`\rho_{ice}` = 910 kg/m³) and :math:`\Delta z_v` the volcanic thickness emplaced in the interval with its density :math:`\rho_v` (``volcanic_density``). The imposed uplift and subsidence are thus never a load (they stand for motion that is already compensated), while erosion, deposition, ice and volcanic material are. Before December 2026 the vertical forcing of every step but the first of an interval was part of :math:`h - h_{ref}`: with ``interval`` > 1 and ``upsub``, earlier runs loaded the plate with that uplift (with ``interval: 1`` nothing changes). The volcanic load accumulated in an interval is carried by restarts.
 
 The approach solves the bi-harmonic equation governing the bending/flexure of a thin elastic plate floating on an inviscid fluid (the asthenosphere).
 

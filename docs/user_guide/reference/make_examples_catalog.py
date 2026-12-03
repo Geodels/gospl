@@ -102,6 +102,8 @@ def _modules(y, flat):
     tec = y.get("tectonics") or []
     if any(isinstance(r, dict) and "upsub" in r for r in tec):
         m.add("tectonics_vertical")
+    if any(isinstance(r, dict) and "volcanic" in r for r in tec):
+        m.add("volcanic")
     if any(isinstance(r, dict) and "hdisp" in r for r in tec):
         m.add("plate_interp" if dom.get("advect") == "interp" else "advection")
     if dom.get("interp_remap"):

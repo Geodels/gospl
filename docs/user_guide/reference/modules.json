@@ -825,6 +825,36 @@
    "mesh": "both"
   },
   {
+   "id": "volcanic",
+   "label": "Volcanic emplacement",
+   "block": "tectonics: volcanic",
+   "page": "user_guide/optfile2",
+   "summary": "Volcanic thickness maps laid down over tectonic events: they raise the surface and load the flexure with their own density; optionally recorded as a lithology with an in-place erodibility, a provenance class and a weathering pool.",
+   "group": "Tectonics",
+   "requires": [],
+   "requires_any": [],
+   "excludes": [],
+   "recommends": [
+    {
+     "id": "flexure_flat",
+     "why": "The volcanic load acts through the flexure (addprocess.applyFlexure, volcLoad)."
+    },
+    {
+     "id": "lithologies",
+     "why": "volcanic_lithology records the material as a lithology of its own (tectonics._volcCheck raises without the lithologies)."
+    },
+    {
+     "id": "provenance",
+     "why": "volcanic_class traces the material into the basin (tectonics._volcCheck)."
+    },
+    {
+     "id": "geochem",
+     "why": "volcanic_pool and weatherability_from: surface_class give the volcanics their own weathering chemistry (tectonics._volcCheck)."
+    }
+   ],
+   "mesh": "both"
+  },
+  {
    "id": "advection",
    "label": "Horizontal advection (upwind / iioe1 / iioe2)",
    "block": "tectonics: hdisp + domain: advect",

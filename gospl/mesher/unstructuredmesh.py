@@ -1132,11 +1132,36 @@ class UnstMesh(object):
 
         t0 = process_time()
 
+        # Vertical displacement of the step: the `upsub` rate and the volcanic
+        # thickness emplaced in the step (`Tectonics._volcanicStep`, which also
+        # adds its flexural load to `volcLoad`).
+        dz = None
+        volc = None
         if self.upsub is not None:
+            dz = self.upsub * self.dt
+        if getattr(self, "volcOn", False) and hasattr(self, "_volcSrc"):
+            volc = self._volcanicStep()
+            if volc is not None:
+                dz = volc if dz is None else dz + volc
+
+        if dz is not None:
             # Define vertical displacements
             tmp = self.hLocal.getArray().copy()
-            self.hLocal.setArray(tmp + self.upsub * self.dt)
+            self.hLocal.setArray(tmp + dz)
             self.localToGlobal(self.hLocal, self.hGlobal)
+            # The flexural load is the elevation change since the reference
+            # `hOldFlex`, which the eroder snapshots at the start of a flexure
+            # interval, after that step's vertical forcing. Imposed vertical
+            # motion is not a load (volcanics load through `volcLoad`), so on
+            # the later steps of an interval the reference moves with it.
+            # Until 2026-12 it did not: with `flexure: interval` > 1 the uplift
+            # of every step but the first of an interval loaded the plate.
+            if self.flexOn and self.flexCount % self.flex_interval != 0:
+                self.hOldFlex.setArray(self.hOldFlex.getArray() + dz)
+        if volc is not None:
+            # stratigraphy (lithology, in-place K, provenance class) and the
+            # geochemistry source pool of the emplaced material
+            self._volcanicRecord()
 
         if MPIrank == 0 and self.verbose:
             print(

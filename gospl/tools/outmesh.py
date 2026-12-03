@@ -1087,6 +1087,8 @@ class WriteMesh(object):
           step's erosion is recorded with them (``G > 0``);
         - ice: the raw thickness ``iceHL`` (``iceH`` is written floored and
           with 1 m on the sea, for viewing);
+        - flexure: the volcanic load of the current flexure interval
+          ``volcLoad`` (volcanic events);
         - groundwater: the surface of the last groundwater update
           ``gwZlast`` (duricrust breakdown), the water-table depth of that
           update ``wtDepth``, the across-bed lake flux ``gwLakeFlux`` (read by
@@ -1111,6 +1113,8 @@ class WriteMesh(object):
                     ("_lastDepoProvFrac", "array")]
         if getattr(self, "iceOn", False):
             out.append(("iceHL", "vec"))
+        if getattr(self, "volcLoad", None) is not None:
+            out.append(("volcLoad", "array"))
         if getattr(self, "gwOn", False):
             out += [("gwZlast", "array"), ("wtDepth", "array"), ("gwLakeFlux", "array"),
                     ("gwLakeInflow", "scalar"), ("rechargeL", "vec"), ("baseflowL", "vec")]

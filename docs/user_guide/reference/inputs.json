@@ -2945,6 +2945,60 @@
     "range": "n/a",
     "resolution": "none",
     "notes": "Undocumented in the user guide. Only used when the list has three elements (the third is not otherwise read)."
+   },
+   {
+    "key": "volcanic",
+    "unit": "[file, key] (m; npz, one value per vertex)",
+    "default": "none",
+    "meaning": "Volcanic thickness emplaced uniformly in time over the event; raises the surface and, with flexure, loads the plate.",
+    "range": "0 to a few km",
+    "resolution": "none",
+    "notes": "Unlike upsub it is a flexural load. Added as bedrock (no stratigraphic layer); negative values ignored."
+   },
+   {
+    "key": "volcanic_density",
+    "unit": "kg/m3",
+    "default": "2800",
+    "meaning": "Density of the volcanic material of the event, used for its flexural load.",
+    "range": "2000 to 3000",
+    "resolution": "none",
+    "notes": "Its later erosion unloads at flexure rhoc."
+   },
+   {
+    "key": "volcanic_lithology",
+    "unit": "lithology name",
+    "default": "none (bedrock, not recorded)",
+    "meaning": "Records the volcanic material in the stratigraphy as this lithology (its porosity, erodibility and diffusivity factors).",
+    "range": "a name of strata: lithologies, or coarse",
+    "resolution": "none",
+    "notes": "Needs strata: dual: True. Eroded volcanic material travels as this lithology."
+   },
+   {
+    "key": "volcanic_K",
+    "unit": "dimensionless",
+    "default": "1",
+    "meaning": "Erodibility multiplier of the volcanic rock while in place (layer stratK).",
+    "range": "0.01 to 1",
+    "resolution": "none",
+    "notes": "Needs volcanic_lithology. Not carried by the eroded material; averaged by thickness with sediment of the same layer."
+   },
+   {
+    "key": "volcanic_class",
+    "unit": "provenance class index",
+    "default": "bedrock source class",
+    "meaning": "Provenance (rock) class of the volcanic material.",
+    "range": "0 to classes - 1",
+    "resolution": "none",
+    "notes": "Needs provenance and volcanic_lithology. With geochem weatherability_from: surface_class it sets the weatherability of the exposed volcanics."
+   },
+   {
+    "key": "volcanic_pool",
+    "unit": "list, one per geochem species (m3 per m3 of rock)",
+    "default": "none",
+    "meaning": "Weatherable volume of each species added to the geochemistry source pool per volume of emplaced rock.",
+    "range": "0 to 1",
+    "resolution": "none",
+    "notes": "Needs groundwater: geochem."
    }
   ]
  },

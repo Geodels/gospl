@@ -230,9 +230,11 @@ MOD_INPUTS = {
     "flexure_flat": [("flexure", None)],
     "flexure_global": [("flexure", None)],
     "temap": [("temap[]", None)],
-    "tectonics_vertical": [("tectonics[]", None)],
-    "advection": [("domain", ["advect"]), ("tectonics[]", None)],
-    "plate_interp": [("domain", ["advect"]), ("tectonics[]", None)],
+    "tectonics_vertical": [("tectonics[]", ["start", "end", "upsub", "zfit"])],
+    "volcanic": [("tectonics[]", ["start", "end", "volcanic", "volcanic_density", "volcanic_lithology",
+                                  "volcanic_K", "volcanic_class", "volcanic_pool"])],
+    "advection": [("domain", ["advect"]), ("tectonics[]", ["start", "end", "hdisp"])],
+    "plate_interp": [("domain", ["advect"]), ("tectonics[]", ["start", "end", "hdisp"])],
     "interp_remap": [("domain", ["interp_remap"])],
     "cyclic": [("domain", ["bc"])],
 }
@@ -260,7 +262,7 @@ MOD_TECH = {
     "geochem": "tech_guide/groundwater", "river_load": "tech_guide/groundwater",
     "marine_coupling": "tech_guide/groundwater", "ice": "tech_guide/ice",
     "flexure_flat": "tech_guide/tecto", "flexure_global": "tech_guide/tecto", "temap": "tech_guide/tecto",
-    "tectonics_vertical": "tech_guide/tecto", "advection": "tech_guide/tecto",
+    "tectonics_vertical": "tech_guide/tecto", "volcanic": "tech_guide/tecto", "advection": "tech_guide/tecto",
     "plate_interp": "tech_guide/tecto", "interp_remap": "tech_guide/tecto", "cyclic": "tech_guide/tecto",
 }
 
@@ -324,6 +326,7 @@ MOD_YAML = {
                        ("flexure", "rhoc", "2300.", "flexure"), ("flexure", "rhoa", "3300.", "flexure")],
     "temap": [("", "temap", "\n  - start: 0.\n    uniform: 3.e4   # elastic thickness (m), or map: ['te', 't']", "temap[]")],
     "tectonics_vertical": [("", "tectonics", "\n  - start: 0.\n    end: {end}\n    upsub: ['uplift', 'u']   # npz: uplift rate per vertex (m/yr)", "tectonics[]")],
+    "volcanic": [("", "tectonics", "\n  - start: 0.\n    end: {end}\n    volcanic: ['volcanics', 'th']   # npz: thickness per vertex (m), laid down over the event\n    volcanic_density: 2800.", "tectonics[]")],
     "advection": [("domain", "advect", "'iioe2'", "domain"),
                   ("", "tectonics", "\n  - start: 0.\n    end: {end}\n    hdisp: ['hdisp', 'h']   # npz: horizontal velocity per vertex (m/yr)", "tectonics[]")],
     "plate_interp": [("domain", "advect", "'interp'", "domain"),
