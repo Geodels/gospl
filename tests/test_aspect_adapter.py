@@ -103,7 +103,8 @@ if mode == "coupled":
         m = A.get_model()
         z, order = gather_fields(m, gospl.COMM)
         hist = A._st.history
-        if case == "sphere":
+        npts = gospl.COMM.allreduce(len(A._st.points))
+        if case == "sphere" and not A._st.coarse:
             # the rates the adapter gives goSPL, against omega x x_goSPL
             pts = A._st.points
             v = rates_sphere(pts, 0.0)
@@ -114,12 +115,12 @@ if mode == "coupled":
             uerr = np.abs(up - VR).max() / VR
             errs = gospl.COMM.gather((herr, uerr), root=0)
         if world.Get_rank() == 0:
-            out = dict(z=z, order=order, steps=[h["steps"] for h in hist],
+            out = dict(z=z, order=order, npts=npts, steps=[h["steps"] for h in hist],
                        vol=[h["volume"] for h in hist], volret=[h["volume_returned"] for h in hist],
                        disp=res["displacement"], initial=res["initial"], near=res["near"],
                        z_steps=np.array(snaps),
                        disp_steps=np.array([h["displacement"] for h in res["history"]]))
-            if case == "sphere":
+            if case == "sphere" and not A._st.coarse:
                 out["herr"] = max(e[0] for e in errs)
                 out["uerr"] = max(e[1] for e in errs)
             if case == "profile":
@@ -577,3 +578,47 @@ def test_plugin_start_on_part_of_the_ranks(tmp_path, n_gospl):
                        cwd=tmp_path, env=mpi_child_env(), capture_output=True, text=True,
                        timeout=MPI_TIMEOUT)
     assert r.returncode == 0 and (tmp_path / "done").exists(), r.stdout[-3000:] + r.stderr[-3000:]
+
+
+@pytest.mark.mpi
+@pytest.mark.parametrize("case", ["sphere", "box"])
+def test_coarse_exchange(tmp_path, case):
+    """`configure(exchange=...)`: ASPECT is evaluated at coarse points split
+    across goSPL's ranks (none lost or repeated), goSPL interpolates the
+    velocity to its nodes (linearly in the points' triangles), and the change
+    returned at each point is the mean of its nearest nodes, so the returned
+    volume is goSPL's change. The surface stays within 1 % of the run that
+    evaluates ASPECT at every node (sphere: 0.35 % with 589 points for 3,000
+    nodes, erosion off)."""
+    if case == "sphere":
+        _sphere(tmp_path)
+        # no erosion: on this small closed sphere goSPL's erosion amplifies
+        # any 0.5 % change of the uplift pattern into metres (a smooth 0.5 %
+        # perturbation with every node evaluated does the same), so the
+        # comparison isolates the exchange
+        yml = tmp_path / "sph.yml"
+        yml.write_text(yml.read_text().replace("    K: 1.e-6", "    K: 0."))
+        base = dict(input="sph.yml", outer_radius=6371.0e3)
+        spacing = 1.0e6
+    else:
+        _flat(tmp_path)
+        base = dict(input="flat_advect.yml", xy_offset=(2000.0, 2000.0))
+        spacing = 1000.0
+    runs = {}
+    for tag, opts in (("full", base), ("coarse", dict(base, exchange=spacing))):
+        s = _script(tmp_path, "gs_" + tag, **opts)
+        runs[tag] = _child(tmp_path, 2, dict(case=case, mode="coupled", script=s, times=TIMES,
+                                             n_ranks=2, out=tag + ".npz"))
+    full, coarse = runs["full"], runs["coarse"]
+    assert int(coarse["npts"]) < int(full["npts"])
+    if case == "sphere":
+        n = int(round(4.0 * np.pi * 6371.0e3 ** 2 / (0.5 * np.sqrt(3.0) * spacing ** 2)))
+        assert int(coarse["npts"]) == n
+    vol, ret = np.asarray(coarse["vol"]), np.asarray(coarse["volret"])
+    moved = np.abs(vol) > 0
+    assert moved.any()
+    np.testing.assert_allclose(ret[moved], vol[moved], rtol=1e-10)
+    dz_full = full["z"] - full["z_steps"][0]
+    dz_coarse = coarse["z"] - coarse["z_steps"][0]
+    err = np.sqrt(np.mean((dz_coarse - dz_full) ** 2)) / np.sqrt(np.mean(dz_full ** 2))
+    assert err < 0.01, err

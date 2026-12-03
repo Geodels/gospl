@@ -167,6 +167,17 @@ and the ASPECT parameter file selects the plugin:
      - length (m) over which the returned change is smoothed, about ASPECT's
        surface spacing when goSPL's mesh is much finer (ASPECT gives each of
        its surface nodes the change at the nearest goSPL node)
+   * - ``exchange``
+     - spherical shell or 3-D box: spacing (m) of the points where ASPECT is
+       evaluated, instead of every goSPL node (default). Set it to about
+       ASPECT's surface cell size when goSPL's mesh is much finer: evaluating
+       ASPECT at the 5.9 M nodes of a 10 km global mesh costs more than
+       ASPECT's own step. goSPL interpolates the velocity and the fields
+       linearly in the triangles of the points, and returns at each point the
+       area-weighted mean change of the goSPL nodes nearest to it (the
+       returned volume is goSPL's). Checked through the mock ASPECT: 0.35 %
+       from the full exchange (589 points for 3,000 nodes, a rigid rotation
+       and radial uplift, erosion off)
    * - ``time_offset``
      - goSPL time minus ASPECT time (years)
    * - ``verbose``

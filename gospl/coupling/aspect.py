@@ -55,7 +55,10 @@ Conventions:
   node. When goSPL's mesh is much finer than ASPECT's surface, set
   ``smoothing`` (m, about ASPECT's surface spacing): the change is smoothed
   (``(I - L^2 lap) s = dh``, volume-conserving away from open edges)
-  before it is returned.
+  before it is returned; and, on a shell or a 3-D box, ``exchange`` (m,
+  about ASPECT's surface spacing): ASPECT is evaluated at points of that
+  spacing instead of every goSPL node, and the change returned at each point
+  is the mean over the goSPL nodes nearest to it.
 - goSPL's flexure must be off (ASPECT carries the load). Horizontal motion
   needs ``advect`` in the goSPL input (``interp`` with ``interp_remap`` on a
   sphere). goSPL writes its own outputs (its ``tout``).
@@ -79,7 +82,7 @@ __all__ = ["configure", "initialize", "set_mesh_information", "get_grid_x",
            "get_model", "YEAR"]
 
 _DEFAULTS = dict(input=None, datum=0.0, xy_offset=(0.0, 0.0), outer_radius=None,
-                 smoothing=None, time_offset=0.0, profile_axis="x",
+                 smoothing=None, exchange=None, time_offset=0.0, profile_axis="x",
                  profile_spacing=None, verbose=False, fields_hook=None)
 _cfg = dict(_DEFAULTS)
 _st = None
@@ -94,6 +97,14 @@ def configure(**options):
     :arg xy_offset: box: ASPECT x, y minus goSPL x, y (m)
     :arg outer_radius: spherical shell: ASPECT's outer radius (m, required)
     :arg smoothing: length (m) over which the returned change is smoothed
+    :arg exchange: spacing (m) of the points where ASPECT is evaluated, on a
+        spherical shell or a 3-D box (default: every goSPL node). With a goSPL
+        mesh much finer than ASPECT's surface, evaluating ASPECT at every
+        node costs more than ASPECT's own step (5.9 M nodes on a 10 km global
+        mesh): ASPECT is evaluated at quasi-uniform points of this spacing
+        (about ASPECT's surface cell size), goSPL interpolates its velocity
+        and fields to its nodes (linearly, in the triangles of the points), and returns at each point the area-weighted mean change of
+        the goSPL nodes nearest to it (the returned volume is goSPL's)
     :arg time_offset: goSPL time minus ASPECT time (years)
     :arg profile_axis: 2-D box: goSPL axis along ASPECT's profile, x or y
     :arg profile_spacing: 2-D box: spacing of the profile points (m;
@@ -134,6 +145,7 @@ class _State(object):
         self.history = []
         self._ksp = None
         self._mat = None
+        self.coarse = False
 
     def setup(self, dim):
         if self.dim == dim:
@@ -161,6 +173,8 @@ class _State(object):
         else:
             self.geom = "profile"
             self._setupProfile()
+        if _cfg["exchange"] and self.geom != "profile":
+            self._setupCoarse(float(_cfg["exchange"]))
 
     def _setupProfile(self):
         from mpi4py import MPI
@@ -184,9 +198,139 @@ class _State(object):
         # the profile points belong to goSPL's first rank
         self.points = self.centres[:, None] if self.comm.Get_rank() == 0 else np.zeros((0, 1))
 
+    def _setupCoarse(self, spacing):
+        """Exchange points of about ``spacing`` (m), the same on every goSPL
+        rank: a Fibonacci sphere on ASPECT's outer radius, or a regular grid
+        on the box; each rank evaluates a contiguous block of them. Built
+        once: for every local node the 3 points of its triangle and their
+        linear weights (velocity and fields), and for every owned node its
+        nearest point (returned change). Collective."""
+        from mpi4py import MPI
+        from scipy.spatial import cKDTree
+
+        m = self.model
+        if self.geom == "sphere":
+            n = max(12, int(round(4.0 * np.pi * self.Ra ** 2 / (0.5 * np.sqrt(3.0) * spacing ** 2))))
+            k = np.arange(n) + 0.5
+            ph = np.arccos(1.0 - 2.0 * k / n)
+            th = np.pi * (1.0 + 5.0 ** 0.5) * k
+            cu = np.column_stack([np.cos(th) * np.sin(ph), np.sin(th) * np.sin(ph), np.cos(ph)])
+            ckey, nkey = cu, self.unit                    # unit vectors
+            cpts = cu * self.Ra
+        else:
+            off = np.asarray(_cfg["xy_offset"], dtype=np.float64)
+            xy = m.lcoords[self.own, :2]
+            lo = np.array([self.comm.allreduce(float(xy[:, i].min()), op=MPI.MIN) for i in (0, 1)])
+            hi = np.array([self.comm.allreduce(float(xy[:, i].max()), op=MPI.MAX) for i in (0, 1)])
+            nx, ny = [max(2, int(round((hi[i] - lo[i]) / spacing)) + 1) for i in (0, 1)]
+            X, Y = np.meshgrid(np.linspace(lo[0], hi[0], nx), np.linspace(lo[1], hi[1], ny))
+            ckey = np.column_stack([X.ravel(), Y.ravel()])
+            nkey = m.lcoords[:, :2]
+            cpts = ckey + off
+        self.nc = len(ckey)
+        nr, r = self.comm.Get_size(), self.comm.Get_rank()
+        self.cstart = np.array([(self.nc * i) // nr for i in range(nr + 1)])
+        self.points = cpts[self.cstart[r]:self.cstart[r + 1]]
+        tree = cKDTree(ckey)
+        self.cIdx, self.cW, i0 = self._linearWeights(ckey, nkey, tree)
+        self.cNear = i0[self.own]
+        self.cArea = self.comm.allreduce(np.bincount(self.cNear, self.area, self.nc), op=MPI.SUM)
+        # points with no goSPL node nearest to them take the value of the
+        # nearest point that has some
+        empty = self.cArea <= 0.0
+        self.cFill = None
+        if empty.any():
+            have = np.flatnonzero(~empty)
+            self.cFill = (np.flatnonzero(empty), have[cKDTree(ckey[have]).query(ckey[empty])[1]])
+        self.coarse = True
+
+    def _linearWeights(self, ckey, nkey, tree):
+        """Linear interpolation from the points to the local nodes: the
+        weights of each node in the triangle of points that contains it
+        (sphere: the convex hull of the unit vectors, normalised barycentric
+        weights; box: Delaunay triangles), exact for a linear field (to second
+        order on the sphere). A node outside every candidate triangle takes
+        inverse-distance weights of its 3 nearest points. Returns (indices,
+        weights, nearest point) per node."""
+        from scipy.spatial import ConvexHull, Delaunay
+
+        nl = len(nkey)
+        d, near = tree.query(nkey, k=min(3, self.nc))
+        if d.ndim == 1:
+            d, near = d[:, None], near[:, None]
+        idx = np.zeros((nl, 3), dtype=np.int64)
+        w = np.zeros((nl, 3))
+        found = np.zeros(nl, dtype=bool)
+        if self.nc >= 4 and self.geom == "sphere":
+            tris = ConvexHull(ckey).simplices
+            # triangles around each point (padded with -1)
+            cnt = np.bincount(tris.ravel(), minlength=self.nc)
+            inc = -np.ones((self.nc, cnt.max()), dtype=np.int64)
+            fill = np.zeros(self.nc, dtype=np.int64)
+            for t, tri in enumerate(tris):
+                for v in tri:
+                    inc[v, fill[v]] = t
+                    fill[v] += 1
+            for col in range(near.shape[1]):              # nearest, then 2nd, 3rd
+                todo = np.flatnonzero(~found)
+                if len(todo) == 0:
+                    break
+                cand = inc[near[todo, col]]               # (n, c) triangles
+                for c in range(cand.shape[1]):
+                    sel = todo[(cand[:, c] >= 0) & ~found[todo]]
+                    if len(sel) == 0:
+                        continue
+                    t = cand[np.searchsorted(todo, sel), c]
+                    M = np.transpose(ckey[tris[t]], (0, 2, 1))     # columns = vertices
+                    lam = np.linalg.solve(M, nkey[sel][:, :, None])[:, :, 0]
+                    ok = (lam >= -1.0e-12).all(axis=1)
+                    sel, t, lam = sel[ok], t[ok], lam[ok]
+                    idx[sel] = tris[t]
+                    w[sel] = lam / lam.sum(axis=1)[:, None]
+                    found[sel] = True
+        elif self.nc >= 3:
+            dl = Delaunay(ckey)
+            s = dl.find_simplex(nkey)
+            ok = s >= 0
+            T = dl.transform[s[ok]]
+            b = np.einsum("ijk,ik->ij", T[:, :2, :], nkey[ok] - T[:, 2, :])
+            idx[ok] = dl.simplices[s[ok]]
+            w[ok] = np.column_stack([b, 1.0 - b.sum(axis=1)])
+            found = ok
+        miss = ~found
+        if miss.any():
+            dm = np.maximum(d[miss], 1.0e-12 * (1.0 + d.max()))
+            wm = 1.0 / dm ** 2
+            k = d.shape[1]
+            idx[miss, :k] = near[miss]
+            w[miss, :k] = wm / wm.sum(axis=1)[:, None]
+        return idx, w, near[:, 0]
+
+    def _gatherCoarse(self, block):
+        """This rank's block of point values -> all points, on every rank."""
+        parts = self.comm.allgather(np.asarray(block, dtype=np.float64))
+        return np.concatenate(parts, axis=0)
+
+    def _interp(self, allvals):
+        """Point values (all points) -> local goSPL nodes."""
+        v = np.asarray(allvals)
+        if v.ndim == 1:
+            return np.einsum("ij,ij->i", v[self.cIdx], self.cW)
+        return np.einsum("ijk,ij->ik", v[self.cIdx], self.cW)
+
     def toAspect(self, f_own):
         """Owned-node values to the values at this rank's evaluation points
-        (profile: area-weighted mean per profile point). Collective."""
+        (profile: area-weighted mean per profile point; coarse exchange:
+        area-weighted mean of the nodes nearest to each point). Collective."""
+        if self.coarse:
+            from mpi4py import MPI
+
+            s = self.comm.allreduce(np.bincount(self.cNear, self.area * f_own, self.nc), op=MPI.SUM)
+            mean = s / np.where(self.cArea > 0, self.cArea, 1.0)
+            if self.cFill is not None:
+                mean[self.cFill[0]] = mean[self.cFill[1]]
+            r = self.comm.Get_rank()
+            return np.ascontiguousarray(mean[self.cstart[r]:self.cstart[r + 1]])
         if self.geom != "profile":
             return np.ascontiguousarray(f_own, dtype=np.float64)
         from mpi4py import MPI
@@ -216,13 +360,13 @@ class _State(object):
         if self.geom == "box":
             v = np.column_stack([solution["x velocity"], solution["y velocity"],
                                  solution["z velocity"]]) * YEAR
-            v = m.localFromOwned(v)
+            v = self._interp(self._gatherCoarse(v)) if self.coarse else m.localFromOwned(v)
             hd = np.zeros((m.lpoints, 3))
             hd[:, :2] = v[:, :2]
             return v[:, 2], hd
         v = np.column_stack([solution["x velocity"], solution["y velocity"],
                              solution["z velocity"]]) * YEAR
-        v = m.localFromOwned(v)
+        v = self._interp(self._gatherCoarse(v)) if self.coarse else m.localFromOwned(v)
         up = np.einsum("ij,ij->i", v, self.unit)
         hd = (v - up[:, None] * self.unit) * (self.Rg / self.Ra)
         return up, hd
@@ -242,7 +386,9 @@ class _State(object):
                 out[k] = np.interp(self.u, self.centres, vals[k])
             return out
         for k in names:
-            out[k] = self.model.localFromOwned(np.asarray(solution[k], dtype=np.float64))
+            f = np.asarray(solution[k], dtype=np.float64)
+            out[k] = (self._interp(self._gatherCoarse(f)) if self.coarse
+                      else self.model.localFromOwned(f))
         return out
 
     def whole(self, f_local):
@@ -292,6 +438,15 @@ class _State(object):
         from mpi4py import MPI
 
         return self.comm.allreduce(float(np.sum(self.area * f_own)), op=MPI.SUM)
+
+    def volumeReturned(self, ret):
+        """Volume of the change returned at this rank's evaluation points:
+        coarse exchange, each point's mean times the area of its nodes."""
+        from mpi4py import MPI
+
+        r = self.comm.Get_rank()
+        a = self.cArea[self.cstart[r]:self.cstart[r + 1]]
+        return self.comm.allreduce(float(np.sum(a * ret)), op=MPI.SUM)
 
     def destroy(self):
         for o in (self._ksp, self._mat):
@@ -428,13 +583,15 @@ def update_until(solution, aux):
     if _cfg["smoothing"]:
         dh = st.smooth(dh)
     out = dh[st.own]
+    ret = st.toAspect(out)
     st.history.append({"aspect_time": t, "gospl_from": t0, "gospl_to": m.tNow,
                        "steps": max(nstep, 0), "volume": vol,
-                       "volume_returned": st.volume(out)})
+                       "volume_returned": (st.volumeReturned(ret) if st.coarse
+                                           else st.volume(out))})
     if _cfg["verbose"] and st.comm.Get_rank() == 0:
         print("[gospl-aspect] ASPECT t = %.6g yr: goSPL %.6g -> %.6g yr (%d steps), "
               "volume change %.6g m3" % (t, t0, m.tNow, max(nstep, 0), vol), flush=True)
-    return st.toAspect(out)
+    return ret
 
 
 def _ckptPath(info, key):

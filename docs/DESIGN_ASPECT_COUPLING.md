@@ -113,7 +113,13 @@ The lithology of the deposits as boundary composition would need more C++
 `gospl/coupling/aspect.py`, a module with the functions of section 1.2,
 reading a goSPL input file named in an environment variable or a small
 `aspect_gospl.yml` next to the ASPECT parameter file (YAML path, datum,
-smoothing length, options below).
+smoothing length, options below). With a goSPL mesh much finer than
+ASPECT's surface, `configure(exchange=<spacing>)` evaluates ASPECT at
+quasi-uniform points of that spacing instead of every goSPL node (added
+2026-12-04: on Gadi a coupled refinement-4 shell with goSPL's 5.9 M-node
+10 km mesh did 4 steps in 2 h, against 6 steps in 8 min for ASPECT alone);
+goSPL interpolates linearly in the points' triangles and returns the
+area-weighted mean change of the nodes nearest to each point.
 
 ### 2.1 Set-up
 
