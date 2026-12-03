@@ -28,12 +28,14 @@ Design and limits: `docs/DESIGN_ASPECT_COUPLING.md`; user guide: the page
 
 ## Status
 
-Written against ASPECT `main` at `4f97e0375d` (2026-11-27), **not compiled
-yet** (no ASPECT build was at hand). The goSPL side (`gospl.coupling.aspect`)
-is tested through `gospl.coupling.mock_aspect`, which makes ASPECT's calls
-(`tests/test_aspect_adapter.py`, including this folder's example). First
-steps on a machine with ASPECT: build the plugin, run `examples/rift_2d`,
-check a clean exit.
+Written against ASPECT `main` at `4f97e0375d` (2026-11-27). Compiled and
+run on NCI Gadi in December 2026 with ASPECT 3.2.0-pre (`fb0a70cde`) and
+deal.II 9.8.0: `examples/rift_2d` on 4 ranks (goSPL on 1) ran its 1 Myr in
+43 s; `examples/rift_2d/plot_results.py` draws its results (figures in the user
+guide, *Coupling with ASPECT*). The 3-D shell example is not yet run. The
+goSPL side (`gospl.coupling.aspect`) is also tested through
+`gospl.coupling.mock_aspect`, which makes ASPECT's calls
+(`tests/test_aspect_adapter.py`, including this folder's examples).
 
 ## Build
 
@@ -145,6 +147,7 @@ model `mesh deformation`), as with the FastScape and Landlab plugins.
       cd examples/rift_2d
       python make_mesh.py               # rift_mesh.npz
       mpirun -n 4 aspect rift_2d.prm    # libgospl.release.so in ../../
+      python plot_results.py            # figures from output-rift-2d and gospl_rift
 
 - `examples/shell_3d`: whole-mantle convection in a 3-D spherical shell (3481
   to 6336 km, plumes and downwellings from a degree 3-4 temperature
@@ -166,10 +169,10 @@ Without ASPECT, the goSPL side of both examples runs through the mock
 
 ## Building and running on NCI Gadi
 
-The deal.II and ASPECT builds (steps 1 to 3) follow builds made on Gadi;
-**the plugin and the runs (steps 4 to 6) are an outline, not yet tried
-there**: module versions and paths may need adjusting (`module avail`). The one constraint that matters: one PETSc
-per process. goSPL's petsc4py comes from Gadi's `petsc/3.21.3` module, so
+Steps 1 to 5 follow the builds and the first coupled run made on Gadi
+(December 2026); **the 3-D shell job (step 6) is not yet tried there**.
+Module versions and paths may need adjusting (`module avail`). The one
+constraint that matters: one PETSc per process. goSPL's petsc4py comes from Gadi's `petsc/3.21.3` module, so
 deal.II is built **without PETSc** (Trilinos and p4est for ASPECT's solvers).
 Everything goes in `$HOME/coupling`; `<project>` is your NCI project code.
 
@@ -261,6 +264,37 @@ Everything goes in `$HOME/coupling`; `<project>` is your NCI project code.
    module, not the virtual environment itself: goSPL and its packages are
    found at run time only because the environment is active, so keep it
    activated in the job script (the coupling relies on it).
+
+   **One HDF5 in the process.** candi builds HDF5 (`hdf5-<version>` in its
+   installation folder) and ASPECT links it. In ASPECT's process that library
+   is loaded first and every module uses it, so the `h5py` of the
+   environment must be built against it: a pip wheel brings its own HDF5 and
+   fails at its import inside ASPECT (`h5py is running against HDF5 1.12.2
+   when it was built against 2.0.0`, then `ValueError: Not a datatype`).
+   Find the library ASPECT uses and rebuild `h5py` against it (same
+   modules, environment active). Gadi's compute nodes have no internet
+   access: run the `pip` command on a login node (or in the `copyq`
+   queue), where pip can download the source:
+
+       ldd ./aspect-release | grep -i hdf5          # .../hdf5-1.12.2/lib/libhdf5.so.200
+       H5=$HOME/coupling/dealii-candi/hdf5-1.12.2   # the folder above that lib/
+       grep -i "parallel hdf5" $H5/lib/libhdf5.settings
+       # HDF5_VERSION: the version of $H5 (the hdf5 module sets it to its own,
+       # 1.12.1p, which the h5py build reads and rejects)
+       # build against the environment's numpy and mpi4py (no isolated build,
+       # which would compile a second mpi4py first, silently, for minutes)
+       pip install --upgrade "Cython>=3" pkgconfig "setuptools>=77" wheel   # h5py 3.16 needs setuptools 77
+       # "Parallel HDF5: yes":
+       CC=mpicc HDF5_MPI=ON HDF5_DIR=$H5 HDF5_VERSION=1.12.2 pip install -v --force-reinstall --no-deps \
+           --no-build-isolation --no-binary=h5py h5py
+       # "Parallel HDF5: no":
+       HDF5_DIR=$H5 HDF5_VERSION=1.12.2 pip install -v --force-reinstall --no-deps \
+           --no-build-isolation --no-binary=h5py h5py
+       python -c "import h5py; print(h5py.version.hdf5_version, h5py.get_config().mpi)"
+       ldd $(python -c "import h5py, os; print(os.path.dirname(h5py.__file__))")/defs*.so | grep hdf5
+
+   goSPL alone runs with this `h5py` as well (each processor writes its own
+   files).
 
 4. **The plugin**, against that ASPECT:
 

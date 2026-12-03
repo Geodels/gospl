@@ -294,9 +294,10 @@ Running on NCI Gadi
 
 .. warning::
 
-    The deal.II and ASPECT builds (steps 1 to 3) follow builds made on Gadi;
-    the plugin and the runs (steps 4 to 6) are an outline, not yet tried
-    there: module versions and paths may need adjusting (``module avail``).
+    Steps 1 to 5 follow the builds and the first coupled run made on Gadi
+    (December 2026, :ref:`results below <aspect_rift_gadi>`); the 3-D shell
+    job (step 6) is not yet tried there. Module versions and paths may need
+    adjusting (``module avail``).
 
 The one constraint that matters is **one PETSc per process**. goSPL's
 petsc4py comes from Gadi's ``petsc/3.21.3`` module, so deal.II is built
@@ -414,6 +415,39 @@ goes in ``$HOME/coupling``; ``<project>`` is your NCI project code.
    found at run time only because the environment is active, so keep it
    activated in the job script (the coupling relies on it).
 
+   **One HDF5 in the process.** candi builds HDF5 (``hdf5-<version>`` in its
+   installation folder) and ASPECT links it. In ASPECT's process that library
+   is loaded first and every module uses it, so the ``h5py`` of the
+   environment must be built against it: a pip wheel brings its own HDF5 and
+   fails at its import inside ASPECT (``h5py is running against HDF5 1.12.2
+   when it was built against 2.0.0``, then ``ValueError: Not a datatype``).
+   Find the library ASPECT uses and rebuild ``h5py`` against it (same
+   modules, environment active). Gadi's compute nodes have no internet
+   access: run the ``pip`` command on a login node (or in the ``copyq``
+   queue), where pip can download the source:
+
+   .. code-block:: bash
+
+       ldd ./aspect-release | grep -i hdf5          # .../hdf5-1.12.2/lib/libhdf5.so.200
+       H5=$HOME/coupling/dealii-candi/hdf5-1.12.2   # the folder above that lib/
+       grep -i "parallel hdf5" $H5/lib/libhdf5.settings
+       # HDF5_VERSION: the version of $H5 (the hdf5 module sets it to its own,
+       # 1.12.1p, which the h5py build reads and rejects)
+       # build against the environment's numpy and mpi4py (no isolated build,
+       # which would compile a second mpi4py first, silently, for minutes)
+       pip install --upgrade "Cython>=3" pkgconfig "setuptools>=77" wheel   # h5py 3.16 needs setuptools 77
+       # "Parallel HDF5: yes":
+       CC=mpicc HDF5_MPI=ON HDF5_DIR=$H5 HDF5_VERSION=1.12.2 pip install -v --force-reinstall --no-deps \
+           --no-build-isolation --no-binary=h5py h5py
+       # "Parallel HDF5: no":
+       HDF5_DIR=$H5 HDF5_VERSION=1.12.2 pip install -v --force-reinstall --no-deps \
+           --no-build-isolation --no-binary=h5py h5py
+       python -c "import h5py; print(h5py.version.hdf5_version, h5py.get_config().mpi)"
+       ldd $(python -c "import h5py, os; print(os.path.dirname(h5py.__file__))")/defs*.so | grep hdf5
+
+   goSPL alone runs with this ``h5py`` as well (each processor writes its own
+   files).
+
 4. **The plugin**, against that ASPECT:
 
    .. code-block:: bash
@@ -471,6 +505,60 @@ goes in ``$HOME/coupling``; ``<project>`` is your NCI project code.
    ``output-shell-3d/gospl_checkpoints/``), goSPL to ``gospl_globe/``. To
    restart, set ``set Resume computation = true`` in ``shell_3d.prm`` and
    submit again.
+
+.. _aspect_rift_gadi:
+
+The rift example on Gadi
+^^^^^^^^^^^^^^^^^^^^^^^^
+
+The first coupled run, ``contrib/aspect/examples/rift_2d`` as it is in the
+repository (December 2026): ASPECT 3.2.0-pre (``fb0a70cde``) with deal.II
+9.8.0, Trilinos 16.2.2 and p4est 2.8.7, optimized build, on 4 ranks of a
+Gadi node, goSPL on the first of them. ASPECT's 200 x 100 km box extends at
+1 cm/yr for 1 Myr (50 steps of 20 kyr); goSPL runs its 5 kyr steps on a 200 x
+20 km strip along the profile (4,221 nodes), with its sea level at -200 m.
+The run took 43 s, 30 % of it in goSPL (12.9 s of updates, plus 15 s building
+the evaluation grid at the start and after the two initial mesh refinements).
+
+.. figure:: ../../images/aspect_rift_profiles.png
+   :width: 100 %
+   :align: center
+
+   Top: ASPECT's top surface (dots, at ASPECT's surface points) and goSPL's
+   elevation averaged across the strip (lines), every 200 kyr. The two codes
+   carry the same surface: ASPECT moves its top boundary with the changes
+   goSPL returns, and goSPL follows ASPECT's velocity. The rift floor sinks
+   to -2,390 m and the shoulders rise to +1,370 m. Bottom: goSPL's
+   cumulative erosion and deposition (averaged across the strip): the
+   shoulders are eroded by up to 190 m, and sediment fills narrow belts in
+   the rift.
+
+.. figure:: ../../images/aspect_rift_surface.png
+   :width: 100 %
+   :align: center
+
+   goSPL's strip at 300, 600 and 1000 kyr (the strip is stretched twice
+   across): elevation, rivers and coastline (sea level -200 m), and the
+   cumulative erosion and deposition at 1 Myr. The rivers of the shoulders
+   drain to the two ends of the strip (fixed outlets) and into the rift.
+   The deep erosion along the southern edge between 15 and 40 km is a river
+   trapped against the wall of this narrow strip, an effect of the 20 km
+   width, not of the coupling.
+
+.. figure:: ../../images/aspect_rift_budget.png
+   :width: 100 %
+   :align: center
+
+   Left: volumes goSPL eroded and deposited, per km of strip width: 9.8 and
+   2.4 km\ :sup:`3` at 1 Myr; the rest leaves through the ends of the strip.
+   Right: lowest and highest points of ASPECT's top surface.
+
+To draw these figures from a run, with ASPECT's output folder and goSPL's in
+the example folder:
+
+.. code-block:: bash
+
+    python plot_results.py --aspect output-rift-2d --gospl gospl_rift --out figures
 
 Testing without ASPECT
 ^^^^^^^^^^^^^^^^^^^^^^

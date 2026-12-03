@@ -2,7 +2,10 @@
 ###############################################################################
 # NCI Gadi: the 3-D spherical-shell ASPECT run with goSPL on its surface.
 #
-#   qsub -v ASPECT=$HOME/coupling/aspect/build/aspect-release,GOSPL_VENV=$HOME/gospl-env/bin/activate run_gadi.pbs
+#   python make_mesh.py               # once, on a login node
+#   qsub -v GOSPL_VENV=$HOME/<your env>/bin/activate run_gadi.pbs
+#
+# (ASPECT=... and DEALII_ENV=... override the default ASPECT and deal.II paths.)
 #
 # ASPECT built with ASPECT_WITH_PYTHON=ON against the goSPL venv's Python, and
 # libgospl.release.so built in contrib/aspect (contrib/aspect/README.md, "Building and
@@ -19,7 +22,8 @@
 #PBS -j oe
 #PBS -N gospl_aspect_shell
 
-set -euo pipefail
+# no `set -u`: module and enable.sh scripts may read unset variables
+set -eo pipefail
 
 # One thread per MPI rank; ignore ~/.local site-packages
 export OMP_NUM_THREADS=1
