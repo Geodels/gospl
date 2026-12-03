@@ -264,8 +264,22 @@ stabilization on goSPL's boundary (Kaus et al., 2010), as the FastScape plugin
 does: ``set Free surface stabilization theta`` in ``subsection Mesh
 deformation`` (default 0.5). Until December 2026 it did not (inherited from the
 landlab plugin), and the first run of ``shell_3d`` on Gadi swung between
-about +/-20 and +/-80 km. If the surface still oscillates, lower ``Maximum time
-step``.
+about +/-20 and +/-80 km. **ASPECT applies it only with the matrix-based Stokes
+solver**: its matrix-free geometric multigrid solver (the ``default solver``
+when the model supports it) stabilizes only the boundaries of ASPECT's own
+``free surface`` plugin. Select the matrix-based one in the parameter file (the
+plugin prints a warning otherwise):
+
+.. code-block:: text
+
+    subsection Solver parameters
+      subsection Stokes solver parameters
+        set Stokes solver type = block AMG
+      end
+    end
+
+or keep ``Maximum time step`` below the relaxation time of the topography. If
+the surface still oscillates, lower ``Maximum time step``.
 
 Restart
 ^^^^^^^

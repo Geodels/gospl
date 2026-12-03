@@ -102,7 +102,12 @@ Stability: the plugin asks ASPECT to apply its free-surface stabilization on
 goSPL's boundary (`Free surface stabilization theta` in `subsection Mesh
 deformation`, default 0.5), as the FastScape plugin does; without it, ASPECT
 steps longer than the relaxation time of the topography make the surface
-swing from step to step. If it still oscillates, lower `Maximum time step`.
+swing from step to step. ASPECT applies it only with the matrix-based Stokes
+solver (its matrix-free GMG solver, the default when supported, stabilizes only
+its own `free surface` plugin): set `Stokes solver type = block AMG` in
+`subsection Solver parameters / Stokes solver parameters` (the plugin warns
+otherwise; `examples/shell_3d` does it). If it still oscillates, lower
+`Maximum time step`.
 
 Restart: at each ASPECT checkpoint goSPL writes its state in
 `<output>/gospl_checkpoints/<id>/`; an ASPECT restart continues goSPL from

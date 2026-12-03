@@ -155,6 +155,21 @@ namespace aspect
       else
         AssertThrow(false, ExcMessage("The goSPL mesh deformation plugin only supports Cartesian and spherical geometries."));
 
+      // ASPECT's matrix-free GMG Stokes solver applies the free-surface
+      // stabilization only to the boundaries of its `free surface` plugin
+      // (MeshDeformationHandler::get_free_surface_boundary_indicators), not to
+      // those asking for it through needs_surface_stabilization(), which the
+      // matrix-based solver uses. Without it, steps longer than the relaxation
+      // time of the topography make the surface oscillate (shell_3d on Gadi,
+      // December 2026: tens of km from step to step).
+      if (this->get_parameters().stokes_solver_type == Parameters<dim>::StokesSolverType::block_gmg
+          || this->get_parameters().stokes_solver_type == Parameters<dim>::StokesSolverType::default_solver)
+        this->get_pcout() << "\n   goSPL plugin: WARNING: with the geometric multigrid Stokes solver (the "
+                          << "default when supported), ASPECT does not stabilize the surface goSPL moves. "
+                          << "Use 'set Stokes solver type = block AMG' (subsection Solver parameters / "
+                          << "Stokes solver parameters), or keep 'Maximum time step' below the relaxation "
+                          << "time of the topography.\n" << std::endl;
+
       const unsigned int rank = Utilities::MPI::this_mpi_process(this->get_mpi_communicator());
       const unsigned int n_ranks = Utilities::MPI::n_mpi_processes(this->get_mpi_communicator());
       AssertThrow(n_gospl_ranks <= n_ranks,

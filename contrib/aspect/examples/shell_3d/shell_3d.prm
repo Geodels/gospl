@@ -93,6 +93,17 @@ subsection Mesh deformation
   end
 end
 
+# The matrix-based Stokes solver: ASPECT's matrix-free GMG solver (the default
+# when supported) applies the free-surface stabilization only to boundaries of
+# its own `free surface` plugin, not to goSPL's (nor FastScape's), and with
+# steps longer than the relaxation of the topography (about 10 kyr here) the
+# surface then swings by tens of km from step to step.
+subsection Solver parameters
+  subsection Stokes solver parameters
+    set Stokes solver type = block AMG
+  end
+end
+
 subsection Mesh refinement
   set Initial global refinement          = 3
   set Initial adaptive refinement        = 0
