@@ -99,7 +99,7 @@ goSPL needs no change to ASPECT. Its own plugin, `contrib/aspect/gospl.cc`
 (mesh deformation model `gospl`), is ASPECT's `landlab` plugin adapted for
 goSPL: the same `ParallelUnstructuredInterface` coupling and Python module
 functions, compiled against an ASPECT configured with `ASPECT_WITH_PYTHON` as
-a shared library (`set Additional shared libraries = libgospl.so`). Compared
+a shared library (`set Additional shared libraries = libgospl.so`; the build writes `libgospl.release.so`, which ASPECT loads from that name). Compared
 with `landlab` it runs goSPL on any number of ASPECT's ranks, evaluates the
 additional quantities on every rank (the point evaluation is collective;
 `landlab` hangs with `strain rate` on several ASPECT ranks), and calls the

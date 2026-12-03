@@ -9,7 +9,8 @@
 #
 #   mpirun -n 96 aspect shell_3d.prm
 #
-# libgospl.so is built from contrib/aspect (README.md there). A 3-D shell is
+# libgospl.release.so is built in contrib/aspect (README.md there); ASPECT
+# loads it from the name libgospl.so below. A 3-D shell is
 # expensive: run it on a cluster (run_gadi.pbs).
 
 set Additional shared libraries            = ../../libgospl.so

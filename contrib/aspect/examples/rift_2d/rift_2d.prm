@@ -6,7 +6,8 @@
 #
 #   mpirun -n 4 aspect rift_2d.prm
 #
-# libgospl.so is built from contrib/aspect (README.md there).
+# libgospl.release.so is built in contrib/aspect (README.md there); ASPECT
+# loads it from the name libgospl.so below.
 
 set Additional shared libraries            = ../../libgospl.so
 

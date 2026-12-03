@@ -5,7 +5,7 @@
 #   qsub -v ASPECT=$HOME/coupling/aspect/build/aspect-release,GOSPL_VENV=$HOME/gospl-env/bin/activate run_gadi.pbs
 #
 # ASPECT built with ASPECT_WITH_PYTHON=ON against the goSPL venv's Python, and
-# libgospl.so built in contrib/aspect (contrib/aspect/README.md, "Building and
+# libgospl.release.so built in contrib/aspect (contrib/aspect/README.md, "Building and
 # running on NCI Gadi"). PRJ is a placeholder: edit the #PBS -P and storage
 # lines, or pass -P and -l storage to qsub.
 ###############################################################################

@@ -51,13 +51,16 @@ check a clean exit.
 
        cd contrib/aspect
        cmake -D Aspect_DIR=<ASPECT build directory> -D Python3_EXECUTABLE=$(which python3) .
-       make                     # libgospl.so (or .dylib)
+       make                     # libgospl.release.so (or .dylib)
 
 ## Use
 
 In the ASPECT parameter file:
 
-    set Additional shared libraries = <path>/libgospl.so
+    set Additional shared libraries = <path>/libgospl.so   # loads libgospl.release.so
+
+(ASPECT replaces the `.so` suffix by `.release.so` or `.debug.so`, the
+variant of its own build, which is what the plugin build writes.)
 
     subsection Mesh deformation
       set Mesh deformation boundary indicators = top: gospl
@@ -141,7 +144,7 @@ model `mesh deformation`), as with the FastScape and Landlab plugins.
 
       cd examples/rift_2d
       python make_mesh.py               # rift_mesh.npz
-      mpirun -n 4 aspect rift_2d.prm    # libgospl.so in ../../
+      mpirun -n 4 aspect rift_2d.prm    # libgospl.release.so in ../../
 
 - `examples/shell_3d`: whole-mantle convection in a 3-D spherical shell (3481
   to 6336 km, plumes and downwellings from a degree 3-4 temperature
@@ -263,7 +266,28 @@ Everything goes in `$HOME/coupling`; `<project>` is your NCI project code.
 
        cd <gospl clone>/contrib/aspect
        cmake -D Aspect_DIR=$HOME/coupling/aspect/build -D Python3_EXECUTABLE=$(which python3) .
-       make                              # libgospl.so
+       make                              # libgospl.release.so
+
+   The plugin stays where it is built, in `contrib/aspect` of the goSPL
+   source tree: it is not installed in the Python environment. ASPECT loads
+   it from the path of the `.prm` file (the examples give `../../libgospl.so`,
+   relative to their folder; give an absolute path for a model elsewhere). The
+   Python side (`gospl.coupling.aspect`) comes from the environment, which
+   must hold the goSPL of that same source (check with
+   `python -c "import gospl.coupling.aspect"`, environment active).
+
+   ASPECT's plugin set-up names the library after the build type:
+   `libgospl.release.so` (`libgospl.debug.so` for a debug ASPECT). The
+   parameter files still give `libgospl.so`: ASPECT replaces the suffix by
+   the variant of its own build. Check that the plugin finds its libraries
+   (nothing should be printed):
+
+       ldd libgospl.release.so | grep -i "not found"
+
+   If neither this check nor the one of `aspect-release` (step 3) prints a
+   library when only the modules are loaded, deal.II's `enable.sh` is not
+   needed at run time (the libraries are found through the paths CMake
+   embedded); the job script sources it anyway, which is harmless.
 
 5. **Check** in the same interactive job with the 2-D rift (small):
    `cd examples/rift_2d && python make_mesh.py && mpirun -n 4 $HOME/coupling/aspect/build/aspect-release rift_2d.prm`
