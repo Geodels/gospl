@@ -528,56 +528,67 @@ namespace aspect
       if (n_derived_quantities == 0)
         return;
 
-      // Construct a vector for storing the additional derived quantities at each evaluation point.
+      // Each quantity is computed on the rank that OWNS the ASPECT cell of a
+      // point (evaluate_and_process: the owner fills `values`, deal.II sends
+      // them back to the rank that asked for the point, collective on every
+      // rank). Until December 2026 this used process_and_evaluate, which sends
+      // the requesting rank's point indices to the owner, and the owner wrote
+      // into its OWN array at those indices: out of bounds on the ranks that
+      // run no goSPL (no evaluation point), a segmentation fault on Gadi
+      // (shell_3d, 96 ranks).
       const unsigned int n_eval_points = this->evaluation_points.size();
-      std::vector<std::vector<double>> derived_quantities_at_points(n_derived_quantities, std::vector<double>(n_eval_points, 0.0));
+      const std::vector<unsigned int> &point_ptrs = this->remote_point_evaluator->get_point_ptrs();
 
-      std::vector<unsigned int> point_indices(n_eval_points);
-      std::iota(point_indices.begin(), point_indices.end(), 0);
-
-      const auto eval_func = [&](const ArrayView<const unsigned int> &values,
-                                 const typename Utilities::MPI::RemotePointEvaluation<dim>::CellData &cell_data)
-      {
-        for (unsigned int derived_quantity_index = 0; derived_quantity_index < n_derived_quantities; ++derived_quantity_index)
-          {
-            if (additional_named_quantities[derived_quantity_index] == "strain rate")
-              for (const auto cell_index : cell_data.cell_indices())
-                {
-                  const auto cell = cell_data.get_active_cell_iterator(cell_index)->as_dof_handler_iterator(this->get_dof_handler());
-                  const ArrayView<const Point<dim>> unit_points = cell_data.get_unit_points(cell_index);
-
-                  // Evaluate the strain rate at the actual requested evaluation points.
-                  const Quadrature<dim> quadrature(std::vector<Point<dim>>(unit_points.begin(), unit_points.end()));
-
-                  FEValues<dim> fe_values(this->get_mapping(),
-                                          this->get_fe(),
-                                          quadrature,
-                                          update_gradients);
-                  fe_values.reinit(cell);
-
-                  std::vector<SymmetricTensor<2,dim>> strain_rate(unit_points.size());
-                  fe_values[this->introspection().extractors.velocities].get_function_symmetric_gradients(this->get_solution(), strain_rate);
-
-                  const ArrayView<const unsigned int> local_values(values.data() + cell_data.reference_point_ptrs[cell_index],
-                                                                   cell_data.reference_point_ptrs[cell_index + 1] - cell_data.reference_point_ptrs[cell_index]);
-
-                  for (unsigned int i = 0; i < unit_points.size(); ++i)
-                    {
-                      const unsigned int point_index = local_values[i];
-                      derived_quantities_at_points[derived_quantity_index][point_index] =
-                        std::sqrt(std::fabs(Utilities::Tensors::consistent_second_invariant_of_deviatoric_tensor(
-                                              Utilities::Tensors::consistent_deviator(strain_rate[i]))));
-                    }
-                }
-          }
-      };
-
-      this->remote_point_evaluator->template process_and_evaluate<unsigned int, 1>(point_indices, eval_func, /*sort_data*/ true);
-
-      for (unsigned int derived_quantity = 0; derived_quantity < n_derived_quantities; ++derived_quantity)
+      for (unsigned int derived_quantity_index = 0; derived_quantity_index < n_derived_quantities; ++derived_quantity_index)
         {
-          variable_data.push_back(derived_quantities_at_points[derived_quantity]);
-          variable_names.push_back(additional_named_quantities[derived_quantity]);
+          AssertThrow(additional_named_quantities[derived_quantity_index] == "strain rate",
+                      ExcMessage("The goSPL plugin can send only the 'strain rate' as an additional ASPECT quantity."));
+
+          const auto eval_func = [&](const ArrayView<double> &values,
+                                     const typename Utilities::MPI::RemotePointEvaluation<dim>::CellData &cell_data)
+          {
+            for (const auto cell_index : cell_data.cell_indices())
+              {
+                const auto cell = cell_data.get_active_cell_iterator(cell_index)->as_dof_handler_iterator(this->get_dof_handler());
+                const ArrayView<const Point<dim>> unit_points = cell_data.get_unit_points(cell_index);
+
+                // Evaluate the strain rate at the actual requested evaluation points.
+                const Quadrature<dim> quadrature(std::vector<Point<dim>>(unit_points.begin(), unit_points.end()));
+                FEValues<dim> fe_values(this->get_mapping(),
+                                        this->get_fe(),
+                                        quadrature,
+                                        update_gradients);
+                fe_values.reinit(cell);
+
+                std::vector<SymmetricTensor<2,dim>> strain_rate(unit_points.size());
+                fe_values[this->introspection().extractors.velocities].get_function_symmetric_gradients(this->get_solution(), strain_rate);
+
+                const ArrayView<double> local_values = cell_data.get_data_view(cell_index, values);
+                for (unsigned int i = 0; i < unit_points.size(); ++i)
+                  local_values[i] =
+                    std::sqrt(std::fabs(Utilities::Tensors::consistent_second_invariant_of_deviatoric_tensor(
+                                          Utilities::Tensors::consistent_deviator(strain_rate[i]))));
+              }
+          };
+
+          const std::vector<double> evaluated =
+            this->remote_point_evaluator->template evaluate_and_process<double>(eval_func);
+
+          // One value per evaluation point: a point on a cell boundary is
+          // found in several cells (then point_ptrs has several entries for
+          // it), take their mean, as VectorTools::point_values does.
+          std::vector<double> at_points(n_eval_points, 0.0);
+          for (unsigned int p = 0; p < n_eval_points; ++p)
+            {
+              const unsigned int n = point_ptrs[p + 1] - point_ptrs[p];
+              double sum = 0.0;
+              for (unsigned int k = point_ptrs[p]; k < point_ptrs[p + 1]; ++k)
+                sum += evaluated[k];
+              at_points[p] = (n > 0) ? sum / n : 0.0;
+            }
+
+          variable_data.push_back(at_points);
+          variable_names.push_back(additional_named_quantities[derived_quantity_index]);
         }
 #else
       (void) variable_data;
