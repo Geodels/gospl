@@ -225,7 +225,9 @@ namespace aspect
                                    "(are mpi4py and petsc4py installed in the Python environment?)."));
           }
 
-          std::cout << "importing '" << script_module_name << "' ..." << std::endl;
+          // once, not once per goSPL rank
+          if (rank == 0)
+            std::cout << "importing '" << script_module_name << "' ..." << std::endl;
           {
             FloatingPointTrapsOff traps_off;   // as for every call into Python
             pModule = PyImport_ImportModule(script_module_name.c_str());
