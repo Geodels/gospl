@@ -21,6 +21,10 @@ set End time                               = 2e6
 set Use years instead of seconds           = true
 set CFL number                             = 1.0
 set Maximum time step                      = 1e5
+# Short first steps (then up to 91 % longer each step): the first velocity,
+# from the uncompensated initial topography, is fast, and step 0 has no
+# surface stabilization (a 100 kyr first step moved the surface by ~50 km).
+set Maximum first time step                = 1e3
 set Output directory                       = output-shell-3d
 set Pressure normalization                 = no
 set Surface pressure                       = 0
@@ -55,15 +59,16 @@ subsection Material model
   end
 end
 
-# Temperature: a conductive profile with a perturbation of degree 3-4 that
-# starts plumes and downwellings (spherical coordinates: r, phi, theta).
+# Temperature: a conductive profile with a 50 K perturbation of degree 3-4
+# that starts plumes and downwellings (spherical coordinates: r, phi, theta);
+# 200 K gave a dynamic topography of about +/-10 km.
 subsection Initial temperature model
   set List of model names = function
   subsection Function
     set Coordinate system   = spherical
     set Variable names      = r,phi,theta
     set Function constants  = Ri=3481000, Ro=6336000, Ti=4273, To=973
-    set Function expression = To + (Ti-To)*(Ro-r)/(Ro-Ri) + 200*sin(4*phi)*sin(3*theta)*sin(pi*(r-Ri)/(Ro-Ri))
+    set Function expression = To + (Ti-To)*(Ro-r)/(Ro-Ri) + 50*sin(4*phi)*sin(3*theta)*sin(pi*(r-Ri)/(Ro-Ri))
   end
 end
 

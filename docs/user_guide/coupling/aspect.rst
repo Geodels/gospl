@@ -305,7 +305,7 @@ Both are in ``contrib/aspect/examples`` in the goSPL repository:
       mpirun -n 4 aspect rift_2d.prm    # libgospl.release.so built in contrib/aspect
 
 - ``shell_3d``: whole-mantle convection in a 3-D spherical shell (3481 to
-  6336 km; plumes and downwellings from a degree 3-4 temperature
+  6336 km; plumes and downwellings from a 50 K, degree 3-4 temperature
   perturbation) with goSPL on a global mesh (40,962 nodes, about 110 km) on 4
   ranks, and the strain-rate erodibility hook above. A cluster run, 96 ranks
   (``run_gadi.pbs``, below):

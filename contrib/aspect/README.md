@@ -161,7 +161,7 @@ model `mesh deformation`), as with the FastScape and Landlab plugins.
       python plot_results.py            # figures from output-rift-2d and gospl_rift
 
 - `examples/shell_3d`: whole-mantle convection in a 3-D spherical shell (3481
-  to 6336 km, plumes and downwellings from a degree 3-4 temperature
+  to 6336 km, plumes and downwellings from a 50 K, degree 3-4 temperature
   perturbation) with goSPL on a global mesh (40,962 nodes, ~110 km) on 4 ranks,
   and the strain-rate erodibility hook above; a cluster run (96 ranks,
   `run_gadi.pbs`):
