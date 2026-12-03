@@ -1333,20 +1333,57 @@ class Tectonics(object):
     def _ownerPetscIndex(self, ids):
         """
         PETSc global indices of the vertices with input-mesh ids ``ids``
-        (memory-scalable AO; owned node i has PETSc index rstart + i because
+        (owned node i has PETSc index rstart + i because
         the global vector holds the owned nodes in local order,
         gcoords == lcoords[glIDs]). Collective.
+
+        A distributed directory over the input-mesh ids: id ``k`` is held
+        by rank ``k // ceil(mpoints / size)``; the owners register their
+        nodes' PETSc indices there and every rank asks there for the ids it
+        wants (three ``Alltoallv`` exchanges, the same on every rank; memory
+        of order ``mpoints / size`` per rank). An id that no rank owns gives
+        -1. Until 2026-12-04 this was PETSc's memory-scalable AO
+        (``app2petsc``), which never returned on most of 192 goSPL ranks
+        inside a coupled ASPECT job on Gadi while a few ranks went on.
         """
 
         PETSc = petsc4py.PETSc
+        size = COMM.Get_size()
         own = self.glIDs
         rstart = self.hGlobal.getOwnershipRange()[0]
-        app = self.locIDs[own].astype(PETSc.IntType)
-        pidx = np.arange(rstart, rstart + len(own), dtype=PETSc.IntType)
-        ao = PETSc.AO().createMemoryScalable(app, pidx, comm=PCOMM)
-        want = ao.app2petsc(np.asarray(ids, dtype=PETSc.IntType).copy())
-        ao.destroy()
-        return want
+        app = self.locIDs[own].astype(np.int64)
+        pidx = np.arange(rstart, rstart + len(own), dtype=np.int64)
+        blk = max(1, -(-int(self.mpoints) // size))
+        lo = COMM.Get_rank() * blk
+
+        def exchange(vals, dest, width=1):
+            # send rows of `vals` to rank `dest`; returns the received rows,
+            # the send order and the counts (per rank) both ways
+            order = np.argsort(dest, kind="stable")
+            scount = np.bincount(dest, minlength=size).astype(np.int64)
+            rcount = np.empty(size, dtype=np.int64)
+            COMM.Alltoall(scount, rcount)
+            sbuf = np.ascontiguousarray(vals[order], dtype=np.int64).ravel()
+            rbuf = np.empty(int(rcount.sum()) * width, dtype=np.int64)
+            COMM.Alltoallv([sbuf, scount * width], [rbuf, rcount * width])
+            return rbuf.reshape(-1, width) if width > 1 else rbuf, order, scount, rcount
+
+        # owners register (id, PETSc index) at the id's directory rank
+        reg, _, _, _ = exchange(np.column_stack((app, pidx)), app // blk, width=2)
+        table = np.full(blk, -1, dtype=np.int64)
+        table[reg[:, 0] - lo] = reg[:, 1]
+
+        # queries go to the directory rank, the answers come back
+        ids = np.asarray(ids, dtype=np.int64).ravel()
+        q, order, scount, rcount = exchange(ids, np.clip(ids // blk, 0, size - 1))
+        k = q - lo
+        inside = (k >= 0) & (k < blk)
+        ans = np.where(inside, table[np.clip(k, 0, blk - 1)], -1).astype(np.int64)
+        back = np.empty(len(ids), dtype=np.int64)
+        COMM.Alltoallv([ans, rcount], [back, scount])
+        want = np.empty(len(ids), dtype=np.int64)
+        want[order] = back
+        return want.astype(PETSc.IntType)
 
     def _fetchOwnerRows(self, ids, fields, want=None):
         """
@@ -1360,7 +1397,7 @@ class Tectonics(object):
         :return: dict ``name -> array`` with first axis ``len(ids)``, rows in
             the order of ``ids``, other axes unchanged
 
-        Collective (AO lookup and the scatter): every rank must call it.
+        Collective (owner lookup and the scatter): every rank must call it.
         """
 
         PETSc = petsc4py.PETSc

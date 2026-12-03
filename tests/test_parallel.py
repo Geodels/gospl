@@ -2090,3 +2090,78 @@ def test_marine_epsfill_parallel_equals_serial(tmp_path):
     for sl, diff, raised in res:
         assert diff == 0, f"parallel and serial eps-fill differ on {diff} nodes (sl={sl})"
 
+
+
+_OWNER_INDEX_SCRIPT = '''\
+"""Child for test_owner_petsc_index_matches_ao (mpirun -n N)."""
+import json, sys
+import numpy as np
+import petsc4py
+from mpi4py import MPI
+from gospl import PCOMM
+from gospl.model import Model
+
+m = Model(sys.argv[1], verbose=False)
+PETSc = petsc4py.PETSc
+rng = np.random.default_rng(MPI.COMM_WORLD.rank)
+# ids owned anywhere, several times, unsorted, plus ids no rank owns
+ids = np.concatenate((rng.integers(0, m.mpoints, 500), m.locIDs,
+                      [m.mpoints + 3, m.mpoints + 10])).astype(np.int64)
+got = m._ownerPetscIndex(ids)
+own = m.glIDs
+rstart = m.hGlobal.getOwnershipRange()[0]
+ao = PETSc.AO().createMemoryScalable(
+    m.locIDs[own].astype(PETSc.IntType),
+    np.arange(rstart, rstart + len(own), dtype=PETSc.IntType), comm=PCOMM)
+ref = ao.app2petsc(ids[:-2].astype(PETSc.IntType).copy())
+ao.destroy()
+ok = bool(np.array_equal(got[:-2], ref)) and bool((got[-2:] == -1).all())
+m.destroy()
+oks = MPI.COMM_WORLD.gather(ok, root=0)
+if MPI.COMM_WORLD.rank == 0:
+    with open(sys.argv[2], "w") as f:
+        json.dump({"ok": oks}, f)
+'''
+
+
+@pytest.mark.parametrize("n", [2, 3])
+def test_owner_petsc_index_matches_ao(tmp_path, n):
+    """
+    Protects: `Tectonics._ownerPetscIndex` (the owner lookup of the plate
+    interpolation and the stratigraphy fetch) gives PETSc's memory-scalable
+    AO answer on every rank.
+
+    Silent failure prevented: until 2026-12-04 it was PETSc's AO itself,
+    whose `app2petsc` never returned on most of 192 goSPL ranks inside a
+    coupled ASPECT job on Gadi; the MPI directory that replaced it must
+    give the same indices (repeated, unsorted ids) and -1 for ids no rank
+    owns.
+    """
+    import json
+    import shutil
+    import subprocess
+    import sys
+
+    if _petsc4py_abi_mismatch():
+        pytest.skip("petsc4py ABI mismatch (nested mpirun segfault).")
+    if shutil.which("mpirun") is None:
+        pytest.skip("mpirun not on PATH; cannot exercise MPI decomposition.")
+    needed = ["flat_advect.yml", "flat_advect.npz"]
+    if not all((FIXTURES_DIR / f).exists() for f in needed):
+        pytest.skip(f"missing one of {needed} in tests/fixtures.")
+    shutil.copy(FIXTURES_DIR / "flat_advect.npz", tmp_path / "flat_advect.npz")
+    (tmp_path / "m.yml").write_text((FIXTURES_DIR / "flat_advect.yml").read_text())
+    child = tmp_path / "_owner.py"
+    child.write_text(_OWNER_INDEX_SCRIPT)
+    out = tmp_path / "out.json"
+    r = subprocess.run(
+        ["mpirun", "-n", str(n), sys.executable, str(child), "m.yml", str(out)],
+        cwd=tmp_path, timeout=MPI_TIMEOUT, capture_output=True, text=True,
+        env=mpi_child_env(),
+    )
+    if r.returncode != 0 or not out.exists():
+        pytest.fail(f"`mpirun -n {n}` subprocess failed (rc={r.returncode}).\n"
+                    f"stderr:\n{r.stderr[-2000:]}")
+    with open(out) as f:
+        oks = json.load(f)["ok"]
+    assert all(oks), f"owner index differs from PETSc's AO on ranks {oks}"
