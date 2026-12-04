@@ -635,6 +635,11 @@ def update_until(solution, aux):
     if free > 0.0:
         dh = dh + up * free
     vol = st.volume(dh[st.own])
+    if not np.isfinite(vol):
+        # vol is the same on every rank: all of them stop here
+        raise RuntimeError("goSPL's change of the topography is not finite at ASPECT time "
+                           "%.6g yr (goSPL %.6g -> %.6g yr): not returned to ASPECT"
+                           % (t_aspect, t0, m.tNow))
     if _cfg["smoothing"]:
         dh = st.smooth(dh)
     out = dh[st.own]

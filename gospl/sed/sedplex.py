@@ -1245,8 +1245,13 @@ class SEDMesh(object):
         local_area = np.bincount(ids, weights=a, minlength=num_pits)
         COMM.Allreduce(MPI.IN_PLACE, local_sum, op=MPI.SUM)
         COMM.Allreduce(MPI.IN_PLACE, local_area, op=MPI.SUM)
-        mean_dist = np.divide(local_sum, local_area, out=np.zeros(num_pits),
-                              where=local_area > 0)
+        # explicit masks, not np.divide(..., where=): on Gadi (2026-12-04)
+        # the balancing ratios below came out infinite for pits without a
+        # negative side, with divide-by-zero warnings on every rank, and
+        # 0 x inf made those pits NaN
+        mean_dist = np.zeros(num_pits)
+        m = local_area > 0
+        mean_dist[m] = local_sum[m] / local_area[m]
 
         # Slope coefficient: ~1e-6 m/m. Lake surface is higher far from the
         # spill, lower near it -- gentle gradient pointing toward outlet.
@@ -1255,9 +1260,9 @@ class SEDMesh(object):
         # 1e-6 x distance reaches metres against a centimetre deposit, and
         # clipping the negative side created volume (2026-12-04).
         slope_coeff = 1.0e-6
-        tilt = slope_coeff * (dist - mean_dist[pit_safe])
-        tilt[~sel_node] = 0.0
-        tilt = np.clip(tilt, -0.5 * delta, 0.5 * delta)
+        tilt = np.zeros_like(delta)
+        tilt[sel_node] = np.clip(slope_coeff * (dist[sel_node] - mean_dist[pit_safe[sel_node]]),
+                                 -0.5 * delta[sel_node], 0.5 * delta[sel_node])
 
         # Balance the tilt per pit: scale down whichever side (raised or
         # lowered volume) is larger, so the pit's volume is unchanged and the
@@ -1268,9 +1273,34 @@ class SEDMesh(object):
                           minlength=num_pits)
         COMM.Allreduce(MPI.IN_PLACE, pos, op=MPI.SUM)
         COMM.Allreduce(MPI.IN_PLACE, neg, op=MPI.SUM)
-        fpos = np.divide(neg, pos, out=np.ones(num_pits), where=pos > neg)
-        fneg = np.divide(pos, neg, out=np.ones(num_pits), where=neg > pos)
-        tilt = np.where(tilt > 0.0, tilt * fpos[pit_safe], tilt * fneg[pit_safe])
+        # pos and neg are sums of non-negative terms, yet on Gadi (2026-12-04)
+        # the ratio divided by zero where neg > pos (cause not found): the
+        # ratios are taken only where both sides are positive and finite,
+        # anything else is reported (pos, neg are the same on every rank)
+        bad = ~(np.isfinite(pos) & np.isfinite(neg) & (pos >= 0.0) & (neg >= 0.0))
+        if bad.any() and MPIrank == 0:  # mpi-lint: ok print only, pos/neg are global
+            k = np.where(bad)[0][:5]
+            print("[sediment] pit micro-tilt: %d pit(s) with invalid balance sums, e.g. "
+                  "pits %s pos %s neg %s" % (int(bad.sum()), k.tolist(), pos[k].tolist(),
+                                             neg[k].tolist()), flush=True)
+        ok = ~bad & (pos > 0.0) & (neg > 0.0)
+        fpos = np.ones(num_pits)
+        fneg = np.ones(num_pits)
+        m = ok & (pos > neg)
+        fpos[m] = neg[m] / pos[m]
+        m = ok & (neg > pos)
+        fneg[m] = pos[m] / neg[m]
+        # one-sided pits (no lowered or no raised node): no tilt
+        one = ~ok
+        fpos[one] = 0.0
+        fneg[one] = 0.0
+        tilt[sel_node] *= np.where(tilt[sel_node] > 0.0, fpos[pit_safe[sel_node]],
+                                   fneg[pit_safe[sel_node]])
+        bad = ~np.isfinite(tilt)
+        if bad.any():  # mpi-lint: ok rank-local print only
+            print("[sediment] pit micro-tilt: %d non-finite value(s) on rank %d set to 0"
+                  % (int(bad.sum()), MPIrank), flush=True)
+            tilt[bad] = 0.0
         return delta + tilt
 
     def _identifyPitInlets(self):
