@@ -120,6 +120,18 @@ quasi-uniform points of that spacing instead of every goSPL node (added
 10 km mesh did 4 steps in 2 h, against 6 steps in 8 min for ASPECT alone);
 goSPL interpolates linearly in the points' triangles and returns the
 area-weighted mean change of the nodes nearest to each point.
+`configure(exchange="aspect")` (2026-12-04) uses ASPECT's own surface nodes
+as the points: the `gospl` plugin gathers the undeformed support points of
+the mesh deformation on the deforming boundary (one per node, the mapping
+of `set_evaluation_points`) and passes them to `set_mesh_information`.
+ASPECT gives each surface DoF the value of its nearest evaluation point;
+with quasi-uniform points of another lattice, neighbouring nodes took the
+same point or skipped one, so every returned change was a field of steps at
+ASPECT's node spacing, and they added up from step to step. In the
+present-day test (refinement 4, points at 100 km) the Stokes solve went from
+67 to 81 iterations during the spin-up to 200, 397, 400 and more than 1000
+in the first four coupled steps. With the nodes as points, each node takes
+its own value and ASPECT's finite elements interpolate between them.
 
 ### 2.1 Set-up
 
@@ -334,6 +346,7 @@ libraries`. It differs from ASPECT's `landlab` plugin (ASPECT `4f97e03`) in:
 | the additional quantities are evaluated on every rank, before the branch on the goSPL ranks | `RemotePointEvaluation::process_and_evaluate` is collective over ASPECT's communicator; `landlab` calls it on its own ranks only, so `List of additional ASPECT quantities = strain rate` hangs a run on several ASPECT ranks (also with one Landlab rank) |
 | a destructor calling the module's `finalize()`, releasing the module and freeing the communicator | `main.cc` finalises Python after MPI: goSPL's PETSc objects need releasing while MPI runs |
 | its own numpy C API table (`GOSPL_ARRAY_API`), imported in `initialize` | numpy's C API is initialised per shared object |
+| `set_mesh_information` receives ASPECT's surface nodes (`surface points`, flat, and `dimension`), gathered on every rank before the branch on goSPL's ranks; `landlab` passes `None` | `configure(exchange="aspect")`: goSPL evaluates ASPECT at its nodes, so the nearest-point mapping of `ParallelUnstructuredInterface` is exact |
 | checkpoints in `gospl_checkpoints/`, subsection `goSPL`, defaults `Script path = ./`, `Script name = gospl_surface`; no paths into ASPECT's source tree | an external plugin |
 
 Worth reporting to ASPECT's developers (the first two affect `landlab` itself):

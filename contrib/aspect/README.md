@@ -88,7 +88,9 @@ shell: ASPECT's outer radius, required), `profile_axis` and
 `profile_spacing` (2-D box), `smoothing` (m, about ASPECT's surface spacing
 when goSPL's mesh is much finer), `exchange` (shell or 3-D box: spacing, m,
 of the points where ASPECT is evaluated instead of every goSPL node; about
-ASPECT's surface cell size with a fine goSPL mesh), `time_offset` (goSPL time
+ASPECT's surface cell size with a fine goSPL mesh; or `"aspect"`: ASPECT's
+own surface nodes, which this plugin sends, recommended with a fine goSPL
+mesh), `time_offset` (goSPL time
 minus ASPECT time, years), `relative` (ASPECT starts from its undeformed top
 and only changes are exchanged: a relief ASPECT does not support), `spinup`
 (ASPECT time, years, until which goSPL is frozen and ASPECT's surface moves

@@ -31,6 +31,8 @@
 #include <aspect/geometry_model/interface.h>
 #include <deal.II/base/array_view.h>
 #include <deal.II/dofs/dof_tools.h>
+#include <deal.II/base/mpi.h>
+#include <deal.II/fe/mapping_q.h>
 #include <deal.II/fe/fe_values.h>
 
 #include <fstream>
@@ -302,6 +304,39 @@ namespace aspect
 #ifdef ASPECT_WITH_PYTHON
       if (!this->remote_point_evaluator)
         {
+          // ASPECT's surface nodes: the undeformed support points of the mesh
+          // deformation on the deforming boundary, one per node (first
+          // component), from every rank, in rank and DoF order. The gather
+          // is collective over ASPECT's communicator, so every rank does it
+          // before the branch on goSPL's ranks. goSPL evaluates ASPECT at
+          // them with configure(exchange="aspect"), so that the nearest
+          // evaluation point of each surface DoF (set_evaluation_points) is
+          // its own node and not a neighbour of another lattice.
+          std::vector<double> surface_nodes;
+          {
+            const DoFHandler<dim> &mesh_dof_handler
+              = this->get_mesh_deformation_handler().get_mesh_deformation_dof_handler();
+            ComponentMask first_component(dim, false);
+            first_component.set(0, true);
+            const IndexSet boundary_dofs
+              = DoFTools::extract_boundary_dofs(mesh_dof_handler, first_component,
+                                                this->get_mesh_deformation_boundary_indicators());
+            // the mapping of set_evaluation_points(): high order on curved meshes
+            const MappingQ<dim> mapping(this->get_geometry_model().has_curved_elements() ? 4 : 1);
+            const std::map<types::global_dof_index, Point<dim>> support_points
+              = DoFTools::map_dofs_to_support_points(mapping, mesh_dof_handler, first_component);
+            const IndexSet &owned = mesh_dof_handler.locally_owned_dofs();
+            std::vector<double> mine;
+            for (const auto &entry : support_points)
+              if (owned.is_element(entry.first) && boundary_dofs.is_element(entry.first))
+                for (unsigned int d=0; d<dim; ++d)
+                  mine.push_back(entry.second[d]);
+            const std::vector<std::vector<double>> all
+              = Utilities::MPI::all_gather(this->get_mpi_communicator(), mine);
+            for (const auto &part : all)
+              surface_nodes.insert(surface_nodes.end(), part.begin(), part.end());
+          }
+
           if (!this_rank_runs_gospl)
             {
               // This rank does not participate, so we don't own any evaluation points.
@@ -317,10 +352,18 @@ namespace aspect
 
           this->get_computing_timer().enter_subsection("goSPL: Create Grid");
           {
-            // set_mesh_information: call with None
-            PyObject *pArgs = PyTuple_Pack(1, Py_None);
+            // set_mesh_information: ASPECT's surface nodes (flat, `dimension`
+            // values per node)
+            PyObject *pInfo = PyDict_New();
+            auto pNodes = PythonHelper::vector_to_numpy_object(surface_nodes);
+            PyDict_SetItemString(pInfo, "surface points", pNodes.get());
+            PyObject *pDim = PyLong_FromLong(dim);
+            PyDict_SetItemString(pInfo, "dimension", pDim);
+            Py_DECREF(pDim);
+            PyObject *pArgs = PyTuple_Pack(1, pInfo);
             PyObject *pValue = call_gospl(pModule, "set_mesh_information", pArgs);
             Py_DECREF(pArgs);
+            Py_DECREF(pInfo);
             Py_DECREF(pValue);
           }
 

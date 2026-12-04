@@ -177,7 +177,16 @@ and the ASPECT parameter file selects the plugin:
        area-weighted mean change of the goSPL nodes nearest to it (the
        returned volume is goSPL's). Checked through the mock ASPECT: 0.35 %
        from the full exchange (589 points for 3,000 nodes, a rigid rotation
-       and radial uplift, erosion off)
+       and radial uplift, erosion off). ``"aspect"``: ASPECT's own surface nodes, which
+       the ``gospl`` plugin sends (recommended with a fine goSPL mesh): each
+       ASPECT node then receives its own change. With quasi-uniform points,
+       ASPECT gives each node the value of the nearest point, so
+       neighbouring nodes share or skip points and the surface takes steps
+       at its node spacing, which made ASPECT's Stokes solve slower at every
+       coupled step (200 to more than 1000 iterations against 80 in the
+       present-day test of December 2026). Checked through the mock ASPECT:
+       0.25 % from the full exchange on the sphere (800 nodes), round-off
+       on the box
    * - ``time_offset``
      - goSPL time minus ASPECT time (years), after the spin-up
    * - ``relative``

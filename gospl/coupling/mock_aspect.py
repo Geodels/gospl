@@ -7,8 +7,11 @@ its ``landlab`` plugin do (``ParallelUnstructuredInterface``, ASPECT
 - the first ``n_ranks`` ranks of the job run the module; it is imported on
   them only, and ``initialize`` receives ``None`` on one rank or the Fortran
   handle of their communicator;
-- ``set_mesh_information(None)``, then ``get_grid_x/y/z(dim)``: the
-  evaluation points (box: x, y on the top surface; shell: x, y, z);
+- ``set_mesh_information(info)``, then ``get_grid_x/y/z(dim)``: the
+  evaluation points (box: x, y on the top surface; shell: x, y, z); ``info``
+  holds the undeformed positions of ASPECT's surface nodes (``surface
+  points``, flat, and ``dimension``), as the ``gospl`` plugin sends them
+  (``mesh_info=False``: ``None``, as ASPECT's ``landlab`` plugin);
 - ``get_initial_topography(dim)`` deforms ASPECT's initial surface;
 - each time step: ``update_until(solution, aux)`` with the velocity (m/s),
   pressure, temperature at the evaluation points and ASPECT's time and step
@@ -70,7 +73,7 @@ def sphere_surface(n, radius):
 
 def run(script, velocity, times, surface, dim=3, spherical=False, n_ranks=1,
         module=None, finalize=True, world=None, on_step=None, checkpoint_at=None,
-        resume=None, checkpoint_dir="gospl_checkpoints", fields=None):
+        resume=None, checkpoint_dir="gospl_checkpoints", fields=None, mesh_info=True):
     """
     Drive the module through ASPECT's calls.
 
@@ -98,6 +101,8 @@ def run(script, velocity, times, surface, dim=3, spherical=False, n_ranks=1,
         ``{"strain rate": ...}`` for ``List of additional ASPECT quantities``,
         or a compositional field by its name); pressure and temperature are
         sent as zeros unless given here
+    :arg mesh_info: send the surface nodes to ``set_mesh_information``
+        (the ``gospl`` plugin), or ``None`` (``landlab``)
     :arg checkpoint_dir: the checkpoint folder the plugin passes to the
         module (``<ASPECT output>/gospl_checkpoints/`` with the ``gospl``
         plugin, ``landlab_checkpoints/`` with ``landlab``)
@@ -122,7 +127,12 @@ def run(script, velocity, times, surface, dim=3, spherical=False, n_ranks=1,
         if resume is not None:
             mod.load_model_grid({"Output directory": checkpoint_dir,
                                  "Resume checkpoint ID": int(resume)})
-        mod.set_mesh_information(None)
+        info = None
+        if mesh_info:
+            info = {"surface points": np.ascontiguousarray(np.asarray(surface, dtype=np.float64)
+                                                           .ravel()),
+                    "dimension": dim}
+        mod.set_mesh_information(info)
         gx = np.asarray(mod.get_grid_x(dim), dtype=np.float64)
         cols = [gx]
         if dim == 3:

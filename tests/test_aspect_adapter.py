@@ -355,6 +355,43 @@ def test_sphere_coupling(tmp_path, smoothing):
         np.testing.assert_allclose(ret[moved], vol[moved], rtol=1e-8)
 
 
+@pytest.mark.mpi
+@pytest.mark.parametrize("case", ["sphere", "box"])
+def test_exchange_at_aspect_nodes(tmp_path, case):
+    """`configure(exchange="aspect")`: the plugin sends ASPECT's surface nodes
+    (`set_mesh_information`), goSPL evaluates ASPECT there (split across its
+    ranks, none lost or repeated) and returns the change at them, so each
+    ASPECT node takes its own value (the nearest point is the node itself)
+    instead of a neighbour's; the returned volume is goSPL's, and the surface
+    stays within 1 % of the run that evaluates ASPECT at every goSPL node."""
+    if case == "sphere":
+        _sphere(tmp_path)
+        yml = tmp_path / "sph.yml"
+        yml.write_text(yml.read_text().replace("    K: 1.e-6", "    K: 0."))
+        base = dict(input="sph.yml", outer_radius=6371.0e3)
+        nnodes = 800
+    else:
+        _flat(tmp_path)
+        base = dict(input="flat_advect.yml", xy_offset=(2000.0, 2000.0))
+        nnodes = 81
+    runs = {}
+    for tag, opts in (("full", base), ("nodes", dict(base, exchange="aspect"))):
+        s = _script(tmp_path, "gs_" + tag, **opts)
+        runs[tag] = _child(tmp_path, 2, dict(case=case, mode="coupled", script=s, times=TIMES,
+                                             n_ranks=2, out=tag + ".npz"))
+    full, nodes = runs["full"], runs["nodes"]
+    assert int(nodes["npts"]) == nnodes
+    np.testing.assert_array_equal(nodes["near"], np.arange(nnodes))
+    vol, ret = np.asarray(nodes["vol"]), np.asarray(nodes["volret"])
+    moved = np.abs(vol) > 0
+    assert moved.any()
+    np.testing.assert_allclose(ret[moved], vol[moved], rtol=1e-10)
+    dz_full = full["z"] - full["z_steps"][0]
+    dz_nodes = nodes["z"] - nodes["z_steps"][0]
+    err = np.sqrt(np.mean((dz_nodes - dz_full) ** 2)) / np.sqrt(np.mean(dz_full ** 2))
+    assert err < 0.01, err
+
+
 def test_relative_coupling_spinup(tmp_path):
     """`configure(relative=True, spinup=5000)`: ASPECT's surface starts
     undeformed (goSPL keeps its relief), moves with ASPECT's own vertical

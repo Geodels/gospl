@@ -111,7 +111,12 @@ def configure(**options):
     :arg outer_radius: spherical shell: ASPECT's outer radius (m, required)
     :arg smoothing: length (m) over which the returned change is smoothed
     :arg exchange: spacing (m) of the points where ASPECT is evaluated, on a
-        spherical shell or a 3-D box (default: every goSPL node). With a goSPL
+        spherical shell or a 3-D box (default: every goSPL node), or
+        ``"aspect"``: ASPECT's own surface nodes (the support points of its
+        mesh deformation, sent by the ``gospl`` plugin), so that ASPECT
+        receives the change at its nodes instead of the value of the nearest
+        point (which aliases two lattices into steps between neighbouring
+        surface nodes). With a goSPL
         mesh much finer than ASPECT's surface, evaluating ASPECT at every
         node costs more than ASPECT's own step (5.9 M nodes on a 10 km global
         mesh): ASPECT is evaluated at quasi-uniform points of this spacing
@@ -194,7 +199,7 @@ class _State(object):
             self.geom = "profile"
             self._setupProfile()
         if _cfg["exchange"] and self.geom != "profile":
-            self._setupCoarse(float(_cfg["exchange"]))
+            self._setupCoarse(_cfg["exchange"])
 
     def _setupProfile(self):
         from mpi4py import MPI
@@ -221,7 +226,9 @@ class _State(object):
     def _setupCoarse(self, spacing):
         """Exchange points of about ``spacing`` (m), the same on every goSPL
         rank: a Fibonacci sphere on ASPECT's outer radius, or a regular grid
-        on the box; each rank evaluates a contiguous block of them. Built
+        on the box; or, with ``spacing == "aspect"``, ASPECT's surface nodes
+        (`set_mesh_information`). Each rank evaluates a contiguous block of
+        them. Built
         once: for every local node the 3 points of its triangle and their
         linear weights (velocity and fields), and for every owned node its
         nearest point (returned change). Collective."""
@@ -229,7 +236,20 @@ class _State(object):
         from scipy.spatial import cKDTree
 
         m = self.model
-        if self.geom == "sphere":
+        nodes = None
+        if isinstance(spacing, str):
+            if spacing != "aspect":
+                raise ValueError("configure(exchange=...): a spacing in m or 'aspect'")
+            if _aspectNodes is None:
+                raise ValueError("configure(exchange='aspect'): ASPECT's plugin did not send its "
+                                 "surface nodes (rebuild the gospl plugin, contrib/aspect)")
+            nodes = _aspectNodes
+        if self.geom == "sphere" and nodes is not None:
+            cu = nodes / np.linalg.norm(nodes, axis=1)[:, None]
+            ckey, nkey = cu, self.unit
+            # ASPECT's own positions, so each node is its own nearest point
+            cpts = nodes.copy()
+        elif self.geom == "sphere":
             n = max(12, int(round(4.0 * np.pi * self.Ra ** 2 / (0.5 * np.sqrt(3.0) * spacing ** 2))))
             k = np.arange(n) + 0.5
             ph = np.arccos(1.0 - 2.0 * k / n)
@@ -237,6 +257,11 @@ class _State(object):
             cu = np.column_stack([np.cos(th) * np.sin(ph), np.sin(th) * np.sin(ph), np.cos(ph)])
             ckey, nkey = cu, self.unit                    # unit vectors
             cpts = cu * self.Ra
+        elif nodes is not None:
+            off = np.asarray(_cfg["xy_offset"], dtype=np.float64)
+            cpts = np.ascontiguousarray(nodes[:, :2])
+            ckey = cpts - off
+            nkey = m.lcoords[:, :2]
         else:
             off = np.asarray(_cfg["xy_offset"], dtype=np.float64)
             xy = m.lcoords[self.own, :2]
@@ -527,10 +552,29 @@ def _model(restart=None):
     return _st
 
 
+_aspectNodes = None
+
+
 def set_mesh_information(info):
     """ASPECT, at set-up and after a mesh refinement: the model exists
-    (goSPL's mesh is fixed; ASPECT re-evaluates at the same points)."""
-    _model()
+    (goSPL's mesh is fixed). The ``gospl`` plugin passes a dict with
+    ``surface points``, the undeformed positions of ASPECT's surface nodes
+    (flat, ``dim`` values per node, the same on every rank), used with
+    ``configure(exchange="aspect")``; ``None`` otherwise (ASPECT's
+    ``landlab`` plugin, older builds of ``gospl``). If the nodes change (a
+    mesh refinement), the exchange is built again."""
+    global _aspectNodes
+    st = _model()
+    if isinstance(info, dict) and "surface points" in info:
+        dim = int(info.get("dimension", 3))
+        # a copy: ASPECT's array wraps a C++ vector freed after this call
+        nodes = np.array(info["surface points"], dtype=np.float64, copy=True).reshape(-1, dim)
+        if dim == 2:
+            nodes = np.column_stack([nodes, np.zeros(len(nodes))])
+        changed = _aspectNodes is None or not np.array_equal(_aspectNodes, nodes)
+        _aspectNodes = nodes
+        if changed and st.dim is not None and _cfg["exchange"] == "aspect":
+            st._setupCoarse("aspect")
     return None
 
 
