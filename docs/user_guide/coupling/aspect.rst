@@ -199,7 +199,15 @@ and the ASPECT parameter file selects the plugin:
        surface); goSPL time = ASPECT time - ``spinup`` + ``time_offset``.
        Meant for ``relative=True``
    * - ``verbose``
-     - goSPL's verbose output and a line per coupling step
+     - goSPL's verbose output and a line per coupling step: ASPECT's time,
+       goSPL's steps and the volume of the change returned to ASPECT (m³),
+       split into ASPECT's vertical velocity (``uplift``), goSPL's
+       erosion and deposition (``erosion/deposition``, zero on a closed
+       sphere up to the solver tolerance) and the rest (``advection``: the
+       horizontal motion of the relief, which keeps the volume only where
+       the surface velocity has no divergence). The same numbers are kept in
+       the adapter's history (``volume_uplift``, ``volume_sediment``,
+       ``volume_advection``)
    * - ``fields_hook``
      - ``f(model, fields)``, called at each ASPECT step before goSPL runs with
        ASPECT's other fields on goSPL's nodes (see *ASPECT's other fields*)

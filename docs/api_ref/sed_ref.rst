@@ -29,6 +29,7 @@ Class SEDMesh
       ~SEDMesh._distributeSedimentSweep
       ~SEDMesh._distributeSediment
       ~SEDMesh._bottomUpDelta
+      ~SEDMesh._pitLevelExact
       ~SEDMesh._spillCoords
       ~SEDMesh._addPitMicroTilt
       ~SEDMesh._identifyPitInlets
@@ -56,6 +57,7 @@ Private functions
 .. automethod:: sed.sedplex.SEDMesh._distributeSedimentSweep
 .. automethod:: sed.sedplex.SEDMesh._distributeSediment
 .. automethod:: sed.sedplex.SEDMesh._bottomUpDelta
+.. automethod:: sed.sedplex.SEDMesh._pitLevelExact
 .. automethod:: sed.sedplex.SEDMesh._spillCoords
 .. automethod:: sed.sedplex.SEDMesh._addPitMicroTilt
 .. automethod:: sed.sedplex.SEDMesh._identifyPitInlets

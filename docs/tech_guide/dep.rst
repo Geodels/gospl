@@ -96,11 +96,13 @@ For depressions that receive *less* sediment than their volume in a given time s
 
 **Path 1 — bottom-up fill (small or shallow pits).**
 
-When a depression is small or shallow (volume below ``nlPitVolume`` *or* depth below ``nlPitDepth`` in the YAML ``diffusion`` block), the deposit is added as a horizontal layer that fills the bowl from the bottom up. The deposited surface is set to a target level :math:`\mathrm{\eta^t}` determined by interpolating the volume-vs-level table built when the pit was labelled:
+When a depression is small or shallow (volume below ``nlPitVolume`` *or* depth below ``nlPitDepth`` in the YAML ``diffusion`` block), the deposit is added as a horizontal layer that fills the bowl from the bottom up, up to a target level :math:`\mathrm{\eta^t}`:
 
 .. math::
 
    \mathrm{\delta_i = \max(0,\; \min(\eta^t,\; \eta^f_i) - \eta_i)}
+
+The level is the one at which the deposit holds the volume routed into the depression, :math:`\mathrm{\sum_i A_i \delta_i = V_s^{in}}`. The volume is piecewise linear in :math:`\mathrm{\eta^t}` (its slope is the flooded area), so a safeguarded Newton iteration solves it to :math:`\mathrm{10^{-10}}` relative, starting from the level interpolated in the 5-level volume table built when the depression was labelled (``_pitLevelExact``, one reduction over the ranks per iteration). Until 2026-12-04 that interpolated level was used directly: the volume under a level grows faster than linearly in a bowl, so the level was too low and the rest of the sediment was dropped (4 % of the deposit of the partly filled depressions, about 1 % of the eroded volume each step on a present-day global mesh). Runs before that date lost this sediment.
 
 A barely-perceptible (~:math:`\mathrm{10^{-6}}` m/m) tilt toward the spill point is then added so the next flow-routing step does not face a perfectly flat lake surface. The tilt is bounded by half of each node's deposit and balanced over the depression by area, so it moves no volume in or out of the depression (until 2026-12-04 it was clipped at zero after removing its mean, which added volume to depressions thousands of km wide with a thin deposit).
 

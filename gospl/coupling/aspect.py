@@ -647,6 +647,7 @@ def update_until(solution, aux):
     nstep = int(np.floor((t - m.tNow) / m.dt + 1.0e-6))
     nstep = min(nstep, int(np.floor((m.tEnd - m.tNow) / m.dt + 1.0e-6)))
     h0 = m.getField("elev")
+    e0 = m.getField("erodep")
     t0 = m.tNow
     up = hd = None
     if free > 0.0:
@@ -684,19 +685,27 @@ def update_until(solution, aux):
         raise RuntimeError("goSPL's change of the topography is not finite at ASPECT time "
                            "%.6g yr (goSPL %.6g -> %.6g yr): not returned to ASPECT"
                            % (t_aspect, t0, m.tNow))
+    # split of the change: ASPECT's vertical velocity (goSPL steps and
+    # spin-up), goSPL's erosion and deposition, and the rest (the horizontal
+    # advection of the relief)
+    vol_up = 0.0 if up is None else st.volume((up * (m.tNow - t0 + free))[st.own])
+    vol_sed = st.volume((m.getField("erodep") - e0)[st.own])
+    vol_rest = vol - vol_up - vol_sed
     if _cfg["smoothing"]:
         dh = st.smooth(dh)
     out = dh[st.own]
     ret = st.toAspect(out)
     st.history.append({"aspect_time": t_aspect, "spinup": free, "gospl_from": t0, "gospl_to": m.tNow,
-                       "steps": max(nstep, 0), "volume": vol,
+                       "steps": max(nstep, 0), "volume": vol, "volume_uplift": vol_up,
+                       "volume_sediment": vol_sed, "volume_advection": vol_rest,
                        "volume_returned": (st.volumeReturned(ret) if st.coarse
                                            else st.volume(out))})
     phase("done")
     if _cfg["verbose"] and st.comm.Get_rank() == 0:
         print("[gospl-aspect] ASPECT t = %.6g yr: goSPL %.6g -> %.6g yr (%d steps)%s, "
-              "volume change %.6g m3" % (t_aspect, t0, m.tNow, max(nstep, 0),
-                                         ", spin-up %.6g yr" % free if free > 0.0 else "", vol),
+              "volume change %.6g m3 (uplift %.6g, erosion/deposition %.6g, advection %.6g)"
+              % (t_aspect, t0, m.tNow, max(nstep, 0),
+                 ", spin-up %.6g yr" % free if free > 0.0 else "", vol, vol_up, vol_sed, vol_rest),
               flush=True)
     return ret
 

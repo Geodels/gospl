@@ -1154,6 +1154,13 @@ class SEDMesh(object):
         :arg depo: per-pit deposited volume (m^3)
         :arg pit_select: boolean array (num_pits) selecting which pits to fill
 
+        The table level (5 levels per pit) is only a first guess: the
+        volume under a level grows faster than linearly, so the interpolated
+        level of a partly filled pit was too low and laid down less than
+        ``depo`` (4 % of the partly filled pits' deposit on a global run, the
+        rest lost). ``_pitLevelExact`` solves it. Collective: every rank must
+        call it (``depo`` and ``pit_select`` are global).
+
         :return: per-node delta thickness (m); zero outside selected pits
         """
 
@@ -1165,6 +1172,9 @@ class SEDMesh(object):
             vols = np.concatenate(([0.0], self.filled_vol[p]))
             lvls = np.concatenate(([pit_min], self.filled_lvl[p]))
             target_lvl[p] = np.interp(depo[p], vols, lvls)
+        # partly filled pits (level inside the table): exact level
+        part = active[depo[active] < self.filled_vol[active, -1]]
+        target_lvl = self._pitLevelExact(hl, depo, part, target_lvl)
 
         node_target_lvl = np.full(self.lpoints, -np.inf, dtype=np.float64)
         in_pit = self.pitIDs >= 0
@@ -1180,6 +1190,69 @@ class SEDMesh(object):
             sel_node = np.zeros(self.lpoints, dtype=bool)
         delta[~sel_node] = 0.0
         return delta
+
+    def _pitLevelExact(self, hl, depo, pits, lvl):
+        """
+        Level of each pit in ``pits`` at which the bottom-up fill
+        ``sum(larea * max(min(level, lFill) - hl, 0))`` over its owned cells
+        equals ``depo`` (to 1e-10 relative + 1e-6 m3): safeguarded Newton (slope = the
+        flooded area below ``lFill``, bisection when a step leaves the
+        bracket), starting from the table level in ``lvl``. The volume is
+        piecewise linear in the level, so a few iterations suffice. Collective
+        (one ``Allreduce`` and one ``LAND`` reduction per iteration, every
+        rank iterates the same number of times); ``pits`` must be the same
+        on every rank.
+
+        :arg hl: local elevation prior deposition
+        :arg depo: per-pit deposited volume (m^3)
+        :arg pits: indices of the pits to solve
+        :arg lvl: per-pit level (m), first guess; updated copy returned
+
+        :return: per-pit level (m)
+        """
+
+        lvl = lvl.copy()
+        n = pits.size
+        if n == 0:
+            return lvl
+        num_pits = len(self.pitParams)
+        pos = np.full(num_pits, -1, dtype=np.int64)
+        pos[pits] = np.arange(n)
+        node = (self.inIDs == 1) & (self.pitIDs >= 0)
+        node[node] = pos[self.pitIDs[node]] >= 0
+        k = pos[self.pitIDs[node]]
+        h = hl[node]
+        cap = self.lFill[node]
+        a = self.larea[node]
+
+        target = depo[pits]
+        lo = self.pitParams[pits, 1] - self.pitParams[pits, 2]
+        hi = self.pitParams[pits, 1].copy()
+        L = np.clip(lvl[pits], lo, hi)
+        for _ in range(100):
+            s = np.minimum(L[k], cap)
+            wet = s > h
+            free = wet & (L[k] < cap)
+            buf = np.concatenate((
+                np.bincount(k[wet], weights=((s - h) * a)[wet], minlength=n),
+                np.bincount(k[free], weights=a[free], minlength=n),
+            ))
+            COMM.Allreduce(MPI.IN_PLACE, buf, op=MPI.SUM)
+            err = buf[:n] - target
+            area = buf[n:]
+            done = np.abs(err) <= 1.0e-10 * target + 1.0e-6
+            if COMM.allreduce(bool(done.all()), op=MPI.LAND):
+                break
+            lo = np.where(err < 0.0, np.maximum(lo, L), lo)
+            hi = np.where(err > 0.0, np.minimum(hi, L), hi)
+            Ln = 0.5 * (lo + hi)
+            ok = area > 0.0
+            Ln[ok] = L[ok] - err[ok] / area[ok]
+            out = (Ln <= lo) | (Ln >= hi)
+            Ln[out] = 0.5 * (lo[out] + hi[out])
+            L = np.where(done, L, Ln)
+        lvl[pits] = L
+        return lvl
 
     def _spillCoords(self):
         """

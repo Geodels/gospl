@@ -1595,3 +1595,103 @@ output:
             model.destroy()
         os.chdir(cwd)
     assert seen and max(seen) > 0.0
+
+
+
+_PIT_FILL_CHILD = r"""
+import numpy as np
+from mpi4py import MPI
+from gospl import COMM
+from gospl.model import Model
+if MPI.COMM_WORLD.rank == 0:
+    from scipy.spatial import ConvexHull
+    n, R = 4000, 6378137.0
+    k = np.arange(n) + 0.5
+    phi = np.arccos(1 - 2 * k / n)
+    th = np.pi * (1 + 5 ** 0.5) * k
+    v = R * np.c_[np.cos(th) * np.sin(phi), np.sin(th) * np.sin(phi), np.cos(phi)]
+    c = ConvexHull(v).simplices.astype(np.int32)
+    d2 = (v[:, 0] / R - 1.0) ** 2 + (v[:, 1] / R) ** 2 + (v[:, 2] / R) ** 2
+    d2s = (v[:, 0] / R + 1.0) ** 2 + (v[:, 1] / R) ** 2 + (v[:, 2] / R) ** 2
+    # a bowl on land and an ocean on the other side (the fill starts there)
+    z = 1000.0 - 800.0 * np.exp(-d2 / 0.02) - 4000.0 * np.exp(-d2s / 0.5)
+    np.savez("bowl.npz", v=v, c=c, z=z)
+    open("bowl.yml", "w").write('''name: partial pit fill
+domain:
+    npdata: ['bowl','v','c','z']
+    flowdir: 5
+time:
+    start: 0.
+    end: 1000.
+    tout: 1000.
+    dt: 1000.
+spl:
+    K: 1.e-6
+    d: 0.
+    m: 0.5
+sea:
+    position: -1000.
+climate:
+  - start: 0.
+    uniform: 1.
+output:
+    dir: 'out'
+''')
+MPI.COMM_WORLD.Barrier()
+model = Model("bowl.yml", verbose=False, showlog=False)
+try:
+    model.fillElevation(sed=True)
+    hl = model.hLocal.getArray().copy()
+    own = model.inIDs == 1
+    p = int(np.argmax(model.pitParams[:, 0]))
+    vol = model.pitParams[p, 0]
+    assert vol > 1.0e12, vol                       # the bowl
+    sel = np.zeros(len(model.pitParams), dtype=bool)
+    sel[p] = True
+    for frac in (0.1, 0.37, 0.8):
+        depo = np.zeros(len(model.pitParams))
+        depo[p] = frac * vol
+        delta = model._bottomUpDelta(hl, depo, sel)
+        got = COMM.allreduce(float(model.larea[own] @ delta[own]))
+        # the table level left 0.5-10 % of the volume out before the fix
+        assert abs(got - depo[p]) <= 1.0e-9 * depo[p], (frac, got / depo[p])
+finally:
+    model.destroy()
+if MPI.COMM_WORLD.rank == 0:
+    open("ok", "w").write("ok")
+"""
+
+
+@pytest.mark.parametrize("nproc", [1, pytest.param(3, marks=pytest.mark.mpi)])
+def test_partial_pit_fill_lays_down_its_volume(tmp_path, nproc):
+    """
+    Protects: `SEDMesh._bottomUpDelta` lays down in a partly filled
+    depression exactly the volume routed into it, at np=1 and np=3
+    (`_pitLevelExact` is collective).
+
+    Silent failure prevented: the lake level came from the depression's
+    5-level volume table by linear interpolation. The volume under a level
+    grows faster than linearly in a bowl, so the interpolated level was too
+    low and the deposit short; the rest was dropped. On the present-day
+    global run it lost 4 % of the partly filled pits' deposit, about 1 %
+    of the eroded sediment each step (2 % over 50 kyr of a coupled ASPECT
+    run; fixed 2026-12-04, docs/dev/FIXED_BUGS.md).
+
+    Invariant: for a bowl on a closed sphere, the bottom-up deposit of
+    10 %, 37 % and 80 % of the bowl's volume holds that volume to 1e-9
+    (0.995 of it at 10 % before the fix).
+    """
+    import shutil
+    import subprocess
+    import sys
+
+    from _helpers import MPI_TIMEOUT, mpi_child_env
+
+    if nproc > 1 and shutil.which("mpirun") is None:
+        pytest.skip("mpirun not on PATH")
+    (tmp_path / "child.py").write_text(_PIT_FILL_CHILD)
+    cmd = ([sys.executable] if nproc == 1 else
+           ["mpirun", "-n", str(nproc), sys.executable]) + ["child.py"]
+    r = subprocess.run(cmd, cwd=tmp_path, env=mpi_child_env(), capture_output=True,
+                       text=True, timeout=MPI_TIMEOUT)
+    assert r.returncode == 0 and (tmp_path / "ok").exists(), r.stdout[-3000:] + r.stderr[-3000:]

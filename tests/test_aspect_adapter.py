@@ -117,6 +117,8 @@ if mode == "coupled":
         if world.Get_rank() == 0:
             out = dict(z=z, order=order, npts=npts, steps=[h["steps"] for h in hist],
                        vol=[h["volume"] for h in hist], volret=[h["volume_returned"] for h in hist],
+                       volsplit=[(h["volume_uplift"], h["volume_sediment"], h["volume_advection"])
+                                 for h in hist],
                        disp=res["displacement"], initial=res["initial"], near=res["near"],
                        z_steps=np.array(snaps),
                        disp_steps=np.array([h["displacement"] for h in res["history"]]))
@@ -411,6 +413,15 @@ def test_relative_coupling_spinup(tmp_path):
     for k, free in ((1, 1700.0), (2, 4800.0), (3, 5000.0)):
         np.testing.assert_allclose(disp[k], 2.0e-3 * free, rtol=1e-10)
         np.testing.assert_array_equal(c["z_steps"][k], c["z_steps"][0])
+    # the reported split: uplift + erosion/deposition + advection = change;
+    # only the uplift in the spin-up; after it, the closed sphere conserves
+    # its sediment and a rigid rotation moves no volume
+    split, vol = np.asarray(c["volsplit"]), np.asarray(c["vol"])
+    np.testing.assert_allclose(split.sum(axis=1), vol, rtol=1e-12, atol=1.0)
+    np.testing.assert_allclose(split[1:4, 0], vol[1:4], rtol=1e-12)
+    assert np.all(split[:4, 1:] == 0.0)
+    up, sed, adv = split[4]
+    assert abs(sed) < 1.0e-6 * abs(up) and abs(adv) < 1.0e-3 * abs(up), split[4]
     r = _child(tmp_path, 1, dict(case="sphere", mode="alone", yml="sph.yml",
                                  t_end=5000.0, out="r.npz"))
     assert np.array_equal(c["z"], r["z"])
