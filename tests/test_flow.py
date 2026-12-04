@@ -354,6 +354,58 @@ def test_evap_losing_stream(minimal_model):
     assert fa_los < fa_src < fa_base
 
 
+@pytest.mark.parametrize("stream", [False, True])
+def test_evap_stream_key_reaches_the_model(stream, tmp_path):
+    """
+    Protects: the YAML key `evap_stream: True` of a climate event.
+
+    Silent failure prevented: the parser set `evapStream` and
+    `UnstMesh.__init__`, which runs after it, reset it to False, so the
+    losing-stream mode could not be switched on from an input file (found
+    2026-12-04: a river losing 1,000 m3/s to evaporation kept all of it).
+    `test_evap_losing_stream` sets the attribute by hand and could not see
+    it. Builds a Model from a YAML and checks the flag and that a river
+    crossing cells with evaporation above rain loses water only in the
+    losing-stream mode.
+    """
+    from mpi4py import MPI
+
+    from gospl.model import Model
+
+    fix = os.path.join(os.path.dirname(__file__), "fixtures")
+    if not os.path.exists(os.path.join(fix, "mesh.npz")):
+        pytest.skip("fixture mesh not present")
+    yml = tmp_path / "evap.yml"
+    yml.write_text(
+        "name: evap stream\n"
+        "domain:\n    npdata: ['%s','v','c','z']\n    flowdir: 2\n    bc: '1111'\n"
+        "time:\n    start: 0.\n    end: 10.\n    tout: 10.\n    dt: 10.\n"
+        "spl:\n    K: 4.0e-6\n    d: 0.\n    m: 0.5\n"
+        "sea:\n    position: -100.\n"
+        "climate:\n  - start: 0.\n    uniform: 1.\n    evap_uniform: 1.5\n%s"
+        "output:\n    dir: '%s'\n"
+        % (os.path.join(fix, "mesh"), "    evap_stream: True\n" if stream else "",
+           tmp_path / "out")
+    )
+    m = Model(str(yml), verbose=False, showlog=False)
+    try:
+        assert m.evapStream is stream
+        m.applyForces()
+        m.flowAccumulation()
+        fa = MPI.COMM_WORLD.allreduce(
+            float(m.FAL.getArray()[m.inIDs == 1].sum()), op=MPI.SUM)
+        # evaporation above rain everywhere: no local runoff at all, so the
+        # discharge is zero either way, but the losing-stream mode debits
+        # the through-flow and must account for the same rain, not more
+        rain = MPI.COMM_WORLD.allreduce(
+            float((m.rainVal * m.larea)[m.inIDs == 1].sum()), op=MPI.SUM)
+        loss = MPI.COMM_WORLD.allreduce(float(m.evapLoss), op=MPI.SUM)
+        assert fa <= 1.0e-6 * rain
+        assert loss <= rain * m.dt * (1.0 + 1.0e-9)
+    finally:
+        m.destroy()
+
+
 @pytest.mark.slow
 @pytest.mark.parametrize("mode", ["channel", "losing", "ice"])
 def test_runoff_source_applied_once_per_step(
@@ -1362,6 +1414,117 @@ def test_landlocked_lowest_point_is_filled(tmp_path, monkeypatch):
         assert MPI.COMM_WORLD.allreduce(ok, op=MPI.LAND)
     finally:
         m.destroy()
+
+
+def test_losing_stream_evaporates_lake_spill(tmp_path, monkeypatch):
+    """
+    Protects: in the losing-stream mode (`evap_stream`), the water a lake
+    spills evaporates on its way downstream (`FAMesh._losingSpillSolve`).
+
+    Silent failure prevented: the spill was routed by a plain linear solve,
+    so below a lake a river kept its whole discharge across any arid cell
+    (the Nile below Lake Nasser kept 3,100 m3/s across the Egyptian desert
+    in a global run, 2026-12-04). A ramp draining west, a bowl in the wet
+    east half (no evaporation) that fills and spills, an arid west half
+    (evaporation 50 m/yr, rain 1 m/yr): the source-side mode delivers all
+    the spill to the open west edge, the losing-stream mode must lose nearly
+    all of it.
+    """
+    from mpi4py import MPI
+    from gospl.model import Model
+    from _helpers import FIXTURES_DIR
+
+    d = dict(np.load(FIXTURES_DIR / "flatbig.npz"))
+    x, y = d["v"][:, 0], d["v"][:, 1]
+    bowl = 5.0 * np.exp(-((x - 12000.0) ** 2 + (y - 8000.0) ** 2) / 2000.0 ** 2)
+    d["z"] = 100.0 + 1.0e-3 * x - bowl
+    np.savez(tmp_path / "ramp.npz", **d)
+    np.savez(tmp_path / "evap.npz", e=np.where(x < 8000.0, 50.0, 0.0))
+    out = {}
+    for stream in (False, True):
+        text = (FIXTURES_DIR / "flat_wall.yml").read_text()
+        text = text.replace("['flatbig','v','c','z']", "['ramp','v','c','z']")
+        text = text.replace("bc: 'wwww'", "bc: 'wwwo'")
+        text = text.replace("    uniform: 1.\n", "    uniform: 1.\n    evap_map: ['evap','e']\n"
+                            + ("    evap_stream: True\n" if stream else ""))
+        text = text.replace("dir: 'flat_wall'", "dir: 'ramp_%d'" % stream)
+        (tmp_path / "ramp.yml").write_text(text)
+        monkeypatch.chdir(tmp_path)
+        m = Model("ramp.yml", verbose=False, showlog=False)
+        try:
+            assert m.evapStream is stream
+            m.applyForces()
+            m.flowAccumulation()
+            if len(m.pitParams) == 0:
+                pytest.skip("the bowl is not a depression on this mesh")
+            own = (m.inIDs == 1) & (m.lcoords[:, 0] < 1.0)
+            out[stream] = MPI.COMM_WORLD.allreduce(
+                float(m.FAL.getArray()[own].sum()), op=MPI.SUM)
+        finally:
+            m.destroy()
+    assert out[False] > 0.0, "the lake does not spill to the west edge"
+    # the arid half can evaporate far more than the flow (50 m/yr over half
+    # the domain): the spill must be nearly all gone. Without the spill
+    # evaporation only what the main solve routes is lost (0.36 left).
+    assert out[True] < 0.2 * out[False], out
+
+
+def test_losing_stream_water_budget_closes(tmp_path, monkeypatch):
+    """
+    Protects: the losing-stream sink is taken only from water that reaches
+    a cell (`FAMesh._arrivingWater`), so rain = outflow + evaporation.
+
+    Silent failure prevented: the Picard loop estimated the arriving water
+    as `q + s` from the clipped discharge, so a cell left dry kept the sink
+    of the previous pass (q = 0 gave arriving = s). Its capacity counted as
+    used and as evaporated although no water reached it: `evapLoss` booked
+    phantom evaporation, and the lake-spill passes found no capacity left
+    downstream (the Nile kept 3,860 m3/s from Aswan to the delta in a
+    global run, 2026-12-04). A ramp draining west, rain 1 m/yr, evaporation
+    50 m/yr in the west half: the rivers dry out there, and the budget must
+    close.
+    """
+    from mpi4py import MPI
+    from gospl.model import Model
+    from _helpers import FIXTURES_DIR
+
+    d = dict(np.load(FIXTURES_DIR / "flatbig.npz"))
+    x = d["v"][:, 0]
+    d["z"] = 100.0 + 1.0e-3 * x
+    np.savez(tmp_path / "ramp.npz", **d)
+    np.savez(tmp_path / "evap.npz", e=np.where(x < 8000.0, 50.0, 0.0))
+    text = (FIXTURES_DIR / "flat_wall.yml").read_text()
+    text = text.replace("['flatbig','v','c','z']", "['ramp','v','c','z']")
+    text = text.replace("bc: 'wwww'", "bc: 'wwwo'")
+    text = text.replace("    uniform: 1.\n", "    uniform: 1.\n    evap_map: ['evap','e']\n"
+                        "    evap_stream: True\n")
+    text = text.replace("dir: 'flat_wall'", "dir: 'ramp_budget'")
+    (tmp_path / "ramp.yml").write_text(text)
+    monkeypatch.chdir(tmp_path)
+    m = Model("ramp.yml", verbose=False, showlog=False)
+    try:
+        m.applyForces()
+        m.evapLoss = 0.0
+        m._evapPassLoss = 0.0
+        m.flowAccumulation()
+        own = m.inIDs == 1
+        # the only depressions are single nodes in the corners of the open
+        # west edge; fillFA holds their inflow (FA is zero on lake cells)
+        pit = own & (m.pitIDs > -1)
+        assert MPI.COMM_WORLD.allreduce(bool((m.lcoords[pit, 0] > 1.0).any()),
+                                        op=MPI.LOR) is False
+        S = lambda a: MPI.COMM_WORLD.allreduce(float(a[own].sum()), op=MPI.SUM)
+        rain = S(m.bL.getArray())                              # m3/yr
+        west = own & (m.lcoords[:, 0] < 1.0)
+        out = MPI.COMM_WORLD.allreduce(float(m.fillFAL.getArray()[west].sum()),
+                                       op=MPI.SUM)
+        evap = m.evapLoss / m.dt
+        cap = S(m.evapVal * m.larea)
+    finally:
+        m.destroy()
+    assert cap > 5.0 * rain, "the arid half must be able to dry the rivers"
+    # phantom evaporation (before the fix) made evap several times the rain
+    assert abs(rain - out - evap) <= 1.0e-3 * rain, (rain, out, evap)
 
 
 @pytest.mark.parametrize("ratio", [0.5, 2.0])

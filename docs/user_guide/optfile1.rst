@@ -137,9 +137,11 @@ Each climate event may additionally declare an **evaporation rate** that is subt
     linear solves per step — so it is more expensive than the source-side
     default; it is opt-in for that reason. The losing-stream loss is applied to
     the through-flowing river network; lake-surface evaporation continues to be
-    handled by the separate lake-evaporation budget, and evaporation of
-    pit-overflow water is approximate when a channel terminates in a closed
-    depression.
+    handled by the separate lake-evaporation budget. The water a lake spills
+    evaporates on its way downstream too, from the capacity the cells have
+    left (since 2026-12-04; before, a river below a lake kept its discharge
+    across arid cells). Until 2026-12-04 the ``evap_stream`` key itself was
+    ignored (a bug): runs before that date used the source-side mode.
 
     Because the reduced discharge is the flow-accumulation field every eroder
     reads, evaporation couples directly to the :ref:`transport-limited stream

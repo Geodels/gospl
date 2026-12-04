@@ -155,7 +155,16 @@ water reaching the lake.
 and the rest, :math:`\mathrm{P_i A_i - s_i}`, is the runoff routed by the IDA system above. A cell where
 evaporation exceeds rain produces no runoff. In the *losing-stream* mode (``evap_stream``) the evaporation
 is taken from the water passing through each cell instead (:math:`\mathrm{s_i = \min(E_i A_i,\ arriving_i)}`),
-so a river can dry out downstream.
+so a river can dry out downstream. The water lakes spill (below) is routed the same way, each cell
+evaporating at most what it has left, :math:`\mathrm{E_i A_i - s_i}` (cells of a depression evaporate through
+the lake budget instead). Both fixed points are solved by Picard iteration over the drainage system,
+with the arriving water computed from the non-negative discharge of the previous pass,
+:math:`\mathrm{arriving = W^T q^+ + b}` (one matrix-vector product per pass). Before 2026-12-04 the
+spilled water was routed without evaporation, the ``evap_stream`` key was ignored (runs used the
+source-side mode), and the arriving water was estimated as :math:`\mathrm{q + s}`, which kept the sink of a
+cell the river no longer reached: that evaporation was counted (``evapLoss``) without water, and the
+capacity it used was missing for the water lakes spill (the Nile kept 3,860 m\ :sup:`3`/s from Aswan to
+the delta on a 10 km global mesh).
 
 **On a lake.** A depression receives over the step the volume :math:`\mathrm{V_{in}}`: the runoff of its
 catchment, what upstream lakes spill into it in the cascade, and, with the groundwater module's

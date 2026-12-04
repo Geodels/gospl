@@ -66,8 +66,11 @@ class UnstMesh(object):
         # Evaporation mode: False (default) = source-side channel evap (local
         # runoff only); True = "losing stream" (evaporation debited from the
         # ACCUMULATED discharge as it flows, so a river can dry out downstream).
-        # Set from any climate event's `evap_stream: True`.
-        self.evapStream = False
+        # Set from any climate event's `evap_stream: True` by the parser,
+        # which runs before this mixin: only default it here (resetting it
+        # made the YAML key a no-op until 2026-12-04).
+        if not hasattr(self, "evapStream"):
+            self.evapStream = False
         self.sedfacVal = None
         self.memclear = False
         self.southPts = None

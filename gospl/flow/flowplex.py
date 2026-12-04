@@ -1641,9 +1641,13 @@ class FAMesh(object):
             self._cascade_resid = float(resid)
             if resid > self.maxarea[0]:
                 excess = True
-                self._solve_KSP(True, self.fMat, self.tmp, self.tmp1, seed=True)
-                self.dm.globalToLocal(self.tmp1, self.tmpL)
-                nFA = self.tmpL.getArray().copy() * self.dt
+                if self.evapVal is not None and self.evapStream:
+                    # losing streams: the spilled water evaporates on its way
+                    nFA = self._losingSpillSolve(nFA / self.dt) * self.dt
+                else:
+                    self._solve_KSP(True, self.fMat, self.tmp, self.tmp1, seed=True)
+                    self.dm.globalToLocal(self.tmp1, self.tmpL)
+                    nFA = self.tmpL.getArray().copy() * self.dt
                 FA = nFA.copy()
                 # under water = more than FILL_LEVEL_TOL below the water level:
                 # a spill node IS at the level, and the 1-ulp fill noise
@@ -1762,6 +1766,9 @@ class FAMesh(object):
         ``self.evapLoss``. Writes the converged discharge to ``self.FAL`` /
         ``self.FAG``.
 
+        Scratch Vecs: the runoff work Vecs (`_runoffWork`) and ``tmp1``
+        (`_arrivingWater`).
+
         :arg rainA: local runoff source array (m³/yr), sea cells already zeroed.
         """
         e = self.evapVal * self.larea                 # per-cell capacity (m³/yr)
@@ -1783,10 +1790,15 @@ class FAMesh(object):
             self.dm.globalToLocal(self.FAG, self.FAL)
             q = self.FAL.getArray().copy()
             np.clip(q, 0.0, None, out=q)
-            # arriving = Wᵀq + rainA = q + s (from the solved system); clamp the
-            # round-off, then the actual evaporated sink is capped at what is
-            # available to evaporate.
-            arriving = np.clip(q + s, 0.0, None)
+            # The water actually arriving at each cell is Wᵀq⁺ + rainA, from the
+            # CLIPPED discharge: Wᵀq⁺ = q⁺ − (I − Wᵀ)q⁺ (one product). The
+            # shortcut q + s, exact only while no q is clipped, kept a sink on
+            # cells left dry (q⁺ = 0 gave arriving = s): their capacity counted
+            # as used and as evaporated, though no water reached them, and the
+            # lake-spill passes could no longer take it (the Nile kept its
+            # discharge below Aswan, 2026-12-04). Then the actual sink is capped
+            # at what is available to evaporate.
+            arriving = self._arrivingWater(q, rainA, srcL, srcG)
             s = np.minimum(e, arriving)
             self._evapTaken = s
             tot = COMM.allreduce(float(s[owned].sum()), op=MPI.SUM)
@@ -1794,6 +1806,9 @@ class FAMesh(object):
                 converged = True
                 break
             prev = tot
+        # evaporation capacity left on each cell, for the water lakes spill
+        # downstream (`_losingSpillSolve`)
+        self._evapRemain = np.clip(e - s, 0.0, None)
         # Write back the converged, clamped discharge so every downstream
         # consumer sees a non-negative FA.
         self.FAL.setArray(q)
@@ -1806,6 +1821,67 @@ class FAMesh(object):
                 flush=True,
             )
         return
+
+    def _losingSpillSolve(self, src):
+        r"""
+        Routes the water a lake spills downstream in the losing-stream mode:
+        the same bounded fixed point as `_losingStreamSolve`,
+        ``q = max(0, Wᵀq + src − s)`` with ``s = min(c, arriving)``, where the
+        capacity ``c`` is the evaporation each cell has left after the main
+        discharge solve and the earlier spill passes (``self._evapRemain``,
+        updated here). Without it the water below a lake kept its discharge
+        across any arid cell (the Nile below Lake Nasser, 2026-12-04).
+
+        Scratch Vecs: ``tmp``, ``tmp1``, ``tmpL`` (``tmpL`` holds the last
+        solution on exit, like the linear spill solve it replaces).
+
+        :arg src: local spill source (m³/yr), zero outside the spill nodes.
+        :return: local discharge of the spilled water (m³/yr), non-negative.
+        """
+        # cells of a depression evaporate through the lake budget instead
+        cap = np.where(self.pitIDs > -1, 0.0, self._evapRemain)
+        owned = self.inIDs == 1
+        s = np.zeros_like(src)
+        q = src.copy()
+        prev = None
+        for it in range(getattr(self, "_evap_stream_maxit", 20)):
+            self.tmpL.setArray(src - s)
+            self.localToGlobal(self.tmpL, self.tmp)
+            self._solve_KSP(True, self.fMat, self.tmp, self.tmp1, seed=True)
+            self.dm.globalToLocal(self.tmp1, self.tmpL)
+            q = np.clip(self.tmpL.getArray().copy(), 0.0, None)
+            # arriving water from the clipped discharge (see _losingStreamSolve)
+            s = np.minimum(cap, self._arrivingWater(q, src, self.tmpL, self.tmp))
+            tot = COMM.allreduce(float(s[owned].sum()), op=MPI.SUM)
+            if prev is not None and abs(tot - prev) <= 1.0e-4 * max(prev, 1.0):
+                prev = tot
+                break
+            prev = tot
+        self._evapRemain = np.where(self.pitIDs > -1, self._evapRemain, cap - s)
+        self.evapLoss += (prev if prev is not None else 0.0) * self.dt
+        self.tmpL.setArray(q)
+        return q
+
+    def _arrivingWater(self, q, src, wL, wG):
+        r"""
+        Water arriving at each cell in a losing-stream pass (m³/yr):
+        ``Wᵀq + src`` for the non-negative discharge ``q``, computed as
+        ``q + src − (I − Wᵀ)q`` with one product by ``self.fMat``. Collective.
+
+        Scratch Vecs: ``wL``/``wG`` (a local and a global work Vec, returned
+        holding the product) and ``self.tmp1``.
+
+        :arg q: local non-negative discharge (m³/yr).
+        :arg src: local source of the pass (m³/yr).
+        :arg wL: local work Vec.
+        :arg wG: global work Vec.
+        :return: local arriving water (m³/yr), non-negative.
+        """
+        wL.setArray(q)
+        self.localToGlobal(wL, wG)
+        self.fMat.mult(wG, self.tmp1)
+        self.dm.globalToLocal(self.tmp1, wL)
+        return np.clip(q + src - wL.getArray(), 0.0, None)
 
     def flowAccumulation(self):
         """

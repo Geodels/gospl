@@ -39,6 +39,8 @@ Class FAMesh
       ~FAMesh._cascadeResetProgress
       ~FAMesh._cascadeStopReason
       ~FAMesh._losingStreamSolve
+      ~FAMesh._losingSpillSolve
+      ~FAMesh._arrivingWater
       ~FAMesh._undrainedCap
       ~FAMesh._pondRoutingRegion
       ~FAMesh._reportRoutingRegion
@@ -74,6 +76,8 @@ Private functions
 .. automethod:: flow.flowplex.FAMesh._cascadeResetProgress
 .. automethod:: flow.flowplex.FAMesh._cascadeStopReason
 .. automethod:: flow.flowplex.FAMesh._losingStreamSolve
+.. automethod:: flow.flowplex.FAMesh._losingSpillSolve
+.. automethod:: flow.flowplex.FAMesh._arrivingWater
 .. automethod:: flow.flowplex.FAMesh._undrainedCap
 .. automethod:: flow.flowplex.FAMesh._pondRoutingRegion
 .. automethod:: flow.flowplex.FAMesh._reportRoutingRegion

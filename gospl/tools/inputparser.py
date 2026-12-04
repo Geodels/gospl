@@ -1536,6 +1536,7 @@ class ReadYaml(object):
 
         raindata = None
         evapdata = None
+        self.evapStream = False
         # TODO-REFACTOR: complex except, needs manual review (outer-section: sets self.raindata = None on missing "climate")
         try:
             rainDict = self.input["climate"]
