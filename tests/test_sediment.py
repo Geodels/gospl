@@ -1655,6 +1655,15 @@ try:
         got = COMM.allreduce(float(model.larea[own] @ delta[own]))
         # the table level left 0.5-10 % of the volume out before the fix
         assert abs(got - depo[p]) <= 1.0e-9 * depo[p], (frac, got / depo[p])
+        # every rank, with or without nodes in the bowl, gets the same level:
+        # a rank without any reduced an int64 bincount and read the sums back
+        # as integers (np=6 here: 4 ranks own none of the bowl)
+        lvl = model._pitLevelExact(hl, depo, np.array([p]), model.pitParams[:, 1])[p]
+        allv = COMM.allgather(float(lvl))
+        assert all(v == allv[0] for v in allv), (frac, allv)
+    # the pit micro-tilt's balance sums have the same reduction
+    from gospl.sed.sedplex import wsum
+    assert wsum(np.array([], dtype=np.int64), np.array([]), 3).dtype == np.float64
 finally:
     model.destroy()
 if MPI.COMM_WORLD.rank == 0:
@@ -1662,12 +1671,13 @@ if MPI.COMM_WORLD.rank == 0:
 """
 
 
-@pytest.mark.parametrize("nproc", [1, pytest.param(3, marks=pytest.mark.mpi)])
+@pytest.mark.parametrize("nproc", [1, pytest.param(3, marks=pytest.mark.mpi),
+                                   pytest.param(6, marks=pytest.mark.mpi)])
 def test_partial_pit_fill_lays_down_its_volume(tmp_path, nproc):
     """
     Protects: `SEDMesh._bottomUpDelta` lays down in a partly filled
-    depression exactly the volume routed into it, at np=1 and np=3
-    (`_pitLevelExact` is collective).
+    depression exactly the volume routed into it, at np=1, 3 and 6
+    (`_pitLevelExact` is collective), and every rank gets the same level.
 
     Silent failure prevented: the lake level came from the depression's
     5-level volume table by linear interpolation. The volume under a level
@@ -1680,6 +1690,13 @@ def test_partial_pit_fill_lays_down_its_volume(tmp_path, nproc):
     Invariant: for a bowl on a closed sphere, the bottom-up deposit of
     10 %, 37 % and 80 % of the bowl's volume holds that volume to 1e-9
     (0.995 of it at 10 % before the fix).
+
+    Also (2026-12-05): ``np.bincount`` with weights returns int64 on an
+    empty input, so a rank owning no node of the pit sent integers to the
+    level's ``Allreduce`` (the other ranks: doubles) and read the sums back
+    as integers; at 16 ranks the pit micro-tilt's balance sums came back as
+    -3.9e-297 on every rank. ``sedplex.wsum`` returns float64; at np=6 four
+    ranks own none of the bowl and their level differed before the fix.
     """
     import shutil
     import subprocess

@@ -23,6 +23,20 @@ from gospl.flow.flowplex import csr_for_fortran
 MPIrank = PCOMM.Get_rank()
 
 
+def wsum(idx, weights, n):
+    """
+    Sum of ``weights`` per index, as float64, of length ``n``: ``np.bincount``
+    with weights, but never an integer array. ``np.bincount`` returns int64
+    when its input is EMPTY, even with float weights (numpy 1.26), and a rank
+    owning none of the indexed nodes then sends integers to an ``Allreduce``
+    that the other ranks reduce as doubles: mpi4py takes the MPI type from
+    each rank's own buffer, and the sums come back as garbage (the pit
+    micro-tilt's balance sums at 16 ranks, -3.9e-297; 2026-12-05). Use it for
+    every per-index sum that is reduced across ranks.
+    """
+    return np.bincount(idx, weights=weights, minlength=n).astype(np.float64, copy=False)
+
+
 class SEDMesh(object):
     """
     This class encapsulates all the functions related to sediment transport and deposition in the continental domain.
@@ -1234,8 +1248,8 @@ class SEDMesh(object):
             wet = s > h
             free = wet & (L[k] < cap)
             buf = np.concatenate((
-                np.bincount(k[wet], weights=((s - h) * a)[wet], minlength=n),
-                np.bincount(k[free], weights=a[free], minlength=n),
+                wsum(k[wet], ((s - h) * a)[wet], n),
+                wsum(k[free], a[free], n),
             ))
             COMM.Allreduce(MPI.IN_PLACE, buf, op=MPI.SUM)
             err = buf[:n] - target
@@ -1313,9 +1327,8 @@ class SEDMesh(object):
         sel_local_owned = sel_node & (self.inIDs == 1)
         ids = self.pitIDs[sel_local_owned]
         a = self.larea[sel_local_owned]
-        local_sum = np.bincount(ids, weights=a * dist[sel_local_owned],
-                                minlength=num_pits)
-        local_area = np.bincount(ids, weights=a, minlength=num_pits)
+        local_sum = wsum(ids, a * dist[sel_local_owned], num_pits)
+        local_area = wsum(ids, a, num_pits)
         COMM.Allreduce(MPI.IN_PLACE, local_sum, op=MPI.SUM)
         COMM.Allreduce(MPI.IN_PLACE, local_area, op=MPI.SUM)
         # explicit masks, not np.divide(..., where=): on Gadi (2026-12-04)
@@ -1340,16 +1353,16 @@ class SEDMesh(object):
         # Balance the tilt per pit: scale down whichever side (raised or
         # lowered volume) is larger, so the pit's volume is unchanged and the
         # bounds above still hold.
-        pos = np.bincount(ids, weights=a * np.maximum(tilt[sel_local_owned], 0.0),
-                          minlength=num_pits)
-        neg = np.bincount(ids, weights=a * np.maximum(-tilt[sel_local_owned], 0.0),
-                          minlength=num_pits)
+        pos = wsum(ids, a * np.maximum(tilt[sel_local_owned], 0.0), num_pits)
+        neg = wsum(ids, a * np.maximum(-tilt[sel_local_owned], 0.0), num_pits)
         COMM.Allreduce(MPI.IN_PLACE, pos, op=MPI.SUM)
         COMM.Allreduce(MPI.IN_PLACE, neg, op=MPI.SUM)
-        # pos and neg are sums of non-negative terms, yet on Gadi (2026-12-04)
-        # the ratio divided by zero where neg > pos (cause not found): the
-        # ratios are taken only where both sides are positive and finite,
-        # anything else is reported (pos, neg are the same on every rank)
+        # pos and neg are sums of non-negative terms; on Gadi (2026-12-04) and
+        # at 16 ranks on a Mac they came back invalid because a rank without
+        # selected nodes reduced an int64 bincount (see wsum, fixed
+        # 2026-12-05). The ratios stay guarded: taken only where both sides
+        # are positive and finite, anything else is reported (pos, neg are
+        # the same on every rank)
         bad = ~(np.isfinite(pos) & np.isfinite(neg) & (pos >= 0.0) & (neg >= 0.0))
         if bad.any() and MPIrank == 0:  # mpi-lint: ok print only, pos/neg are global
             k = np.where(bad)[0][:5]
