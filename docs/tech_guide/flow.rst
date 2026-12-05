@@ -209,6 +209,18 @@ inflow for a closed one. ``waterFill`` is the lake depth, and the run summary re
    stay closed; closed lakes were shown dry; and ``fillFA`` held 10 % of the maximum discharge on every lake
    cell. Runs with evaporation made before then send less water to the sea than they should.
 
+.. note::
+
+   Until December 2026 the lake budget :math:`\mathrm{E_{sill}\Delta t}` was taken only from the
+   water reaching the lake on the first pass of the overspill iteration (its catchment's runoff); what
+   upstream lakes spilled into it on the later passes was not evaporated, and the rest of the budget was
+   dropped. Each pass now takes from what is left of the budget, as the test above states. Where a river
+   reaches a closed lake through a chain of depressions, the lake used to pass that water on: on the
+   10 km global mesh, Lake Turkana spilled the Omo into the Nile through the Sobat once the Omo delta
+   had split its basin (Sobat 1,013 instead of about 430 m\ :sup:`3`/s, Nile at Aswan 4,270 instead of
+   3,610 m\ :sup:`3`/s after 20 kyr). Runs with evaporation made before then send too much water out
+   of endorheic basins.
+
 Long drainage chains
 --------------------
 

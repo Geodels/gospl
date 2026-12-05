@@ -1623,3 +1623,62 @@ def test_closed_lakes_are_not_dry(minimal_model):
     from mpi4py import MPI
     depth = MPI.COMM_WORLD.allreduce(float(np.max(m.waterFilled)), op=MPI.MAX)
     assert depth > 0.0, "closed lakes are dry"
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_lake_evaporates_water_spilled_from_upstream(stream, tmp_path, monkeypatch):
+    """
+    Protects: a lake evaporates the water upstream lakes spill into it in the
+    later passes of the overspill cascade, from what is left of its budget
+    (`FAMesh._distributeDownstream`, `_lakeEvapLeft`).
+
+    Silent failure prevented: the lake budget was debited only on the first
+    pass (the catchment's own runoff) and the rest was dropped, so water
+    spilled from an upstream depression crossed an evaporating lake
+    untouched. In the global runs Lake Turkana spilled the Omo into the Nile
+    through the Sobat (Sobat 1013 m3/s at Nasir against 429, Nile 4270 m3/s
+    at Aswan; 2026-12-05). A ramp draining west, rain only on its east part,
+    a wet bowl there that fills and spills westwards into an arid lake that
+    can evaporate ten times the domain's rain: nothing may reach the west
+    edge (23 % of the rain did in the default mode; this small case does not
+    leak in the losing-stream mode, the global run did: one flow
+    accumulation from its 20 kyr state, Sobat 1013 -> 393 m3/s).
+    """
+    from mpi4py import MPI
+    from gospl.model import Model
+    from _helpers import FIXTURES_DIR
+
+    d = dict(np.load(FIXTURES_DIR / "flatbig.npz"))
+    x, y = d["v"][:, 0], d["v"][:, 1]
+    up = 5.0 * np.exp(-((x - 12000.0) ** 2 + (y - 8000.0) ** 2) / 1500.0 ** 2)
+    dn = 8.0 * np.exp(-((x - 4000.0) ** 2) / 1500.0 ** 2 - (y - 8000.0) ** 2 / 6000.0 ** 2)
+    d["z"] = 100.0 + 1.0e-3 * x - up - dn
+    np.savez(tmp_path / "ramp.npz", **d)
+    np.savez(tmp_path / "rain.npz", r=np.where(x > 6500.0, 1.0, 0.0))
+    np.savez(tmp_path / "evap.npz", e=np.where(dn > 0.5, 50.0, 0.0))
+    text = (FIXTURES_DIR / "flat_wall.yml").read_text()
+    text = text.replace("['flatbig','v','c','z']", "['ramp','v','c','z']")
+    text = text.replace("bc: 'wwww'", "bc: 'wwwo'")
+    text = text.replace("    uniform: 1.\n", "    map: ['rain','r']\n    evap_map: ['evap','e']\n"
+                        + ("    evap_stream: True\n" if stream else ""))
+    text = text.replace("dir: 'flat_wall'", "dir: 'chain_%d'" % stream)
+    (tmp_path / "ramp.yml").write_text(text)
+    monkeypatch.chdir(tmp_path)
+    m = Model("ramp.yml", verbose=False, showlog=False)
+    try:
+        m.applyForces()
+        m.flowAccumulation()
+        if len(m.pitParams) < 2:
+            pytest.skip("the two bowls are not depressions on this mesh")
+        own = m.inIDs == 1
+        S = lambda a: MPI.COMM_WORLD.allreduce(float(a), op=MPI.SUM)
+        rain = S(m.bL.getArray()[own].sum())
+        west = own & (m.lcoords[:, 0] < 1.0)
+        out = S(m.fillFAL.getArray()[west].sum())
+        lake = own & (np.exp(-((m.lcoords[:, 0] - 4000.0) ** 2) / 1500.0 ** 2
+                             - (m.lcoords[:, 1] - 8000.0) ** 2 / 6000.0 ** 2) > 0.1)
+        budget = S((m.evapVal * m.larea)[lake].sum())
+    finally:
+        m.destroy()
+    assert budget > 5.0 * rain, "the lake must be able to evaporate all the rain"
+    assert out <= 1.0e-4 * rain, (out, rain)

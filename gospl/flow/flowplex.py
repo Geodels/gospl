@@ -1523,26 +1523,43 @@ class FAMesh(object):
         self._lakeIn += inV
 
         # Lake-surface evaporation (technical guide flow.rst, Evaporation,
-        # lakes and endorheic basins). Subtract the per-pit sill-level budget
-        # (what the cells have not already evaporated) from the inflow
-        # exactly once per outer step (step==0). Cascading spillover
-        # iterations (step>0) carry already-net-of-evap water and must NOT be
-        # debited again. When the budget exceeds the inflow the lake is
-        # closed: lakeLoss is clamped at inV, the partial-fill branch below
-        # skips it (inV > 0 mask) and its level is set from the balance
-        # (_equilibriumLakeLevel) further down.
+        # lakes and endorheic basins). Each depression has one sill-level
+        # budget per outer step (what its cells have not already evaporated),
+        # computed on the first pass (step==0). Every pass debits the water
+        # reaching the depression from what is left of it: the catchment's
+        # runoff on the first pass, and on the later passes what upstream
+        # lakes spill into it. Until 2026-12-05 only the first pass was
+        # debited and the rest of the budget was dropped, so water spilled
+        # from an upstream depression crossed an evaporating lake untouched
+        # (Lake Turkana spilled the Omo into the Nile through the Sobat). When
+        # the budget exceeds the inflow the lake is closed: lakeLoss is
+        # clamped at inV, the partial-fill branch below skips it (inV > 0
+        # mask) and its level is set from the balance (_equilibriumLakeLevel)
+        # further down. inV and the budget are global (Allreduced), so every
+        # rank takes the same branch.
         lakeLvl = None
         lakeCurve = None
         lakeLoss = None
-        if self.evapVal is not None and step == 0:
-            evapBudget = self._potentialLakeEvap()
-            # A depression spills only if its inflow exceeds the evaporation
-            # over its full (sill-level) surface; otherwise it holds a closed
-            # lake at the level where evaporation balances the inflow.
-            lakeCurve = self._lakeEvapCurve(hl)
-            lakeLoss = np.minimum(inV, evapBudget)
-            inV = inV - lakeLoss
-            self.evapLoss += lakeLoss.sum()
+        if self.evapVal is not None:
+            if step == 0:
+                evapBudget = self._potentialLakeEvap()
+                # A depression spills only if its inflow exceeds the
+                # evaporation over its full (sill-level) surface; otherwise it
+                # holds a closed lake at the level where evaporation balances
+                # the inflow.
+                lakeCurve = self._lakeEvapCurve(hl)
+                lakeLoss = np.minimum(inV, evapBudget)
+                self._lakeEvapLeft = evapBudget - lakeLoss
+                self._lakeCurve = lakeCurve
+                self._lakeWater = np.zeros(len(inV), dtype=np.float64)
+            elif getattr(self, "_lakeEvapLeft", None) is not None \
+                    and len(self._lakeEvapLeft) == len(inV):
+                lakeCurve = self._lakeCurve
+                lakeLoss = np.minimum(inV, self._lakeEvapLeft)
+                self._lakeEvapLeft = self._lakeEvapLeft - lakeLoss
+            if lakeLoss is not None:
+                inV = inV - lakeLoss
+                self.evapLoss += lakeLoss.sum()
 
         # Lake ↔ aquifer volume coupling (opt-in `lake_exchange`; DESIGN §15).
         # The signed across-bed groundwater flux (self.gwLakeFlux, m³/yr, from the
@@ -1572,8 +1589,14 @@ class FAMesh(object):
         # groundwater gain, minus the leakage) all evaporates and nothing is
         # left to spill; the lake stands where evaporation balances it.
         if lakeCurve is not None:
+            # level from all the water the lake received in this outer step
             water = inV + lakeLoss
-            lakeLvl = self._equilibriumLakeLevel(water, lakeCurve, closed=inV <= 0.0)
+            self._lakeWater += water
+            closed = inV <= 0.0
+            if step > 0:
+                # only the lakes this pass reached; the others keep their level
+                closed &= water > 0.0
+            lakeLvl = self._equilibriumLakeLevel(self._lakeWater, lakeCurve, closed=closed)
 
         # Get excess volume to distribute downstream
         eV = inV - pitVol
