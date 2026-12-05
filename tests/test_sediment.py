@@ -1712,3 +1712,112 @@ def test_partial_pit_fill_lays_down_its_volume(tmp_path, nproc):
     r = subprocess.run(cmd, cwd=tmp_path, env=mpi_child_env(), capture_output=True,
                        text=True, timeout=MPI_TIMEOUT)
     assert r.returncode == 0 and (tmp_path / "ok").exists(), r.stdout[-3000:] + r.stderr[-3000:]
+
+
+_LARGE_LAKE_CHILD = r"""
+import numpy as np
+from mpi4py import MPI
+from gospl import COMM
+from gospl.model import Model
+if MPI.COMM_WORLD.rank == 0:
+    from scipy.spatial import ConvexHull
+    n, R = 20000, 6378137.0
+    k = np.arange(n) + 0.5
+    phi = np.arccos(1 - 2 * k / n)
+    th = np.pi * (1 + 5 ** 0.5) * k
+    v = R * np.c_[np.cos(th) * np.sin(phi), np.sin(th) * np.sin(phi), np.cos(phi)]
+    c = ConvexHull(v).simplices.astype(np.int32)
+    d2 = (v[:, 0] / R - 1.0) ** 2 + (v[:, 1] / R) ** 2 + (v[:, 2] / R) ** 2
+    d2s = (v[:, 0] / R + 1.0) ** 2 + (v[:, 1] / R) ** 2 + (v[:, 2] / R) ** 2
+    rng = np.random.default_rng(1)
+    z = (1000.0 - 800.0 * np.minimum(1.0, 3.0 * np.exp(-d2 / 0.02))
+         + np.where(3.0 * np.exp(-d2 / 0.02) > 1.0, rng.uniform(-1.0, 1.0, n), 0.0)
+         - 4000.0 * np.exp(-d2s / 0.5))
+    np.savez("basin.npz", v=v, c=c, z=z)
+    open("basin.yml", "w").write('''name: large lake fill
+domain:
+    npdata: ['basin','v','c','z']
+    flowdir: 5
+time:
+    start: 0.
+    end: 1000.
+    tout: 1000.
+    dt: 1000.
+spl:
+    K: 1.e-6
+    d: 0.
+    m: 0.5
+sea:
+    position: -1000.
+climate:
+  - start: 0.
+    uniform: 1.
+output:
+    dir: 'out'
+''')
+MPI.COMM_WORLD.Barrier()
+model = Model("basin.yml", verbose=False, showlog=False)
+try:
+    model.fillElevation(sed=True)
+    hl = model.hLocal.getArray().copy()
+    own = model.inIDs == 1
+    p = int(np.argmax(model.pitParams[:, 0]))
+    vol = model.pitParams[p, 0]
+    floor = COMM.allreduce(float(model.larea[own & (model.pitIDs == p) & (hl < 202.0)].sum()))
+    sel = np.zeros(len(model.pitParams), dtype=bool)
+    sel[p] = True
+    for FRAC in (1.0e-5, 1.0e-1):
+      depo = np.zeros(len(model.pitParams))
+      depo[p] = FRAC * vol
+      delta = model._diffuseLargePit(hl, depo, sel)
+      inp = own & (model.pitIDs == p)
+      above = COMM.allreduce(float(np.max((hl + delta - model.lFill)[inp], initial=-np.inf)), op=MPI.MAX)
+      got = COMM.allreduce(float(model.larea[own] @ delta[own]))
+      dmax = COMM.allreduce(float(delta[own].max()), op=MPI.MAX)
+      # old code: 74 m above the surface at 1e-1, 55 x the floor mean at 1e-5
+      assert above <= 1.0e-9, (FRAC, above)
+      assert dmax <= 20.0 * depo[p] / floor, (FRAC, dmax, depo[p] / floor)
+      assert abs(got - depo[p]) <= 1.0e-9 * depo[p], got / depo[p]
+finally:
+    model.destroy()
+if MPI.COMM_WORLD.rank == 0:
+    open("ok", "w").write("ok")
+"""
+
+
+@pytest.mark.parametrize("nproc", [1, pytest.param(3, marks=pytest.mark.mpi)])
+def test_large_lake_fill_spreads_below_the_surface(tmp_path, nproc):
+    """
+    Protects: `SEDMesh._diffuseLargePit` (large, deep, partly filled
+    depressions) spreads a small deposit over the lake floor and never
+    above the lake surface (`lFill`), at np=1 and np=3.
+
+    Silent failures prevented (2026-12-05, the Black Sea of a global run
+    when the 10 km mesh closed it off as a lake): (1) the lake level was the
+    table level, linear in the volume above the deepest node, a few cm above
+    it when a step's deposit is small against the lake, so that node got
+    almost the whole deposit (single-node spikes of 300-390 m on the deep
+    floor, one or two new ones a step); (2) the inlet pile and the lake
+    diffusion were not bounded by the lake surface: the Bosporus and Kerch
+    nodes (inlets and spill points) rose 0.1 m a step above the water and
+    lifted the lake with them.
+
+    Invariant: a basin with a rough (+-1 m) floor 800 m below its rim, deposit
+    of 1e-5 and 1e-1 of its volume: the volume is kept to 1e-9, nothing lies
+    above `lFill`, and the largest deposit is at most 20 times the mean layer
+    on the floor (55 times and 74 m above the surface before the fix).
+    """
+    import shutil
+    import subprocess
+    import sys
+
+    from _helpers import MPI_TIMEOUT, mpi_child_env
+
+    if nproc > 1 and shutil.which("mpirun") is None:
+        pytest.skip("mpirun not on PATH")
+    (tmp_path / "child.py").write_text(_LARGE_LAKE_CHILD)
+    cmd = ([sys.executable] if nproc == 1 else
+           ["mpirun", "-n", str(nproc), sys.executable]) + ["child.py"]
+    r = subprocess.run(cmd, cwd=tmp_path, env=mpi_child_env(), capture_output=True,
+                       text=True, timeout=MPI_TIMEOUT)
+    assert r.returncode == 0 and (tmp_path / "ok").exists(), r.stdout[-3000:] + r.stderr[-3000:]

@@ -1537,14 +1537,23 @@ class SEDMesh(object):
         # is configurable via the `nlPitInletBias` YAML key (clamped [0, 1]).
         bias_frac = self.nl_pit_inlet_bias
 
-        # Target lake water level per active pit (same interp the bottom-up
-        # path uses; volume -> level mapping built when the pit was labelled).
+        # Target lake water level per active pit: the level at which the
+        # bottom-up fill holds depo, solved by _pitLevelExact from the table
+        # level (as the bottom-up path does). The table level alone, linear
+        # in the volume between the deepest node and the first table level,
+        # sat a few cm above the deepest node when a step's deposit is small
+        # against the lake: that node was then the only one under water, got
+        # the whole (1 - bias) part of the deposit (100-400 m in one step on
+        # the Black Sea floor of a global run), and the diffusion left a
+        # single-node spike at the deepest point of the lake every step
+        # (2026-12-05). Collective: active is the same on every rank.
         target_lvl = np.full(num_pits, -np.inf, dtype=np.float64)
         for p in active:
             pit_min = self.pitParams[p, 1] - self.pitParams[p, 2]
             vols = np.concatenate(([0.0], self.filled_vol[p]))
             lvls = np.concatenate(([pit_min], self.filled_lvl[p]))
             target_lvl[p] = np.interp(depo[p], vols, lvls)
+        target_lvl = self._pitLevelExact(hl, depo, active, target_lvl)
 
         in_pit = self.pitIDs >= 0
         pit_safe = np.where(in_pit, self.pitIDs, 0)
@@ -1615,6 +1624,26 @@ class SEDMesh(object):
         node_scale = scale[pit_safe]
         node_scale[~sel_node] = 0.0
         delta_smooth = delta_smooth * node_scale
+
+        # No deposit above the lake surface (lFill): the inlet pile and the
+        # diffusion are not bounded by it, and on a global run the inlets of
+        # the Black Sea lake (its spill points at the Bosporus and the Kerch
+        # Strait) rose 0.1 m a step above the water, lifting the spill and
+        # the lake with it (+7.7 m in 70 kyr; 2026-12-05). What lies above
+        # the surface is laid down bottom-up on the deposited surface at its
+        # exact level, so each pit keeps its volume. Collective.
+        owned = (self.inIDs == 1) & sel_node
+        over = np.maximum(hl + delta_smooth - self.lFill, 0.0)
+        over[~sel_node] = 0.0
+        excess = wsum(self.pitIDs[owned], (over * self.larea)[owned], num_pits)
+        COMM.Allreduce(MPI.IN_PLACE, excess, op=MPI.SUM)
+        part = np.where(excess > 0.0)[0]
+        if part.size > 0:  # mpi-lint: ok excess is Allreduced, the same on every rank
+            delta_smooth -= over
+            h2 = hl + delta_smooth
+            lvl = self._pitLevelExact(h2, excess, part, target_lvl)
+            node_lvl = np.where(np.isin(self.pitIDs, part), lvl[pit_safe], -np.inf)
+            delta_smooth += np.maximum(0.0, np.minimum(node_lvl, self.lFill) - h2)
 
         return delta_smooth
 

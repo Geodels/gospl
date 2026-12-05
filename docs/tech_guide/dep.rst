@@ -122,7 +122,9 @@ When a depression is *both* large in volume (``volume >= nlPitVolume``) and deep
 
       \mathrm{\delta_c^{inlet}} = \mathrm{\frac{b\; V_s^{in}}{n_{\text{inlets}}\; \Omega_c}}
 
-The combined initial pile is then passed through the marine-style non-linear diffusion solver (with coefficient ``nlPitK``), restricted to the in-pit cells, so neither contribution can spill out of the basin. A final per-pit mass rescale absorbs any boundary drift introduced by the diffusion.
+The combined initial pile is then passed through the marine-style non-linear diffusion solver (with coefficient ``nlPitK``), restricted to the in-pit cells, so neither contribution can spill out of the basin. A per-pit mass rescale absorbs any boundary drift introduced by the diffusion. Finally the deposit is capped at the lake surface (:math:`\mathrm{\eta_i + \delta_i \le \eta^f_i}`, the depression-filled surface): what the inlet pile and the diffusion put above the water is laid down bottom-up on the deposited surface, at the level that holds that volume, so each depression keeps its volume.
+
+The target level :math:`\mathrm{\eta^t}` of the baseline is solved like the level of path 1 (``_pitLevelExact``). Until 2026-12-05 this path used the level interpolated in the volume table, linear in the volume between the deepest node and the first table level. When a step's deposit is small against the lake (1e-5 to 1e-4 of the volume of the Black Sea, closed off as a lake by a 10 km global mesh) that level sat a few centimetres above the deepest node, which then took almost the whole baseline: single-node spikes of 300 to 390 m on the deep floor, one or two new ones a step. And nothing capped the deposit at the lake surface: inlets that are also spill points (the Bosporus, the Kerch Strait) rose 0.1 m a step above the water and lifted the lake level with them (+7.7 m in 70 kyr). Runs before that date with large lakes carry both artefacts.
 
 .. important::
 
