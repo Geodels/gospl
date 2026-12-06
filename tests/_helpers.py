@@ -112,3 +112,42 @@ def mpi_child_env():
     # physical core; allow oversubscription so np>2 tests can launch.
     env["OMPI_MCA_rmaps_base_oversubscribe"] = "1"
     return env
+
+
+def write_landlocked_case(dst, connected, tag, end=None):
+    """Write the landlocked-basin test case into `dst` and return the YAML name.
+
+    Flat 16 km domain (`flatbig` mesh), sea at 0 m along the open west edge,
+    two bowls whose floors are 44 m below sea level: B (y = 4500) closed by
+    land above sea level, C (y = 12000) linked to the sea by a channel 5 m
+    deep. Rain 1 m/yr, evaporation 20 m/yr around B (a closed lake). `end`
+    sets the end time and output interval (default: the fixture's one step).
+    Used by tests/test_flow.py and tests/test_parallel.py (`sea: connected`).
+    """
+    import numpy as np
+
+    dst = Path(dst)
+    d = dict(np.load(FIXTURES_DIR / "flatbig.npz"))
+    x, y = d["v"][:, 0], d["v"][:, 1]
+    z = 2.0e-3 * (x - 3000.0)
+    for yc in (4500.0, 12000.0):
+        z = z - 60.0 * np.exp(-((x - 11000.0) ** 2 + (y - yc) ** 2) / 1500.0 ** 2)
+    chan = (np.abs(y - 12000.0) < 400.0) & (x < 11000.0)
+    z[chan] = np.minimum(z[chan], -5.0)
+    d["z"] = z
+    np.savez(dst / "ll.npz", **d)
+    rb = np.hypot(x - 11000.0, y - 4500.0)
+    np.savez(dst / "evap.npz", e=np.where(rb < 5000.0, 20.0, 0.0))
+    text = (FIXTURES_DIR / "flat_wall.yml").read_text()
+    text = text.replace("['flatbig','v','c','z']", "['ll','v','c','z']")
+    text = text.replace("bc: 'wwww'", "bc: 'wwwo'")
+    text = text.replace("    position: -1000.\n", "    position: 0.\n"
+                        + ("    connected: True\n" if connected else ""))
+    text = text.replace("    uniform: 1.\n", "    uniform: 1.\n    evap_map: ['evap','e']\n")
+    text = text.replace("dir: 'flat_wall'", "dir: 'll_%s'" % tag)
+    if end is not None:
+        text = text.replace("    end: 5.e3\n    tout: 5.e3\n",
+                            "    end: %r\n    tout: %r\n" % (float(end), float(end)))
+    name = "ll_%s.yml" % tag
+    (dst / name).write_text(text)
+    return name

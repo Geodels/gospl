@@ -35,6 +35,7 @@ Sea-level (eustatic) forcing
 
         a. the relative sea-level ``position`` in meters (optional), its default value is set to 0.0
         b. a sea-level ``curve`` *e.g.* a file containing 2 columns (time and sea-level position). Not required in case no sea-level fluctuations needs to be specified. 
+        c. ``connected`` (optional, default ``False``): when ``True`` the sea is the water connected to the open ocean (the deepest cell of a global mesh, the open boundaries of a flat mesh), not every cell below sea level. A basin below sea level closed by land above it (the Caspian, the Dead Sea) is then a lake whose level follows its water balance and can stay below sea level, and the hillslope, marine, carbonate and wave steps treat it as land. The depression fill then no longer starts from ``sea level + oFill``, so ``oFill`` only sets the marine and gravity-current routing surfaces. See :ref:`the technical guide <flow>` (Landlocked basins below sea level).
 
 .. important::
 

@@ -1450,7 +1450,7 @@ class FAMesh(object):
         COMM.Allreduce(MPI.IN_PLACE, curve, op=MPI.SUM)
         return curve
 
-    def _equilibriumLakeLevel(self, inV0, curve, closed=None):
+    def _equilibriumLakeLevel(self, inV0, curve, closed=None, hl=None):
         """
         Water level of a depression whose inflow does not exceed its
         evaporation at the sill: the level where the net evaporation of the
@@ -1464,6 +1464,11 @@ class FAMesh(object):
         :arg curve: ``_lakeEvapCurve`` (nbpits, 5)
         :arg closed: optional mask of the depressions left with nothing to
             spill (after evaporation and the groundwater exchange)
+        :arg hl: local elevation; with ``sea: connected`` the evaporation
+            level is then solved exactly on the cells (``_lakeLevelExact``)
+            instead of interpolated in the table, whose 5 levels span the
+            whole depth of a landlocked basin below sea level (214 m apart
+            for the Caspian). Collective when given; every rank passes it.
         :return: level of each depression (m; NaN where not a closed lake)
         """
         npit = len(inV0)
@@ -1477,11 +1482,72 @@ class FAMesh(object):
         L = np.column_stack([bottom, self.filled_lvl])               # 6 levels
         E = np.column_stack([np.zeros(npit), curve])
         V = np.column_stack([np.zeros(npit), self.filled_vol])
-        for i in np.where(closed)[0]:
+        exact = hl is not None and getattr(self, "seaConnected", False)
+        ids = np.where(closed)[0]
+        lo = np.empty(len(ids))
+        hi = np.empty(len(ids))
+        lv_v = np.empty(len(ids))
+        for j, i in enumerate(ids):
             lv_e = np.interp(inV0[i], E[i], L[i]) if E[i, -1] > 0 else L[i, -1]
-            lv_v = np.interp(inV0[i], V[i], L[i])
-            lvl[i] = min(lv_e, lv_v)
+            lv_v[j] = np.interp(inV0[i], V[i], L[i])
+            lvl[i] = min(lv_e, lv_v[j])
+            # table interval holding the evaporation level (bracket)
+            k = min(int(np.searchsorted(E[i], inV0[i])), 5)
+            lo[j], hi[j] = L[i, max(k - 1, 0)], L[i, k]
+        if exact:
+            lv_e = self._lakeLevelExact(hl, inV0, ids, lo, hi)
+            # the volume table counts the basin below sea level as already
+            # full (zero there), so the level the inflow fills is at least
+            # sea level: below it only the evaporation sets the level
+            lvl[ids] = np.minimum(lv_e, np.maximum(lv_v, self.sealevel))
         return lvl
+
+    def _lakeLevelExact(self, hl, inV0, pits, lo, hi):
+        """
+        Level of each closed lake in ``pits`` where the net evaporation of
+        its flooded cells (``max(E * larea - taken, 0) * dt`` summed over its
+        owned cells below the level, as in ``_lakeEvapCurve``) reaches its
+        inflow ``inV0``: the lowest level whose flooded cells evaporate at
+        least the inflow, by bisection in the table interval
+        ``[lo, hi]`` (60 halvings, to below 1e-12 of the interval). Used
+        with ``sea: connected``. Collective (one ``Allreduce`` per halving,
+        the same count on every rank); ``pits`` must be the same on every
+        rank.
+
+        :arg hl: local elevation
+        :arg inV0: per-pit inflow over the step (m^3)
+        :arg pits: indices of the closed pits
+        :arg lo: per closed pit, lower end of the bracket (m)
+        :arg hi: per closed pit, upper end of the bracket (m)
+        :return: level of each pit in ``pits`` (m)
+        """
+        n = len(pits)
+        if n == 0 or self.evapVal is None:
+            return hi.copy()
+        taken = getattr(self, "_evapTaken", None)
+        cap = self.evapVal * self.larea
+        if taken is not None:
+            cap = np.maximum(cap - taken, 0.0)
+        cap = cap * self.dt
+        pos = np.full(len(self.pitParams), -1, dtype=np.int64)
+        pos[pits] = np.arange(n)
+        node = (self.inIDs == 1) & (self.pitIDs >= 0)
+        node[node] = pos[self.pitIDs[node]] >= 0
+        k = pos[self.pitIDs[node]]
+        h = hl[node]
+        c = cap[node]
+        target = inV0[pits]
+        lo = lo.copy()
+        hi = hi.copy()
+        for _ in range(60):
+            mid = 0.5 * (lo + hi)
+            below = h < mid[k]
+            ev = np.bincount(k[below], weights=c[below], minlength=n).astype(np.float64)
+            COMM.Allreduce(MPI.IN_PLACE, ev, op=MPI.SUM)
+            up = ev >= target
+            hi = np.where(up, mid, hi)
+            lo = np.where(up, lo, mid)
+        return hi
 
     def _distributeDownstream(self, pitVol, FA, hl, step):
         """
@@ -1596,7 +1662,7 @@ class FAMesh(object):
             if step > 0:
                 # only the lakes this pass reached; the others keep their level
                 closed &= water > 0.0
-            lakeLvl = self._equilibriumLakeLevel(self._lakeWater, lakeCurve, closed=closed)
+            lakeLvl = self._equilibriumLakeLevel(self._lakeWater, lakeCurve, closed=closed, hl=hl)
 
         # Get excess volume to distribute downstream
         eV = inV - pitVol
@@ -1623,6 +1689,11 @@ class FAMesh(object):
                 axis=1
             )
             fill_lvl = self.filled_lvl[eIDs, nid]
+            if getattr(self, "seaConnected", False):
+                # a landlocked basin below sea level counts as full up to sea
+                # level (its volume table is zero there): a lake that is not
+                # closed by evaporation stands at least at sea level
+                fill_lvl = np.maximum(fill_lvl, self.sealevel)
             # Vectorised replacement of the per-pit Python loop. Build a
             # pit-id → fill-level lookup and apply it in one pass over nodes.
             in_eIDs = np.isin(self.pitIDs, eIDs)

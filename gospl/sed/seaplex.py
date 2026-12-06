@@ -1085,6 +1085,8 @@ class SEAMesh(object):
         fDepm = np.full(self.lpoints, self.Gmar)
         fDepm[fDepm > 0.99] = 0.99
         fDepm[hl > self.sealevel] = 0.
+        if getattr(self, "seaConnected", False):
+            fDepm[self._landlocked(hl)] = 0.
 
         # Define submatrices
         A00 = self._matrix_build_diag(-fDepm)
@@ -2045,12 +2047,19 @@ class SEAMesh(object):
             if rebuild:
                 with warnings.catch_warnings():
                     warnings.filterwarnings("ignore")
-                    self._distanceCoasts(hl)
+                    hc = hl
+                    if getattr(self, "seaConnected", False):
+                        # no coastline around a landlocked basin (a lake)
+                        hc = np.where(self._landlocked(hl), self.sealevel + 1.0, hl)
+                    self._distanceCoasts(hc)
             # From the distance to coastline define the upper limit of the shelf to ensure a maximum slope angle
             self.clinoH = self.sealevel - 1.0e-3 - self.coastDist * self.clinSlp  # TODO-REFACTOR: value 1e-3 (the former DEPOSIT_FLOOR) but distinct role (clinoH 1mm offset below sealevel); do not replace
         else:
             self.clinoH = np.full(self.lpoints, self.sealevel - 1.0e-3, dtype=np.float64)  # TODO-REFACTOR: value 1e-3 (the former DEPOSIT_FLOOR) but distinct role (clinoH 1mm offset); do not replace
-        self.clinoH[hl >= self.sealevel] = hl[hl >= self.sealevel]
+        above = hl >= self.sealevel
+        if getattr(self, "seaConnected", False):
+            above |= self._landlocked(hl)      # no marine room in a lake
+        self.clinoH[above] = hl[above]
         self.clinoH[self.clinoH < hl] = hl[self.clinoH < hl]
         self.maxDepQs = (self.clinoH - hl) * self.larea
 

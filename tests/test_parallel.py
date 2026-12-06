@@ -2165,3 +2165,47 @@ def test_owner_petsc_index_matches_ao(tmp_path, n):
     with open(out) as f:
         oks = json.load(f)["ok"]
     assert all(oks), f"owner index differs from PETSc's AO on ranks {oks}"
+
+
+def test_connected_sea_partition_exact(tmp_path):
+    """
+    Protects: ``sea: connected`` (a landlocked basin below sea level is a
+    lake, `PITFill._landlocked`, the outlet-seeded fill of `_fillLevel`, the
+    true pit depth of `_pitInformation`) is partition-exact: four steps with
+    deposition, hillslope and marine diffusion at np=3 match np=1.
+
+    The landlocked mask compares the fill level with sea level at
+    `FILL_LEVEL_TOL`, and the outlet count that picks the fill seeds is
+    reduced over ranks; a rank-local seed choice would fill the closed bowl
+    on one partition and not on another.
+    Asserted: elevation within 1e-5 m, lake depth within 1e-5 m.
+    """
+    import shutil
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    import numpy as np
+    from _helpers import write_landlocked_case
+
+    if shutil.which("mpirun") is None:
+        pytest.skip("mpirun not on PATH")
+    if not (FIXTURES_DIR / "flatbig.npz").exists():
+        pytest.skip("flatbig.npz not present")
+    name = write_landlocked_case(tmp_path, True, "par", end=2.0e4)
+    tool = Path(__file__).resolve().parents[1] / "scripts" / "ab_partition.py"
+    keep = tmp_path / "ab"
+    res = subprocess.run(
+        [sys.executable, str(tool), name, "-n", "3", "--steps", "0",
+         "--field", "waterFilled",
+         "--keep", str(keep), "--timeout", str(MPI_TIMEOUT)],
+        cwd=tmp_path, capture_output=True, text=True, env=mpi_child_env(),
+        timeout=3 * MPI_TIMEOUT)
+    a, b = keep / "ab_np1.npz", keep / "ab_np3.npz"
+    assert a.exists() and b.exists(), res.stdout[-2000:] + res.stderr[-2000:]
+    a, b = np.load(a), np.load(b)
+    assert np.nanmax(a["waterFilled"]) > 1.0e-2, "the closed bowl holds no lake"
+    de = np.nanmax(np.abs(a["elev"] - b["elev"]))
+    assert de < 1.0e-5, f"np=1 vs np=3 elevation differs by {de:.3e} m"
+    dw = np.nanmax(np.abs(a["waterFilled"] - b["waterFilled"]))
+    assert dw < 1.0e-5, f"np=1 vs np=3 lake depth differs by {dw:.3e} m"

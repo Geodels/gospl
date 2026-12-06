@@ -358,6 +358,8 @@ class WaveMesh(object):
         h = self.hLocal.getArray()
         w = self.sealevel - h
         land = w <= 0.0
+        if getattr(self, "seaConnected", False):
+            land |= self._landlocked(h)        # no sea waves on a lake
         kappa = 1.0 / self.waveDecay + np.maximum(0.0, 1.0 - w / self.waveShoalDepth) \
             / self.waveShoalLength
         grow = 0.0 if self.waveFetch is None else 1.0 / self.waveFetch
@@ -433,6 +435,8 @@ class WaveMesh(object):
             else np.ones(self.lpoints)
         kf = kf * np.ones(self.lpoints)
         sea = w > 0.0
+        if getattr(self, "seaConnected", False):
+            sea &= ~self._landlocked(h)
         ero = np.where(sea, self.coastRate * E * np.exp(-np.maximum(w, 0.0) / self.coastDepth),
                        0.0)
         # cliffs: land cells next to the sea, low enough above it

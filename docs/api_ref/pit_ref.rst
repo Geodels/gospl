@@ -36,6 +36,7 @@ Class PITFill
       ~PITFill._pitInformation
       ~PITFill._unshiftFill
       ~PITFill._fillLevel
+      ~PITFill._landlocked
 
 Public functions
 ---------------------
@@ -59,3 +60,4 @@ Private functions
 .. automethod:: flow.pitfilling.PITFill._pitInformation
 .. automethod:: flow.pitfilling.PITFill._unshiftFill
 .. automethod:: flow.pitfilling.PITFill._fillLevel
+.. automethod:: flow.pitfilling.PITFill._landlocked

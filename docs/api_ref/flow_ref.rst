@@ -35,6 +35,7 @@ Class FAMesh
       ~FAMesh._potentialLakeEvap
       ~FAMesh._lakeEvapCurve
       ~FAMesh._equilibriumLakeLevel
+      ~FAMesh._lakeLevelExact
       ~FAMesh._distributeDownstream
       ~FAMesh._cascadeResetProgress
       ~FAMesh._cascadeStopReason
@@ -72,6 +73,7 @@ Private functions
 .. automethod:: flow.flowplex.FAMesh._potentialLakeEvap
 .. automethod:: flow.flowplex.FAMesh._lakeEvapCurve
 .. automethod:: flow.flowplex.FAMesh._equilibriumLakeLevel
+.. automethod:: flow.flowplex.FAMesh._lakeLevelExact
 .. automethod:: flow.flowplex.FAMesh._distributeDownstream
 .. automethod:: flow.flowplex.FAMesh._cascadeResetProgress
 .. automethod:: flow.flowplex.FAMesh._cascadeStopReason

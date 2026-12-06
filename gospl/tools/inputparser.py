@@ -854,6 +854,11 @@ class ReadYaml(object):
         except KeyError:
             sealevel = 0.0
 
+        # `sea: connected`: the sea is below sea level AND connected to the
+        # ocean (deep fill seeds, or the open edges of a flat model); basins
+        # below sea level behind a higher sill are lakes (PITFill._landlocked).
+        self.seaConnected = bool(self._get_param("sea", "connected", default=False))
+
         if seafile is not None:
             try:
                 with open(seafile) as fsea:

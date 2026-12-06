@@ -221,6 +221,37 @@ inflow for a closed one. ``waterFill`` is the lake depth, and the run summary re
    3,610 m\ :sup:`3`/s after 20 kyr). Runs with evaporation made before then send too much water out
    of endorheic basins.
 
+Landlocked basins below sea level
+---------------------------------
+
+By default every cell below sea level is sea: the depression fill starts from the cells below
+``sea level + oFill`` (``diffusion: oFill``), and the depth-volume tables of the depressions start at sea
+level, the cells below it being raised to it. A basin whose floor lies below sea level but which is closed
+by a sill above it (the Caspian Sea, the Dead Sea, the Qattara Depression) is then a lake whose surface
+cannot fall below sea level, and its cells below sea level are treated as sea by the hillslope and marine
+steps.
+
+With ``sea: connected: True`` (December 2026) the sea is the water connected to the open ocean:
+
+* the depression fill starts only from the deepest cell of a global mesh, or from the open boundary
+  cells of a flat mesh, whatever ``oFill``; a basin below sea level closed by land above it is then a
+  depression like any other;
+* its depth is measured from its true bottom, so its closed lake level, set by the evaporation balance
+  above, can lie below sea level (the volume between the bottom and sea level is counted as already full,
+  as before, so the spill test is unchanged, and the level the step's inflow fills is at least sea level);
+* the level :math:`\mathrm{h^*}` of a closed lake is solved on the cells (the lowest level whose flooded
+  cells evaporate the inflow, by bisection, ``FAMesh._lakeLevelExact``) instead of interpolated in the
+  5-level table, whose levels now span the whole depth of the basin: for the Caspian they are 214 m apart,
+  and the interpolation put the lake at -107 m over 167,000 km\ :sup:`2` in a one-step test on the 10 km
+  present-day Earth mesh, the North Caspian shelf lying between two levels;
+* a cell below sea level whose filled level is above sea level (by more than 1 nm) is **landlocked**
+  (``PITFill._landlocked``): the hillslope step treats it as land (aerial diffusivity), the distance to
+  the coast and the clinoform cap ignore its shore, the marine deposition coefficient is zero there, and
+  the carbonate plume and clay decay, the wave field and the coastal erosion treat it as land.
+
+A basin linked to the sea by a channel below sea level stays sea. The option changes nothing for models
+without landlocked basins below sea level.
+
 Long drainage chains
 --------------------
 

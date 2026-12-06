@@ -2726,6 +2726,15 @@
     "range": "eustatic amplitudes of tens of m (Milankovitch, up to about 120 m) to about 250 m (long-term Haq-type curves)",
     "resolution": "Sea-level changes faster than dt are aliased: sample the curve at least at dt.",
     "notes": ""
+   },
+   {
+    "key": "connected",
+    "unit": "bool",
+    "default": "False",
+    "meaning": "When True the sea is the water connected to the open ocean (deepest cell of a global mesh, open boundaries of a flat mesh): a basin below sea level closed by land above it is a lake whose level can stay below sea level, and the hillslope, marine, carbonate and wave steps treat it as land.",
+    "range": "True for global or regional models with landlocked basins below sea level (Caspian, Dead Sea)",
+    "resolution": "none",
+    "notes": "The depression fill no longer starts from sea level + oFill, so oFill only sets the marine and gravity-current routing surfaces."
    }
   ]
  },

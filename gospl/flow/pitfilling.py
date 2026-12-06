@@ -11,7 +11,7 @@ from mpi4py import MPI
 from gospl import COMM, PCOMM
 from time import process_time
 
-from gospl.tools.constants import GRAPH_OUTLIER_CAP, MISSING_DATA_SENTINEL
+from gospl.tools.constants import FILL_LEVEL_TOL, GRAPH_OUTLIER_CAP, MISSING_DATA_SENTINEL
 
 if "READTHEDOCS" not in os.environ:
     from gospl._fortran import edge_tile
@@ -886,7 +886,19 @@ class PITFill(object):
         t0 = process_time()
 
         # Get pit parameters
-        self._getPitParams(h, pitnbs)
+        if not sed and getattr(self, "seaConnected", False):
+            # A landlocked basin below sea level (sea: connected): its depth
+            # runs from its true bottom, so the lake level tables
+            # (filled_lvl, the evaporation curve) reach below sea level and a
+            # closed lake can stand there. Its volume keeps the part below
+            # sea level as already full (h clipped), as without the option:
+            # the river water does not have to fill it every step.
+            self._getPitParams(hl, pitnbs)
+            depth = self.pitParams[:, 2].copy()
+            self._getPitParams(h, pitnbs)
+            self.pitParams[:, 2] = depth
+        else:
+            self._getPitParams(h, pitnbs)
 
         if MPIrank == 0 and self.verbose:
             print(
@@ -910,6 +922,24 @@ class PITFill(object):
         """
         self.lFill += level
 
+    def _landlocked(self, h):
+        """
+        Cells below sea level that are NOT sea with ``sea: connected``: their
+        depression-filled surface ``lFill`` stands above sea level (by more
+        than ``FILL_LEVEL_TOL``), so they belong to a basin closed by a sill
+        above sea level (the Caspian, the Dead Sea). Without the option, or
+        before the first fill, no cell is (every cell below sea level is sea).
+        Sea cells have ``lFill == h`` after the fill, so this is the ocean
+        connection at sea level. Rank-local.
+
+        :arg h: local elevation
+        :return: boolean array (lpoints)
+        """
+        lf = getattr(self, "lFill", None)
+        if not getattr(self, "seaConnected", False) or lf is None or len(lf) != len(h):
+            return np.zeros(len(h), dtype=bool)
+        return (h <= self.sealevel) & (lf > self.sealevel + FILL_LEVEL_TOL)
+
     def _fillLevel(self, minh):
         """
         Elevation below which the depression fill is not performed: cells
@@ -929,10 +959,28 @@ class PITFill(object):
         lowest point as their seed (they have no edges). Collective on the
         first call (the outlet count is reduced once and cached).
 
+        With ``sea: connected`` (``seaConnected``) the seeds are only the
+        true outlets: the lowest point of a global mesh, from which the fill
+        floods the whole ocean, or the open edges of a flat model. ``oFill``
+        then no longer applies to this fill (it still sets the marine routing
+        fill), so a basin below sea level behind a sill is never a seed
+        whatever its depth: its filled surface stands at its sill, above sea
+        level, which is what makes it a lake (``_landlocked``).
+
         :arg minh: global minimum elevation (with the global-mesh nudge)
         :return: the fill level
         """
         level = self.sealevel + self.oFill
+        if getattr(self, "seaConnected", False):
+            if not self.flatModel:
+                return minh
+            if getattr(self, "_nOutletsGlobal", None) is None:
+                outl = getattr(self, "outletIDs", None)
+                n = 0 if outl is None else len(outl)
+                self._nOutletsGlobal = COMM.allreduce(n, op=MPI.SUM)
+            if self._nOutletsGlobal > 0:
+                return minh - 1.0
+            return max(minh, level)
         if self.flatModel and minh >= self.sealevel:
             if getattr(self, "_nOutletsGlobal", None) is None:
                 outl = getattr(self, "outletIDs", None)

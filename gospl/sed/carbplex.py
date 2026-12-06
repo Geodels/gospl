@@ -201,6 +201,8 @@ class CarbMesh(object):
         ``solute`` and ``turbidity`` plumes. Collective. Scratch: ``tmp``,
         ``tmpL``, ``tmp1``."""
         land = self.hLocal.getArray() >= self.sealevel
+        if getattr(self, "seaConnected", False):
+            land |= self._landlocked(self.hLocal.getArray())
         mat, rebuilt = self._screenedOp("plume", L, land)
         if self._ksp_plume is None:
             # The same stiff screened operator as the clay decay: algebraic
@@ -368,6 +370,8 @@ class CarbMesh(object):
         :return: local ``c`` in [0, 1]
         """
         land = self.hLocal.getArray() >= self.sealevel
+        if getattr(self, "seaConnected", False):
+            land |= self._landlocked(self.hLocal.getArray())
         mat, rebuilt = self._screenedOp("clay", L, land)
         if self._ksp_clay is None:
             # A decay length of tens of cells makes the operator stiff:

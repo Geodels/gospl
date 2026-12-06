@@ -1682,3 +1682,93 @@ def test_lake_evaporates_water_spilled_from_upstream(stream, tmp_path, monkeypat
         m.destroy()
     assert budget > 5.0 * rain, "the lake must be able to evaporate all the rain"
     assert out <= 1.0e-4 * rain, (out, rain)
+
+
+def _landlocked_case(tmp_path, monkeypatch, connected, tag):
+    """Landlocked-basin case (`_helpers.write_landlocked_case`): sea at 0 m
+    along the open west edge, bowl B closed by land above sea level, bowl C
+    linked to the sea by a channel. Returns the model after one flow
+    accumulation (caller destroys it)."""
+    from gospl.model import Model
+    from _helpers import write_landlocked_case
+
+    name = write_landlocked_case(tmp_path, connected, tag)
+    monkeypatch.chdir(tmp_path)
+    m = Model(name, verbose=False, showlog=False)
+    m.applyForces()
+    m.flowAccumulation()
+    return m
+
+
+def _at(m, x0, y0):
+    """Value getter at the node nearest (x0, y0), reduced over ranks."""
+    from mpi4py import MPI
+    own = m.inIDs == 1
+    dist = np.hypot(m.lcoords[:, 0] - x0, m.lcoords[:, 1] - y0)
+    dist = np.where(own, dist, np.inf)
+    i = int(np.argmin(dist))
+    best = MPI.COMM_WORLD.allreduce((float(dist[i]), MPI.COMM_WORLD.rank), op=MPI.MINLOC)
+
+    def get(arr):
+        v = float(arr[i]) if MPI.COMM_WORLD.rank == best[1] else 0.0
+        return MPI.COMM_WORLD.allreduce(v, op=MPI.SUM)
+    return get, i, MPI.COMM_WORLD.rank == best[1]
+
+
+@pytest.mark.parametrize("connected", [False, True])
+def test_landlocked_basin_is_a_lake(connected, tmp_path, monkeypatch):
+    """
+    Protects: with ``sea: connected`` a basin below sea level closed by a sill
+    above it is a lake whose closed level follows its evaporation balance,
+    below sea level; a basin linked to the sea is sea (`PITFill._landlocked`,
+    `_fillLevel`, the true depth in `_pitInformation`).
+
+    Silent failure prevented: the depression tables started at sea level
+    (the cells below it clipped to it), so the evaporation-balanced level of
+    a landlocked basin could not fall below sea level: the Caspian stood at
+    +3.6 m over 715,000 km2 instead of about -28 m (2026-12-06). Without the
+    option this stays the behaviour (checked here), so earlier runs are
+    unchanged.
+    """
+    m = _landlocked_case(tmp_path, monkeypatch, connected, "c%d" % connected)
+    try:
+        get, i, mine = _at(m, 11000.0, 4500.0)
+        hB = get(m.hLocal.getArray())
+        levelB = hB + get(m.waterFilled)            # waterFilled is the lake depth
+        # evaporation balance of the closed lake B (`_lakeLevelExact`): the
+        # lowest level whose flooded cells evaporate the water it received
+        from mpi4py import MPI
+        pit = int(get(m.pitIDs.astype(float)))
+        cap = m.evapVal * m.larea
+        if getattr(m, "_evapTaken", None) is not None:
+            cap = np.maximum(cap - m._evapTaken, 0.0)
+        cap = cap * m.dt
+        inB = (m.pitIDs == pit) & (m.inIDs == 1)
+        hh = m.hLocal.getArray()
+
+        def evap(level):
+            return MPI.COMM_WORLD.allreduce(float(cap[inB & (hh < level)].sum()), op=MPI.SUM)
+        evB, evBelow = evap(levelB), evap(levelB - 1.0e-6)
+        water = float(m._lakeWater[pit]) if getattr(m, "_lakeWater", None) is not None else 0.0
+        getC, iC, mineC = _at(m, 11000.0, 12000.0)
+        seaC = getC(np.isin(np.arange(m.lpoints), m.seaID).astype(float))
+        seaB = get(np.isin(np.arange(m.lpoints), m.seaID).astype(float))
+        m.getHillslope()
+        hsB = get(np.isin(np.arange(m.lpoints), m.seaID).astype(float))
+        hsC = getC(np.isin(np.arange(m.lpoints), m.seaID).astype(float))
+    finally:
+        m.destroy()
+    assert hB < -40.0
+    assert seaC == 1.0 and hsC == 1.0, "the bowl linked to the sea is sea"
+    if connected:
+        assert seaB == 0.0, "the landlocked bowl is not sea in the flow routing"
+        assert hB < levelB < -1.0, ("a lake whose balance is below sea level", hB, levelB)
+        assert hsB == 0.0, "a lake floor is not marine for the hillslopes"
+        # the level is solved on the cells (_lakeLevelExact), not
+        # interpolated in the 5-level table spanning the whole bowl
+        assert water > 0.0
+        assert evBelow < water <= evB, ("not the evaporation level", evBelow, water, evB)
+    else:
+        # without the option the deepest cell of the flat model seeds the
+        # fill and every cell below sea level is marine for the hillslopes
+        assert hsB == 1.0

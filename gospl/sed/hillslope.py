@@ -1175,7 +1175,10 @@ class hillSLP(object):
         """
 
         h = self.hLocal.getArray().copy()
-        self.seaID = np.where(h <= self.sealevel)[0]
+        sea = h <= self.sealevel
+        if getattr(self, "seaConnected", False):
+            sea &= ~self._landlocked(h)        # landlocked basins are lakes
+        self.seaID = np.where(sea)[0]
 
         # Specify the hillslope diffusion law to use
         if self.cptSoil:
