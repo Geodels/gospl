@@ -529,10 +529,10 @@
     "key": "capPeaks",
     "unit": "bool",
     "default": "False",
-    "meaning": "Keep the routed marine and gravity-current deposits from building a sea cell above all its neighbours: the excess goes to the lower sea neighbours (closed pits fill to their rim and spill), with its composition; volume conserved exactly, seamounts left alone.",
+    "meaning": "Keep the routed marine and gravity-current deposits from building a sea cell above all its neighbours: the excess goes to the lower sea neighbours (closed pits fill to their rim and spill), with its composition; volume conserved exactly; a cell already above its neighbours (a seamount) does not grow further above them.",
     "range": "True on global and regional meshes with gravity currents or deep closed basins (10 km Earth mesh: single-cell peaks up to 50 m after 100 kyr without it)",
     "resolution": "Matters more on coarse meshes and long steps, where one step's deposit in a cell is thick and the marine diffusion too weak to spread it.",
-    "notes": "Added 2026-12-06."
+    "notes": "Added 2026-12-06; existing peaks capped too since the same day (they took every deposit before)."
    },
    {
     "key": "picardDiff",

@@ -433,12 +433,20 @@ class SEAMesh(object):
     def _capPeaks(self, hl, base, vol, cols=(), recv=None):
         r"""
         Keep a routed deposit from building a seafloor peak (``diffusion:
-        capPeaks``, opt-in): a sea node that was not above all its neighbours
-        before the deposit, and that the deposit lifts above all of them,
-        gives the excess above the level of its highest neighbour to its
-        lower receiving neighbours, in proportion to their drop below it. Repeated (synchronous passes) until no node is more than
-        1 mm above all its neighbours, at most 1000 passes. The surface is
+        capPeaks``, opt-in): a deposit may not raise a sea node further above
+        its highest neighbour than it stood before the deposit (its height
+        ``p0 = max(0, z - max z_nb)`` on ``hl + base``, zero for a node that
+        was not a peak). The excess ``z - max z_nb - p0`` goes to the node's
+        lower receiving neighbours, in proportion to their drop below it.
+        Repeated (synchronous passes) until no node exceeds its height by
+        more than 1 mm, at most 1000 passes. The surface is
         ``hl + base + vol / area``.
+
+        A node that was not a peak cannot become one; one that was already a
+        peak (a seamount, or a node whose neighbours were eroded) keeps its
+        height above them but no longer grows: until 2026-12-06 existing
+        peaks were left out and took every deposit (a node next to Guam grew
+        57 m above its neighbours in 200 kyr on the 10 km Earth mesh).
 
         A deposit that reaches a closed seafloor pit (a terminal sink of the
         marine or gravity network keeps all it receives) then fills the pit
@@ -485,8 +493,9 @@ class SEAMesh(object):
         def nbmax(z):
             return np.where(valid, z[nb], -np.inf).max(axis=1)
 
-        peak0 = sync((hb > nbmax(hb)).astype(np.float64)) > 0.5
-        elig = sea & ~peak0
+        # height above the highest neighbour before the deposit (0 if none)
+        p0 = sync(np.maximum(hb - nbmax(hb), 0.0))
+        elig = sea
         vol = sync(np.asarray(vol, dtype=np.float64))
         cols = [np.array(c, dtype=np.float64, copy=True) for c in cols]
         colsSynced = False
@@ -494,7 +503,7 @@ class SEAMesh(object):
         npass = 0
         for npass in range(1000):
             z = hb + vol / a
-            exc = np.where(elig, np.clip(z - nbmax(z), 0.0, vol / a), 0.0)
+            exc = np.where(elig, np.clip(z - nbmax(z) - p0, 0.0, vol / a), 0.0)
             exc[exc < 1.0e-3] = 0.0
             # shares in proportion to each receiver's drop below the node
             # (all its neighbours are below it when it has an excess)
@@ -537,7 +546,7 @@ class SEAMesh(object):
         # gravity calls, reset at the start of seaChange)
         self._capPeaksMoved = getattr(self, "_capPeaksMoved", 0.0) + moved
         if self.verbose and MPIrank == 0:
-            print("[capPeaks] %d passes, %0.4g km3 moved off new seafloor peaks"
+            print("[capPeaks] %d passes, %0.4g km3 moved off seafloor peaks"
                   % (npass, moved * 1.0e-9), flush=True)
         return vol, cols
 

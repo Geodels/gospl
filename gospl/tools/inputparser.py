@@ -624,8 +624,9 @@ class ReadYaml(object):
             # 1 = every step, the default).
             self.marineRouteEvery = hillDict.get("marineRouteEvery", 1)
             # Opt-in (2026-12-06): a routed marine or gravity-current deposit
-            # may not build a seafloor node above all its neighbours; the
-            # excess goes to the lower sea neighbours (SEAMesh._capPeaks).
+            # may not raise a seafloor node further above all its neighbours
+            # than it stood (a non-peak cannot become one); the excess goes
+            # to the lower sea neighbours (SEAMesh._capPeaks).
             self.capPeaks = bool(hillDict.get("capPeaks", False))
         except KeyError:
             self.capPeaks = False

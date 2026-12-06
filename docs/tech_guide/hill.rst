@@ -132,19 +132,24 @@ With ``diffusion: capPeaks: True`` (December 2026) the deposits are corrected be
 spreads the deposit thickness, not along the seafloor slope, and lifted 5 cells a step above their
 neighbours, up to 1 m, on the 10 km Earth mesh), and the gravity deposit on top of the diffused marine one. Let :math:`\mathrm{z_i = h_i + b_i + v_i / a_i}`
 be the surface with the deposit :math:`\mathrm{v_i}` (m\ :sup:`3`) on the elevation :math:`\mathrm{h_i}`
-and what is already laid this step :math:`\mathrm{b_i}`. A sea cell that was not above all its
-neighbours before the deposit and has an excess
+and what is already laid this step :math:`\mathrm{b_i}`. With
+:math:`\mathrm{p_i = \max(0, (h_i + b_i) - \max_{j \in N(i)} (h_j + b_j))}` the height of a cell above
+its highest neighbour before the deposit (zero for a cell that was not a peak), a sea cell with an excess
 
 .. math::
 
-  \mathrm{e_i = \min\Big(\max\big(z_i - \max_{j \in N(i)} z_j, 0\big), \; v_i / a_i\Big) > 1\ mm}
+  \mathrm{e_i = \min\Big(\max\big(z_i - \max_{j \in N(i)} z_j - p_i, 0\big), \; v_i / a_i\Big) > 1\ mm}
 
 gives the volume :math:`\mathrm{e_i a_i}` to its sea neighbours in proportion to their drop below it,
 :math:`\mathrm{(z_i - z_j)^+ / \sum_k (z_i - z_k)^+}`. The passes are synchronous (every cell uses its
 neighbours' values of the previous pass) and repeated until no cell has an excess (at most 1,000 passes).
 A pit therefore fills up to its rim and spills over it, and a mouth cell passes its step to its
-neighbours. The volume is conserved exactly, only the deposit moves (never more than a cell holds),
-cells that were already peaks (seamounts) are left alone, and every composition column (provenance
+neighbours. A cell that was already a peak (a seamount, or a cell whose neighbours were eroded) keeps
+its height above them but does not grow: its deposit goes to its flanks. Until 2026-12-06 such cells
+were left out and took every deposit; on the 10 km Earth mesh 192 sea cells still became peaks in
+200 kyr, one next to Guam 57 m above its neighbours, all growing step after step once a peak. The
+volume is conserved exactly, only the deposit moves (never more than a cell holds), and every
+composition column (provenance
 classes, lithologies, the coarse and fine gravity routes) moves with the same fractions, so the fine and
 class volumes stay conserved. On the gravity deposit, cells shallower than the bypass depth, open
 outlets and eroding cells do not receive.
