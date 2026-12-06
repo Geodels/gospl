@@ -43,6 +43,9 @@ class Tectonics(object):
         # tectonic rates set in memory by `setTectonics` (coupling): the
         # file events of the input are then ignored
         self._tecExternal = False
+        # change of cumED made by horizontal motion since the last
+        # `movedErodep` call (None until a driver asks for it)
+        self._edMoved = None
         self.paleoZ = None
         self.plateStep = False
         # `interp_remap` schedule (None when off): remap interval (yr), end of
@@ -822,9 +825,12 @@ class Tectonics(object):
         # cumED uses the large-magnitude sentinel (consistent with
         # `_advectPlates`): cumulative erosion/deposition can exceed the
         # MISSING_DATA_SENTINEL magnitude, so a smaller marker could collide.
+        ed0 = None if self._edMoved is None else self.cumEDLocal.getArray().copy()
         self._advectField(self.cumED, iioe, nbOut)
         self.dm.globalToLocal(self.cumED, self.cumEDLocal)
         self._resetEdges(self.cumEDLocal, self.cumED, MISSING_LARGE_SENTINEL)
+        if ed0 is not None:
+            self._edMoved += self.cumEDLocal.getArray() - ed0
 
         # Flexural isostasy (carried in the numpy `localFlex`; no edge reset).
         if self.flexOn:
@@ -1215,8 +1221,11 @@ class Tectonics(object):
         self.hGlobal.setArray(nelev[self.glIDs])
         self.dm.globalToLocal(self.hGlobal, self.hLocal)
 
+        ed0 = None if self._edMoved is None else self.cumEDLocal.getArray().copy()
         self.cumED.setArray(nerodep[self.glIDs])
         self.dm.globalToLocal(self.cumED, self.cumEDLocal)
+        if ed0 is not None:
+            self._edMoved += self.cumEDLocal.getArray() - ed0
 
         if self.flexOn:
             self.localFlex = nfi.copy()
@@ -1451,6 +1460,25 @@ class Tectonics(object):
             self._nextRemap()
 
         return
+
+    def movedErodep(self):
+        """
+        Change of the cumulative erosion/deposition (``erodep``, m, on the
+        local nodes) made by the horizontal motion (advection scheme or plate
+        interpolation) since the previous call; the first call starts the
+        record and returns zeros. A coupled code subtracts it from the change
+        of ``erodep`` over an interval to get the erosion and deposition of
+        the surface processes alone (`gospl.coupling.aspect`, load
+        densities). Rank-local.
+
+        :return: local array (m)
+        """
+
+        if self._edMoved is None:
+            self._edMoved = np.zeros(self.lpoints)
+        out = self._edMoved.copy()
+        self._edMoved[:] = 0.0
+        return out
 
     def updatePaleoZ(self):
         """

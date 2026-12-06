@@ -96,7 +96,9 @@ __all__ = ["configure", "initialize", "set_mesh_information", "get_grid_x",
 _DEFAULTS = dict(input=None, datum=0.0, xy_offset=(0.0, 0.0), outer_radius=None,
                  smoothing=None, exchange=None, time_offset=0.0, profile_axis="x",
                  profile_spacing=None, verbose=False, fields_hook=None, relative=False,
-                 spinup=0.0)
+                 spinup=0.0, load=None)
+_LOAD = dict(top_density=None, grain_density=2650.0, porosity=0.4, eroded_density=2650.0,
+             water_density=1030.0, water=True)
 _cfg = dict(_DEFAULTS)
 _st = None
 
@@ -131,6 +133,25 @@ def configure(**options):
         surface moves with ASPECT's vertical velocity (a free surface), to
         let its dynamic topography settle; goSPL time = ASPECT time - spinup
         + time_offset. Meant for ``relative=True``
+    :arg load: ``None`` (default: ASPECT carries goSPL's change of the
+        topography with the density of its own top cells) or a dict to give
+        ASPECT the load of the surface processes with their real density
+        (``relative=True`` only). The erosion and deposition of the interval
+        (``e``) are returned as ``e * rho_load / rho_top``, so that ASPECT's
+        top material carries the mass of the eroded rock or of the deposit,
+        and the change of the sea's depth over each node (``w``, from the
+        deposits, the erosion, ASPECT's own vertical motion and the sea
+        level) adds ``water_density * w / rho_top``; the part of the change
+        that is ASPECT's own motion (uplift, horizontal motion of the relief)
+        is returned unchanged, and goSPL keeps its own elevation. Keys:
+        ``top_density`` (required, kg/m3: the density of ASPECT's top
+        material, a number or ``f(model, fields)`` returning it on goSPL's
+        local nodes from ASPECT's fields, as ``fields_hook`` receives them),
+        ``grain_density`` (2650) and ``porosity`` (0.4) of the deposits, whose
+        pores hold water under the sea and air on land,
+        ``eroded_density`` (2650, the eroded material),
+        ``water_density`` (1030), ``water`` (True: the sea's load; lakes are
+        not loaded)
     :arg profile_axis: 2-D box: goSPL axis along ASPECT's profile, x or y
     :arg profile_spacing: 2-D box: spacing of the profile points (m;
         default the mean goSPL node spacing)
@@ -146,6 +167,17 @@ def configure(**options):
     bad = set(options) - set(_DEFAULTS)
     if bad:
         raise TypeError("configure: unknown option(s) %s" % ", ".join(sorted(bad)))
+    ld = options.get("load")
+    if ld is not None:
+        bad = set(ld) - set(_LOAD)
+        if bad:
+            raise TypeError("configure: unknown load key(s) %s" % ", ".join(sorted(bad)))
+        if ld.get("top_density") is None:
+            raise ValueError("configure(load=...): top_density is required")
+        if not options.get("relative", _cfg["relative"]):
+            raise ValueError("configure(load=...) needs relative=True: otherwise ASPECT's "
+                             "surface is goSPL's elevation")
+        options = dict(options, load=dict(_LOAD, **ld))
     _cfg.update(options)
 
 
@@ -649,6 +681,11 @@ def update_until(solution, aux):
     h0 = m.getField("elev")
     e0 = m.getField("erodep")
     t0 = m.tNow
+    sl0 = float(m.sealevel)
+    ld = _cfg["load"]
+    if ld is not None:
+        m.movedErodep()                 # starts (or resets) the record
+    fields = None
     up = hd = None
     if free > 0.0:
         phase("spin-up: ASPECT's free surface over %.6g yr" % free)
@@ -656,7 +693,8 @@ def update_until(solution, aux):
     if nstep >= 1:
         if _cfg["fields_hook"] is not None:
             phase("fields hook")
-            _cfg["fields_hook"](m, st.fields(solution))
+            fields = st.fields(solution)
+            _cfg["fields_hook"](m, fields)
         phase("rates at goSPL's nodes")
         if up is None:
             up, hd = st.rates(solution)
@@ -691,6 +729,26 @@ def update_until(solution, aux):
     vol_up = 0.0 if up is None else st.volume((up * (m.tNow - t0 + free))[st.own])
     vol_sed = st.volume((m.getField("erodep") - e0)[st.own])
     vol_rest = vol - vol_up - vol_sed
+    vol_load = 0.0
+    if ld is not None and nstep >= 1:
+        phase("load densities")
+        if callable(ld["top_density"]):
+            if fields is None:
+                fields = st.fields(solution)
+            rho_top = np.asarray(ld["top_density"](m, fields), dtype=np.float64)
+        else:
+            rho_top = np.full(m.lpoints, float(ld["top_density"]))
+        from mpi4py import MPI
+
+        bad = rho_top.shape != (m.lpoints,) or not np.all(np.isfinite(rho_top)) \
+            or bool(np.any(rho_top <= 0.0))
+        if st.comm.allreduce(bad, op=MPI.LOR):
+            # the same decision on every rank: all of them stop here
+            raise ValueError("load: top_density must be positive and finite on goSPL's "
+                             "%d local nodes" % m.lpoints)
+        corr = _loadCorrection(m, ld, rho_top, h0, e0, sl0)
+        dh = dh + corr
+        vol_load = st.volume(corr[st.own])
     if _cfg["smoothing"]:
         dh = st.smooth(dh)
     out = dh[st.own]
@@ -698,6 +756,7 @@ def update_until(solution, aux):
     st.history.append({"aspect_time": t_aspect, "spinup": free, "gospl_from": t0, "gospl_to": m.tNow,
                        "steps": max(nstep, 0), "volume": vol, "volume_uplift": vol_up,
                        "volume_sediment": vol_sed, "volume_advection": vol_rest,
+                       "volume_load": vol_load,
                        "volume_returned": (st.volumeReturned(ret) if st.coarse
                                            else st.volume(out))})
     phase("done")
@@ -708,6 +767,30 @@ def update_until(solution, aux):
                  ", spin-up %.6g yr" % free if free > 0.0 else "", vol, vol_up, vol_sed, vol_rest),
               flush=True)
     return ret
+
+
+def _loadCorrection(m, ld, rho_top, h0, e0, sl0):
+    """
+    Change to add to goSPL's change of the topography so that ASPECT's top
+    material (density ``rho_top``) carries the real load of the interval
+    (``configure(load=...)``): the erosion and deposition of the surface
+    processes ``e`` (``erodep`` change minus its horizontal motion) with
+    their density, and the change of the sea's depth. Returns
+    ``(rho_e e + rho_w dw) / rho_top - e`` on the local nodes. Rank-local.
+    """
+    h1 = m.getField("elev")
+    sl1 = float(m.sealevel)
+    e = m.getField("erodep") - e0 - m.movedErodep()
+    wet = h0 < sl0
+    rw = float(ld["water_density"])
+    phi = float(ld["porosity"])
+    # deposits: grains and their pores (water under the sea, air on land)
+    rho_dep = (1.0 - phi) * float(ld["grain_density"]) + phi * rw * wet
+    rho_e = np.where(e > 0.0, rho_dep, float(ld["eroded_density"]))
+    load = rho_e * e
+    if ld["water"]:
+        load += rw * (np.maximum(sl1 - h1, 0.0) - np.maximum(sl0 - h0, 0.0))
+    return load / rho_top - e
 
 
 def _ckptPath(info, key):

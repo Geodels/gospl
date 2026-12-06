@@ -6,7 +6,7 @@ Coupling
 
 goSPL driven by another code. The step API of :class:`~model.Model`
 (``runStep``, ``advance``, ``getField``, ``localFromOwned``) and
-``setTectonics``/``flushTectonics`` of the tectonics class are the goSPL side;
+``setTectonics``/``flushTectonics``/``movedErodep`` of the tectonics class are the goSPL side;
 ``gospl.set_comm`` runs goSPL on part of the ranks of a job
 (:ref:`coupling_api`).
 

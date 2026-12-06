@@ -21,6 +21,7 @@ Class Tectonics
       ~Tectonics.updatePaleoZ
       ~Tectonics.setTectonics
       ~Tectonics.flushTectonics
+      ~Tectonics.movedErodep
 
    .. rubric:: Private Methods
 
@@ -58,6 +59,7 @@ Public functions
 .. automethod:: mesher.tectonics.Tectonics.updatePaleoZ
 .. automethod:: mesher.tectonics.Tectonics.setTectonics
 .. automethod:: mesher.tectonics.Tectonics.flushTectonics
+.. automethod:: mesher.tectonics.Tectonics.movedErodep
 
 
 Private functions

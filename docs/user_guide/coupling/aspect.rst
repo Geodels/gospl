@@ -198,6 +198,11 @@ and the ASPECT parameter file selects the plugin:
        ASPECT's surface moves with ASPECT's own vertical velocity (a free
        surface); goSPL time = ASPECT time - ``spinup`` + ``time_offset``.
        Meant for ``relative=True``
+   * - ``load``
+     - ``None`` (default) or a dict: ASPECT carries the erosion, the
+       deposits and the sea's water with their real density instead of the
+       density of its top material (``relative=True`` only); see *Density of
+       the load*
    * - ``verbose``
      - goSPL's verbose output and a line per coupling step: ASPECT's time,
        goSPL's steps and the volume of the change returned to ASPECT (m³),
@@ -288,6 +293,54 @@ or exchange only changes:
   clock then starts at its ``start`` time. Choose it a few relaxation times
   long, and check in ASPECT's ``Topography`` statistics that the surface has
   stopped changing quickly by then.
+
+Density of the load
+^^^^^^^^^^^^^^^^^^^
+
+ASPECT fills a change of its surface with the material of its top cells. In
+a model whose top material is mantle, or a crust whose density is corrected
+to hold today's elevation (about 3,000 kg/m³ on land; about 3,700 kg/m³ at sea,
+where it also stands for the water ASPECT does not have), a deposit under the
+sea then weighs three to four times its real load, (1 - φ)(ρ\ :sub:`g` -
+ρ\ :sub:`w`) ≈ 1,000 kg/m³. With ``load`` (``relative=True`` only) the
+adapter returns, at every node,
+
+.. math::
+
+    \Delta h_{ASPECT} = \Delta h - e + \frac{\rho_e\, e + \rho_w\, \Delta w}{\rho_{top}}
+
+where Δh is goSPL's change of elevation, e goSPL's erosion and deposition
+over the interval (the change of ``erodep`` minus what the horizontal motion
+moved, `movedErodep`), ρ\ :sub:`e` the density of a deposit ((1 - φ)
+ρ\ :sub:`g` plus water in the pores under the sea, at the start of the
+interval) or of the eroded rock, and Δw the change of the sea's depth over
+the node (deposits, erosion, ASPECT's own vertical motion and the sea level;
+lakes are not loaded). The part of the change that is ASPECT's own motion
+(its uplift, the horizontal motion of the relief) is returned unchanged, and
+goSPL keeps its own elevation. The water term carries the water that fills a
+subsiding seafloor: the isostatic response at sea grows by about
+ρ\ :sub:`m` / (ρ\ :sub:`m` - ρ\ :sub:`w`), one ASPECT step behind.
+
+.. code-block:: python
+
+    def top_density(model, fields):
+        # ASPECT's density at its surface, from its fields (as fields_hook
+        # receives them): here a mantle of 3300 kg/m3 at 1600 K and two
+        # correction fields of +-1000 kg/m3
+        T = fields["temperature"]
+        return 3300.0 * (1.0 - 3.0e-5 * (T - 1600.0)) \
+            + 1000.0 * (fields["dense"] - fields["light"])
+
+    configure(input="gospl.yml", outer_radius=6371.0e3, relative=True,
+              load=dict(top_density=top_density,  # or a number (kg/m3)
+                        grain_density=2650.0,     # deposits: grains (kg/m3)
+                        porosity=0.4,             # and their porosity
+                        eroded_density=2650.0,    # eroded material (kg/m3)
+                        water_density=1030.0,
+                        water=True))              # the sea's water load
+
+The adapter's history keeps the volume of the correction (``volume_load``).
+The density of ASPECT's top material must be positive on every node.
 
 Time steps
 ^^^^^^^^^^

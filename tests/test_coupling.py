@@ -195,6 +195,43 @@ def test_set_tectonics_checks(flat):
     _run(tmp, "b.yml", _with_output(nofile, "outB"), drive)
 
 
+@pytest.mark.parametrize("scheme", ["upwind", "iioe2", "interp"])
+def test_moved_erodep(flat, scheme):
+    """`movedErodep` records the change of ``erodep`` made by the horizontal
+    motion: with no surface process (K = 0) and a non-zero ``erodep``, the
+    whole change over two intervals is the moved part (the first call starts
+    the record)."""
+    tmp, d = flat
+    yml = (tmp / "flat_advect.yml").read_text().replace("'iioe2'", "'%s'" % scheme)
+    nofile = yml[: yml.index("tectonics:")] + yml[yml.index("output:"):]
+    v = d["v"]
+    hd = np.column_stack([d["uv"][:, 0], d["uv"][:, 1], 0.0 * v[:, 0]])
+    ed = 50.0 * np.exp(-((v[:, 0] - 8000.0) ** 2 + (v[:, 1] - 8000.0) ** 2) / 4.0e6)
+    res = {}
+
+    def drive(m):
+        ids = m.getLocalIDs()
+        m.cumEDLocal.setArray(ed[ids])
+        m.localToGlobal(m.cumEDLocal, m.cumED)
+        assert np.array_equal(m.movedErodep(), np.zeros(m.lpoints))
+        for t in (5000.0, 10000.0):
+            e0 = m.getField("erodep")
+            if scheme == "interp":
+                m.setTectonics(upsub=d["up"], hdisp=hd, duration=t - m.tNow, whole=True)
+            else:
+                m.setTectonics(upsub=d["up"][ids], hdisp=hd[ids])
+            m.advance(t)
+            m.flushTectonics()
+            de = m.getField("erodep") - e0
+            mv = m.movedErodep()
+            assert np.abs(de).max() > 0.1
+            np.testing.assert_allclose(mv, de, rtol=0.0, atol=1.0e-12)
+        res["ok"] = True
+
+    _run(tmp, "b.yml", _with_output(nofile, "outB"), drive)
+    assert res["ok"]
+
+
 _MPI_SCRIPT = r'''
 import sys
 import numpy as np

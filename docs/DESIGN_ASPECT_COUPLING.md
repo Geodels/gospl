@@ -156,6 +156,21 @@ its own value and ASPECT's finite elements interpolate between them.
   surface with ASPECT's own vertical velocity (a free surface), so its
   dynamic topography settles before goSPL takes it as uplift; goSPL's clock
   then starts (`t = time / year - spinup + time_offset`).
+- `load` (2026-12, `relative=True` only): ASPECT fills a change of its
+  surface with its top material, whose density is not the load's (a
+  crust corrected to hold today's elevation is about 3,000 kg/m3 on land and
+  3,700 at sea, where it stands for the water; a deposit under water weighs
+  about 1,000). The adapter returns `dh - e + (rho_e e + rho_w dw) / rho_top`:
+  goSPL's erosion and deposition `e` (the change of `erodep` minus the part
+  the horizontal motion moved, `Tectonics.movedErodep`) with the density of
+  a deposit (grains and porosity, pores wet under the sea) or of the eroded
+  rock, plus the change `dw` of the sea's depth (deposits, erosion, ASPECT's
+  own motion, sea level) times the water density; `rho_top` a number or
+  `f(model, fields)` from ASPECT's fields. goSPL keeps its own elevation.
+  Guards: `test_load_correction_analytic`, `test_load_densities_coupling`
+  (goSPL bitwise unchanged; equal densities return the same change; the
+  rotation's motion of `erodep` is not a load), `test_moved_erodep`
+  (upwind, iioe2, interp).
 - Checks: goSPL flexure must be off (ASPECT carries the load; on both it is
   counted twice); the goSPL mesh must cover ASPECT's surface (box) or be
   global (shell); horizontal motion needs `advect` in the goSPL input

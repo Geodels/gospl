@@ -119,6 +119,7 @@ if mode == "coupled":
                        vol=[h["volume"] for h in hist], volret=[h["volume_returned"] for h in hist],
                        volsplit=[(h["volume_uplift"], h["volume_sediment"], h["volume_advection"])
                                  for h in hist],
+                       volload=[h["volume_load"] for h in hist],
                        disp=res["displacement"], initial=res["initial"], near=res["near"],
                        z_steps=np.array(snaps),
                        disp_steps=np.array([h["displacement"] for h in res["history"]]))
@@ -428,6 +429,82 @@ def test_relative_coupling_spinup(tmp_path):
     # after the spin-up ASPECT's surface follows goSPL's change
     dz = c["z"] - c["z_steps"][0]
     assert np.abs(dz).max() > 1.0
+
+
+def test_load_correction_analytic():
+    """`_loadCorrection` (``configure(load=...)``): a deposit under the sea
+    weighs its grains minus the water they displace, a deposit on land its
+    dry bulk density, an eroded node its rock, and the change of the sea's
+    depth (ASPECT's own subsidence here) its water; each over ASPECT's top
+    density."""
+    from gospl.coupling.aspect import _LOAD, _loadCorrection
+
+    class M(object):
+        sealevel = 0.0
+
+        def __init__(self):
+            self.f = {}
+
+        def getField(self, k):
+            return self.f[k].copy()
+
+        def movedErodep(self):
+            return np.array([0.0, 0.0, 0.0, 0.0, 3.0])
+
+    m = M()
+    #           sea deposit, land deposit, land erosion, sea subsidence, moved
+    h0 = np.array([-100.0, 50.0, 300.0, -20.0, 10.0])
+    e0 = np.zeros(5)
+    m.f["erodep"] = np.array([10.0, 2.0, -4.0, 0.0, 3.0])
+    m.f["elev"] = h0 + np.array([10.0, 2.0, -4.0, -5.0, 3.0])
+    ld = dict(_LOAD, top_density=3300.0)
+    c = _loadCorrection(m, ld, np.full(5, 3300.0), h0, e0, 0.0)
+    g, phi, rw = 2650.0, 0.4, 1030.0
+    exp = np.array([(1 - phi) * (g - rw) * 10.0 / 3300.0 - 10.0,
+                    (1 - phi) * g * 2.0 / 3300.0 - 2.0,
+                    -g * 4.0 / 3300.0 + 4.0,
+                    rw * 5.0 / 3300.0,
+                    0.0])
+    np.testing.assert_allclose(c, exp, rtol=1e-14, atol=1e-14)
+    ld["water"] = False
+    c = _loadCorrection(m, ld, np.full(5, 3300.0), h0, e0, 0.0)
+    exp[0] = (1 - phi) * g * 10.0 / 3300.0 + phi * rw * 10.0 / 3300.0 - 10.0
+    exp[3] = 0.0
+    np.testing.assert_allclose(c, exp, rtol=1e-14, atol=1e-14)
+
+
+def test_load_densities_coupling(tmp_path):
+    """``configure(load=...)`` on the sphere (rotation, uplift, all land):
+    goSPL's run is unchanged; with the deposits' and the rock's density equal
+    to ASPECT's top density the change returned to ASPECT is unchanged
+    (round-off), and with a top density twice the load density the returned
+    change loses half of goSPL's own erosion and deposition (the motion of
+    ``erodep`` by the rotation excluded)."""
+    _sphere(tmp_path)
+    base = dict(input="sph.yml", outer_radius=6371.0e3, relative=True)
+    same = dict(grain_density=2650.0, porosity=0.0, eroded_density=2650.0)
+    runs = {}
+    for name, ld in (("off", None), ("same", dict(same, top_density=2650.0)),
+                     ("half", dict(same, top_density=5300.0))):
+        opts = dict(base) if ld is None else dict(base, load=ld)
+        s = _script(tmp_path, "gs_" + name, **opts)
+        runs[name] = _child(tmp_path, 1, dict(case="sphere", mode="coupled", script=s,
+                                              times=TIMES, n_ranks=1, out=name + ".npz"))
+    off, same, half = runs["off"], runs["same"], runs["half"]
+    for r in (same, half):
+        np.testing.assert_array_equal(r["z"], off["z"])
+    assert np.all(off["volload"] == 0.0)
+    scale = np.abs(off["disp"]).max()
+    np.testing.assert_allclose(same["disp"], off["disp"], rtol=0.0, atol=1e-9 * scale)
+    np.testing.assert_allclose(same["volload"], 0.0, atol=1e-9 * np.abs(off["vol"]).max())
+    sed = np.asarray(off["volsplit"])[:, 1]
+    assert np.abs(sed).max() > 0.0
+    # per node the correction is -e/2, which moves ASPECT's surface; on the
+    # closed sphere goSPL's own erosion and deposition balance, so its volume
+    # is near zero, while the change of ``erodep`` (``sed``, carried by the
+    # rotation) is not: counting that motion as a load would give -sed/2
+    assert np.abs(half["disp"] - off["disp"]).max() > 1e-3
+    assert np.abs(half["volload"]).max() < 1e-3 * np.abs(sed).max(), (half["volload"], sed)
 
 
 def test_adapter_checks(tmp_path):

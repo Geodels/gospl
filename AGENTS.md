@@ -20,7 +20,7 @@ moved verbatim into the files below.
 | `gospl/tools/` (`inputparser`, forcing DataFrames, `zprobe`, outputs) | `gospl/tools/AGENTS.md` |
 | `gospl/analyse/` (post-processing tools) | `gospl/analyse/AGENTS.md` |
 | `contrib/aspect/` (goSPL's ASPECT plugin, C++, built against ASPECT) | `contrib/aspect/README.md`, `docs/DESIGN_ASPECT_COUPLING.md` section 6 (what it changes from ASPECT's `landlab` plugin); the Python functions it calls are those of `gospl/coupling/aspect.py`: change both together, and `gospl/coupling/mock_aspect.py` with them |
-| `gospl/coupling/` (ASPECT adapter, mock ASPECT) | `docs/DESIGN_ASPECT_COUPLING.md`; the adapter only uses the public step API (`runStep`/`advance`/`getField`/`localFromOwned`/`setTectonics`/`flushTectonics`) and must import `gospl.model` only after `gospl.set_comm` |
+| `gospl/coupling/` (ASPECT adapter, mock ASPECT) | `docs/DESIGN_ASPECT_COUPLING.md`; the adapter only uses the public step API (`runStep`/`advance`/`getField`/`localFromOwned`/`setTectonics`/`flushTectonics`/`movedErodep`) and must import `gospl.model` only after `gospl.set_comm` |
 | `fortran/` (kernels, neighbour tables, memory safety) | `fortran/AGENTS.md` |
 | `tests/` | `tests/README.md` |
 | `benchmarks/` | `benchmarks/AGENTS.md` |
