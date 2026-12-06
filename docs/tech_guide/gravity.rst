@@ -106,6 +106,8 @@ A concentrated network delivers the coarse load along paths one cell wide, which
 
 repeated :math:`\mathrm{\lceil 2 (L_s / \overline{\ell})^2 \rceil}` times (:math:`\mathrm{n_i}` the number of neighbours, :math:`\mathrm{\overline{\ell}}` the mean cell size), only between cells deeper than :math:`\mathrm{d_b}` that are not eroding or failing in that step. The exchange is antisymmetric, so volume is conserved exactly; a uniform thickness is left unchanged on any mesh; and :math:`\mathrm{\sum_j w_{ij} \le a_i/2}` keeps every pass positive. Each pass widens a deposit by about half a cell size squared in variance, so the same :math:`\mathrm{L_s}` gives the same width at any resolution. (An operator that shares each donor's volume in proportion to its neighbours' areas also conserves volume but does not keep a uniform layer uniform: on an irregular mesh it grew chains of metre-scale bumps at cells larger or smaller than their neighbours.)
 
+With ``diffusion: capPeaks: True`` the spread deposit is then kept from building a seafloor peak on top of the diffused marine deposit (a sink of the network keeps everything it receives, so a narrow pit used to fill past its rim): see :ref:`the marine page <hill>` (No seafloor peaks from the routed deposits).
+
 Composition and budget
 ----------------------
 

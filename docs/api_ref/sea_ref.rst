@@ -41,6 +41,7 @@ Class SEAMesh
       ~SEAMesh._gravSlope
       ~SEAMesh._gravSpreadPasses
       ~SEAMesh._gravSpread
+      ~SEAMesh._capPeaks
       ~SEAMesh._gravFailure
       ~SEAMesh._gravErosion
       ~SEAMesh._gravRouteSweep
@@ -84,6 +85,7 @@ Private functions
 .. automethod:: sed.seaplex.SEAMesh._gravSlope
 .. automethod:: sed.seaplex.SEAMesh._gravSpreadPasses
 .. automethod:: sed.seaplex.SEAMesh._gravSpread
+.. automethod:: sed.seaplex.SEAMesh._capPeaks
 .. automethod:: sed.seaplex.SEAMesh._gravFailure
 .. automethod:: sed.seaplex.SEAMesh._gravErosion
 .. automethod:: sed.seaplex.SEAMesh._gravRouteSweep

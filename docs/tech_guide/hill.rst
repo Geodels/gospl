@@ -115,6 +115,48 @@ Two time integrators are available (``marineSolver``). The default ``picard`` ta
 
 Before the diffusion, river sediment is routed across the sea floor along flow directions computed on a smoothed bathymetry whose depressions are filled by a priority flood. The fill starts at ``sea level + oFill``; on a global model it starts no lower than the deepest point of the smoothed surface plus 0.1 m, so the whole ocean floor drains to a few terminal sinks instead of hundreds of closed pockets. Since 29 November 2026 the fill runs in parallel: each processor floods its own part of the mesh and the passes are repeated across the partition boundaries until nothing changes, which gives the surface of the former fill on one processor bit for bit (``GOSPL_MARINE_FILL=serial`` selects that one again). Each cell keeps up to the volume below the clinoform surface and passes the rest downstream; since November 2026 this cascade is done in one pass along the drainage order instead of one matrix product per hop when no provenance or lithology columns are routed; with columns the hop-by-hop cascade is kept, because it fills a cell pass by pass (material that arrives in fewer hops first) and that order sets the deposited composition. The environment variable ``GOSPL_OCEAN_SWEEP=0`` uses the hop-by-hop cascade in every case. The flow directions and the distance to the coast can be reused for several steps (``diffusion: marineRouteEvery``, November 2026, 1 by default): the volumes are conserved, but the routing ignores the deposits laid since it was built, and on a 500,000-node margin one reused step moved the marine deposits by 3.3 m rms (27 % of the deposit), four reused steps by 7.3 m (36 %).
 
+No seafloor peaks from the routed deposits (optional)
+----------------------------------------------------
+
+The routed deposit can stand a single cell above all its neighbours: a terminal sink of the marine or
+gravity-current network keeps everything it receives, so a narrow pit (a trench node) fills past its
+rim, and a river-mouth cell filled up to sea level among much deeper neighbours keeps a step of tens of
+metres that the marine diffusion is far too weak to remove at a coarse resolution (it would take a
+diffusivity of about :math:`\mathrm{\Delta x^2 / T}`, 1,000 m\ :sup:`2`/yr for 10 km cells over 100 kyr).
+On the 10 km present-day Earth mesh 165 such peaks had grown after 100 kyr, up to 50 m high (77 from
+gravity currents, among them 432 m of deposit in a Banda trench pit, now 21 m above its neighbours; 59
+from the marine routing).
+
+With ``diffusion: capPeaks: True`` (December 2026) the deposits are corrected before they are laid down
+(``SEAMesh._capPeaks``): the marine deposit after the routing, again after the marine diffusion (which
+spreads the deposit thickness, not along the seafloor slope, and lifted 5 cells a step above their
+neighbours, up to 1 m, on the 10 km Earth mesh), and the gravity deposit on top of the diffused marine one. Let :math:`\mathrm{z_i = h_i + b_i + v_i / a_i}`
+be the surface with the deposit :math:`\mathrm{v_i}` (m\ :sup:`3`) on the elevation :math:`\mathrm{h_i}`
+and what is already laid this step :math:`\mathrm{b_i}`. A sea cell that was not above all its
+neighbours before the deposit and has an excess
+
+.. math::
+
+  \mathrm{e_i = \min\Big(\max\big(z_i - \max_{j \in N(i)} z_j, 0\big), \; v_i / a_i\Big) > 1\ mm}
+
+gives the volume :math:`\mathrm{e_i a_i}` to its sea neighbours in proportion to their drop below it,
+:math:`\mathrm{(z_i - z_j)^+ / \sum_k (z_i - z_k)^+}`. The passes are synchronous (every cell uses its
+neighbours' values of the previous pass) and repeated until no cell has an excess (at most 1,000 passes).
+A pit therefore fills up to its rim and spills over it, and a mouth cell passes its step to its
+neighbours. The volume is conserved exactly, only the deposit moves (never more than a cell holds),
+cells that were already peaks (seamounts) are left alone, and every composition column (provenance
+classes, lithologies, the coarse and fine gravity routes) moves with the same fractions, so the fine and
+class volumes stay conserved. On the gravity deposit, cells shallower than the bypass depth, open
+outlets and eroding cells do not receive.
+
+On the dual-lithology test sphere with gravity currents of 20 km run-out and 5 kyr steps, the marine
+step built peaks of 22 to 51 m without the option and none above 1 mm with it. On the 10 km Earth mesh
+(1 kyr steps, ``oFill: -1000``, ``sea: connected``) one step restarted from 10 kyr leaves no new peak
+above 1 mm; the correction takes 1 or 2 passes per call and 4 s of a 95 s step on 8 processes (4 %),
+and moves about 1 km\ :sup:`3` a step of the roughly 5,000 km\ :sup:`3` laid at sea. A seafloor cell can
+still end above its neighbours by other processes, for instance when an island next to a cell filled
+to sea level is eroded below sea level.
+
 Gravity currents (optional)
 ---------------------------
 

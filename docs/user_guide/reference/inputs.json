@@ -526,6 +526,15 @@
     "notes": "Added 2026-11-28. Whole number >= 1. Ignored (1) with Gmar > 0 on a global mesh."
    },
    {
+    "key": "capPeaks",
+    "unit": "bool",
+    "default": "False",
+    "meaning": "Keep the routed marine and gravity-current deposits from building a sea cell above all its neighbours: the excess goes to the lower sea neighbours (closed pits fill to their rim and spill), with its composition; volume conserved exactly, seamounts left alone.",
+    "range": "True on global and regional meshes with gravity currents or deep closed basins (10 km Earth mesh: single-cell peaks up to 50 m after 100 kyr without it)",
+    "resolution": "Matters more on coarse meshes and long steps, where one step's deposit in a cell is thick and the marine diffusion too weak to spread it.",
+    "notes": "Added 2026-12-06."
+   },
+   {
     "key": "picardDiff",
     "unit": "- (diffusion number)",
     "default": "0.25",

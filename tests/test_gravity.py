@@ -853,3 +853,129 @@ def test_gravity_sweep_matches_iterative_route(tmp_path):
     for a, b in zip(res[True], res[False]):
         scale = max(float(np.abs(b).max()), 1.0)
         assert np.abs(a - b).max() / scale < 1.0e-6, np.abs(a - b).max() / scale
+
+
+def test_cap_peaks_fills_pit_and_conserves(tmp_path):
+    """
+    Protects: ``SEAMesh._capPeaks`` (``diffusion: capPeaks``). A deposit
+    that lifts a closed seafloor pit 150 m above all its neighbours fills
+    the pit to its rim and spills the rest to the neighbours: afterwards no
+    sea node that was not a peak stands more than 1 mm above all its
+    neighbours, the volume is conserved to round-off, the composition
+    columns still sum to the total, nothing goes negative, and a seamount
+    (a peak before the deposit) keeps its deposit.
+
+    Silent failure prevented: a terminal sink of the marine or gravity
+    network keeps everything it receives, so a narrow trench pit grew a
+    single-node tower (Banda trench, 432 m of gravity deposit and 21 m above
+    its neighbours after 100 kyr on the 10 km Earth mesh, 2026-12-06).
+    """
+    from mpi4py import MPI
+    from gospl.model import Model
+
+    yml = _write_case(tmp_path, "cap", GRAV_BLOCK.format(frac=0.5))
+    cwd = os.getcwd()
+    os.chdir(tmp_path)
+    try:
+        m = Model(yml, verbose=False, showlog=False)
+        try:
+            S = lambda x: MPI.COMM_WORLD.allreduce(float(x), op=MPI.SUM)
+            owned = m.inIDs == 1
+            hl = np.full(m.lpoints, m.sealevel - 1000.0)
+            # one pit and one seamount, chosen by input-mesh id (same nodes
+            # at any rank count), far apart
+            ids = m.locIDs
+            pit = ids == 100
+            sm = ids == 2000
+            hl[pit] -= 50.0
+            hl[sm] += 300.0
+            vol = np.zeros(m.lpoints)
+            vol[pit] = 200.0 * m.larea[pit]
+            vol[sm] = 10.0 * m.larea[sm]
+            cols = [np.column_stack([0.25 * vol, 0.75 * vol])]
+            v2, c2 = m._capPeaks(hl, 0.0, vol, cols)
+            assert abs(S(v2[owned].sum()) - S(vol[owned].sum())) <= 1.0e-10 * S(vol[owned].sum())
+            assert np.abs(c2[0].sum(axis=1) - v2)[owned].max(initial=0.0) <= 1.0e-9 * v2.max()
+            assert v2.min() >= -1.0e-9 * v2.max()
+            assert m._capPeaksMoved > 0.0
+            # no new peak above 1 mm (the seamount excluded), seamount untouched
+            ngb = m.FVmesh_ngbID
+            nb = np.where(ngb >= 0, ngb, 0)
+            z = hl + v2 / m.larea
+            above = z - np.where(ngb >= 0, z[nb], -np.inf).max(axis=1)
+            chk = owned & ~sm
+            worst = MPI.COMM_WORLD.allreduce(float(above[chk].max(initial=-1.0)), op=MPI.MAX)
+            assert worst <= 1.0e-3 + 1.0e-9, worst
+            if (owned & sm).any():
+                assert np.allclose(v2[owned & sm], vol[owned & sm], rtol=1.0e-12)
+            if (owned & pit).any():
+                assert z[owned & pit][0] < hl[owned & pit][0] + 200.0 - 1.0
+        finally:
+            m.destroy()
+    finally:
+        os.chdir(cwd)
+
+
+def _cap_case(tmp_path, name, cap):
+    """minimal_dual with gravity currents of short run-out and 5 kyr steps
+    (deposits large enough to build seafloor peaks), capPeaks on or off."""
+    yml = _write_case(tmp_path, name, "gravity:\n    runout: 2.0e4\n"
+                      "    runout_fine: 2.0e4\n    fraction: 0.5\n\n")
+    p = tmp_path / yml
+    t = p.read_text()
+    if cap:
+        t = t.replace("diffusion:\n", "diffusion:\n    capPeaks: True\n", 1)
+    for k, v in (("end", "2.e4"), ("tout", "2.e4"), ("dt", "5000."), ("strat", "2.e4")):
+        t = re.sub(r"(?m)^    %s: .*" % k, "    %s: %s" % (k, v), t)
+    p.write_text(t)
+    return yml
+
+
+@pytest.mark.parametrize("cap", [False, True])
+def test_cap_peaks_in_a_run(cap, tmp_path, monkeypatch):
+    """
+    Protects: ``diffusion: capPeaks`` in a full run with gravity currents and
+    dual lithology. Measured across the marine step alone (`seaChange`): with
+    the option, no sea node that was not a peak before the step stands more
+    than 1 mm above all its neighbours after it; without it the same set-up
+    builds peaks (22 to 51 m here), so the guard is live. With the option the
+    gravity budget still closes and the fine volume eroded equals the fine
+    volume deposited (the moved fractions carry the coarse and fine routes
+    and the composition together).
+    """
+    from mpi4py import MPI
+    from gospl.sed.seaplex import SEAMesh
+
+    orig = SEAMesh.seaChange
+    worst = []
+
+    def wrapped(self):
+        ngb = self.FVmesh_ngbID
+        nb = np.where(ngb >= 0, ngb, 0)
+
+        def above(z):
+            return z - np.where(ngb >= 0, z[nb], -np.inf).max(axis=1)
+        z0 = self.hLocal.getArray().copy()
+        cand = (self.inIDs == 1) & (z0 < self.sealevel) & (above(z0) <= 0.0)
+        orig(self)
+        a = above(self.hLocal.getArray())
+        worst.append(MPI.COMM_WORLD.allreduce(float(a[cand].max(initial=-1.0)), op=MPI.MAX))
+
+    monkeypatch.setattr(SEAMesh, "seaChange", wrapped)
+    out = _run(tmp_path, _cap_case(tmp_path, "cap%d" % cap, cap),
+               attrs=("gravBudget", "_fineEroded", "_fineDeposited", "capPeaks",
+                      "_capPeaksMoved"))
+    assert out["capPeaks"] is cap
+    if out["flatModel"]:
+        pytest.skip("needs the closed sphere fixture")
+    assert len(worst) == 4
+    if not cap:
+        assert max(worst) > 1.0, worst
+        return
+    assert max(worst) <= 1.0e-3 + 1.0e-9, worst
+    assert out["_capPeaksMoved"] > 0.0
+    sup, dep, exp, ero, _ = out["gravBudget"]
+    assert sup > 0.0 and abs(sup - dep - exp) / sup < 1.0e-6
+    ero = MPI.COMM_WORLD.allreduce(out["_fineEroded"], op=MPI.SUM)
+    fdep = MPI.COMM_WORLD.allreduce(out["_fineDeposited"], op=MPI.SUM)
+    assert ero > 0.0 and abs(ero - fdep) / ero < 5.0e-3, f"fine {ero:.4e} vs {fdep:.4e}"

@@ -623,7 +623,12 @@ class ReadYaml(object):
             # distance) rebuilt every N steps and reused in between (opt-in;
             # 1 = every step, the default).
             self.marineRouteEvery = hillDict.get("marineRouteEvery", 1)
+            # Opt-in (2026-12-06): a routed marine or gravity-current deposit
+            # may not build a seafloor node above all its neighbours; the
+            # excess goes to the lower sea neighbours (SEAMesh._capPeaks).
+            self.capPeaks = bool(hillDict.get("capPeaks", False))
         except KeyError:
+            self.capPeaks = False
             self.hillChannelQ = None
             self.marineRouteEvery = 1
             self.nlK = 10.0

@@ -430,6 +430,117 @@ class SEAMesh(object):
             out[:, c] = self._gravSync(out[:, c])
         return out if two else out[:, 0]
 
+    def _capPeaks(self, hl, base, vol, cols=(), recv=None):
+        r"""
+        Keep a routed deposit from building a seafloor peak (``diffusion:
+        capPeaks``, opt-in): a sea node that was not above all its neighbours
+        before the deposit, and that the deposit lifts above all of them,
+        gives the excess above the level of its highest neighbour to its
+        lower receiving neighbours, in proportion to their drop below it. Repeated (synchronous passes) until no node is more than
+        1 mm above all its neighbours, at most 1000 passes. The surface is
+        ``hl + base + vol / area``.
+
+        A deposit that reaches a closed seafloor pit (a terminal sink of the
+        marine or gravity network keeps all it receives) then fills the pit
+        up to its rim and spills over it, instead of standing as a single-node
+        tower above it; a river-mouth node filled to sea level among deeper
+        neighbours passes the excess to them. Only the deposit moves (never
+        more than a node holds), the volume is conserved exactly, and every
+        column of ``cols`` (composition volumes: provenance classes,
+        lithologies, the coarse and fine gravity routes) moves with the same
+        fractions, so their sums follow the total.
+
+        Each pass uses owner values synced to the ghosts (surface, moved
+        fraction, level, drop sum), so owned results do not depend on the
+        partition. Collective: syncs and one ``LOR`` reduction per pass, the
+        same number of passes on every rank. Scratch: ``self.tmpL``,
+        ``self.tmp1`` (through ``_gravSync``).
+
+        :arg hl: local elevation before the deposit (m)
+        :arg base: thickness already laid on it this step (m, local array or
+            scalar), part of the surface but not movable
+        :arg vol: deposit volume per node (m^3, local array)
+        :arg cols: arrays ``(lpoints,)`` or ``(lpoints, k)`` of volumes moved
+            with the deposit
+        :arg recv: optional mask of the nodes that may receive (default the
+            sea nodes: below sea level, not landlocked)
+        :return: ``vol, cols`` after the moves (owner-synced)
+        """
+        sync = self._gravSync
+        ngb = self.FVmesh_ngbID
+        valid = ngb >= 0
+        nb = np.where(valid, ngb, 0)
+        owned = self.inIDs == 1
+        a = getattr(self, "_capArea", None)
+        if a is None or len(a) != self.lpoints:
+            # owner areas on the ghosts (the mesh does not change)
+            a = self._capArea = sync(self.larea.copy())
+        sea = hl < self.sealevel
+        if getattr(self, "seaConnected", False):
+            sea &= ~self._landlocked(hl)
+        sea = sync(sea.astype(np.float64)) > 0.5
+        rec = sea if recv is None else (sync(np.asarray(recv, dtype=np.float64)) > 0.5) & sea
+        hb = sync(np.asarray(hl + base, dtype=np.float64))
+
+        def nbmax(z):
+            return np.where(valid, z[nb], -np.inf).max(axis=1)
+
+        peak0 = sync((hb > nbmax(hb)).astype(np.float64)) > 0.5
+        elig = sea & ~peak0
+        vol = sync(np.asarray(vol, dtype=np.float64))
+        cols = [np.array(c, dtype=np.float64, copy=True) for c in cols]
+        colsSynced = False
+        moved = 0.0
+        npass = 0
+        for npass in range(1000):
+            z = hb + vol / a
+            exc = np.where(elig, np.clip(z - nbmax(z), 0.0, vol / a), 0.0)
+            exc[exc < 1.0e-3] = 0.0
+            # shares in proportion to each receiver's drop below the node
+            # (all its neighbours are below it when it has an excess)
+            drop = np.where(valid & rec[nb], np.maximum(z[:, None] - z[nb], 0.0), 0.0)
+            dsum = drop.sum(axis=1)
+            exc[dsum <= 0.0] = 0.0
+            if not COMM.allreduce(bool((exc[owned] > 0.0).any()), op=MPI.LOR):
+                break
+            if not colsSynced:
+                # the columns are synced only when something moves
+                for c in cols:
+                    if c.ndim == 1:
+                        c[:] = sync(c)
+                    else:
+                        for k in range(c.shape[1]):
+                            c[:, k] = sync(c[:, k])
+                colsSynced = True
+            f = np.divide(exc * a, vol, out=np.zeros_like(vol), where=vol > 0.0)
+            moved += float((exc * a)[owned].sum())
+            f = sync(f)
+            dsum = sync(dsum)
+            dn = dsum[nb]
+            share = np.where(valid & rec[:, None] & (dn > 0.0),
+                             np.maximum(z[nb] - z[:, None], 0.0) / np.where(dn > 0.0, dn, 1.0),
+                             0.0)
+            fn = f[nb]
+
+            def move(v):
+                return sync(v - f * v + (share * fn * v[nb]).sum(axis=1))
+
+            vol = move(vol)
+            for c in cols:
+                if c.ndim == 1:
+                    c[:] = move(c)
+                else:
+                    for k in range(c.shape[1]):
+                        c[:, k] = move(c[:, k])
+        moved = COMM.allreduce(moved, op=MPI.SUM)
+        # volume moved this step (diagnostic; summed over the marine and
+        # gravity calls, reset at the start of seaChange)
+        self._capPeaksMoved = getattr(self, "_capPeaksMoved", 0.0) + moved
+        if self.verbose and MPIrank == 0:
+            print("[capPeaks] %d passes, %0.4g km3 moved off new seafloor peaks"
+                  % (npass, moved * 1.0e-9), flush=True)
+        return vol, cols
+
     def _gravSlope(self, hl):
         """Seafloor gradient used by the gravity tapers and erosion:
         ``cellslope`` averaged ``slope_smooth`` times (``_gravSmooth``), so the
@@ -2032,6 +2143,7 @@ class SEAMesh(object):
 
         # Set all nodes below sea-level as sinks
         self.sinkIDs = self.lFill <= self.sealevel
+        self._capPeaksMoved = 0.0
 
         # Marine routing operator and coast distance: rebuilt every step, or
         # every `marineRouteEvery` steps and reused in between (not with the
@@ -2203,6 +2315,14 @@ class SEAMesh(object):
                 comp = self._tracerComp(self._marDepProv, marDep)
                 provFlux = vdep[:, None] * comp
             marDep = self._distOcean(vdep, provFlux=provFlux)
+        if getattr(self, "capPeaks", False):
+            # no single-node seafloor towers from the routed deposit (river
+            # mouths filled to sea level, closed pits); the carried columns
+            # move with it
+            cp = [self._marDepProv] if tracers else []
+            marDep, cp = self._capPeaks(hl, 0.0, marDep, cp)
+            if tracers:
+                self._marDepProv = cp[0]
         if gravOn:
             # Gravity network (own matrix on the actual bathymetry by default).
             self._gravNetwork(hl)
@@ -2378,6 +2498,22 @@ class SEAMesh(object):
                     provThick[:, npc] += pelK / self.larea
             dh = dh + pelTh
         self._diffuseOcean(dh, provThick=provThick)
+        if getattr(self, "capPeaks", False):
+            # the marine diffusion spreads the deposit thickness, not along
+            # the seafloor slope, so it can lift a cell above its neighbours
+            # again (5 cells a step, up to 1 m, on the 10 km Earth mesh):
+            # cap the diffused deposit too, its diffused composition with it
+            self.dm.globalToLocal(self.tmp, self.tmpL)
+            md = self.tmpL.getArray().copy()
+            mdp = getattr(self, "_marDiffProv", None) if tracers else None
+            if mdp is not None and mdp.shape[0] != self.lpoints:
+                mdp = None
+            cp = [mdp * self.larea[:, None]] if mdp is not None else []
+            v, cp = self._capPeaks(hl, 0.0, md * self.larea, cp)
+            if mdp is not None:
+                self._marDiffProv = cp[0] / self.larea[:, None]
+            self.tmpL.setArray(v / self.larea)
+            self.localToGlobal(self.tmpL, self.tmp)
         if lit:
             # split the carried columns: provenance classes first, then the
             # lithologies
@@ -2397,6 +2533,29 @@ class SEAMesh(object):
             # fraction, and check the budget (supplied = deposited + exported).
             self.dm.globalToLocal(self.tmp, self.tmpL)
             gravCasc = self.tmpL.getArray().copy()
+            if getattr(self, "capPeaks", False):
+                # a network sink keeps all it receives: fill its pit up to
+                # the rim instead of building a tower, on top of the marine
+                # deposit (same receivers as the spreading: deeper than the
+                # bypass depth, not open outlets, not eroding cells); the
+                # routes and their composition columns move together
+                okr = (self.sealevel - hl) > self.gravBypassDepth
+                okr[self.outletIDs] = False
+                if eroMask is not None:
+                    okr &= ~eroMask
+                cp = [gDepC, gDepF]
+                if gravProvDep is not None:
+                    cp.append(gravProvDep)
+                if gravLitDep is not None:
+                    cp.append(gravLitDep)
+                _, cp = self._capPeaks(hl, gravCasc, gDepC + gDepF, cp, recv=okr)
+                gDepC, gDepF = cp[0], cp[1]
+                k = 2
+                if gravProvDep is not None:
+                    gravProvDep = cp[k]
+                    k += 1
+                if gravLitDep is not None:
+                    gravLitDep = cp[k]
             gC = gDepC / self.larea
             gF = gDepF / self.larea
             self._gravThick = (gravCasc, gC, gF)

@@ -2209,3 +2209,52 @@ def test_connected_sea_partition_exact(tmp_path):
     assert de < 1.0e-5, f"np=1 vs np=3 elevation differs by {de:.3e} m"
     dw = np.nanmax(np.abs(a["waterFilled"] - b["waterFilled"]))
     assert dw < 1.0e-5, f"np=1 vs np=3 lake depth differs by {dw:.3e} m"
+
+
+def test_cap_peaks_partition_exact(tmp_path):
+    """
+    Protects: ``diffusion: capPeaks`` (`SEAMesh._capPeaks`) is partition-exact
+    on minimal_dual with gravity currents (half the river load, 20 km
+    run-out, 5 kyr steps, so the cap moves deposits every step): a full run
+    at np=3 matches np=1. Every pass of the cap uses owner values synced to
+    the ghosts and a reduced stopping test; a ghost's truncated
+    neighbourhood would otherwise set its share of a spill.
+    Asserted: elevation within 1e-5 m, gravity deposit within 1e-5 m.
+    """
+    import re
+    import shutil
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    import numpy as np
+
+    if shutil.which("mpirun") is None:
+        pytest.skip("mpirun not on PATH")
+    src = FIXTURES_DIR / "minimal_dual.yml"
+    if not src.exists() or not (FIXTURES_DIR / "mesh.npz").exists():
+        pytest.skip("minimal_dual.yml / mesh.npz not present")
+    shutil.copy(FIXTURES_DIR / "mesh.npz", tmp_path / "mesh.npz")
+    text = re.sub(r"dir: '[^']*'", "dir: 'out'", src.read_text())
+    text = text.replace("diffusion:\n", "diffusion:\n    capPeaks: True\n", 1)
+    text = text.replace("output:", "gravity:\n    runout: 2.0e4\n    runout_fine: 2.0e4\n"
+                        "    fraction: 0.5\n\noutput:", 1)
+    # 5 kyr steps: deposits large enough for the cap to act every step
+    for k, v in (("end", "2.e4"), ("tout", "2.e4"), ("dt", "5000."), ("strat", "2.e4")):
+        text = re.sub(r"(?m)^    %s: .*" % k, "    %s: %s" % (k, v), text)
+    (tmp_path / "c.yml").write_text(text)
+    tool = Path(__file__).resolve().parents[1] / "scripts" / "ab_partition.py"
+    keep = tmp_path / "ab"
+    res = subprocess.run(
+        [sys.executable, str(tool), "c.yml", "-n", "3", "--steps", "0",
+         "--field", "gravDep", "--keep", str(keep), "--timeout", str(MPI_TIMEOUT)],
+        cwd=tmp_path, capture_output=True, text=True, env=mpi_child_env(),
+        timeout=3 * MPI_TIMEOUT)
+    a, b = keep / "ab_np1.npz", keep / "ab_np3.npz"
+    assert a.exists() and b.exists(), res.stdout[-2000:] + res.stderr[-2000:]
+    a, b = np.load(a), np.load(b)
+    assert np.nanmax(a["gravDep"]) > 0.0
+    de = np.nanmax(np.abs(a["elev"] - b["elev"]))
+    assert de < 1.0e-5, f"np=1 vs np=3 elevation differs by {de:.3e} m"
+    dg = np.nanmax(np.abs(a["gravDep"] - b["gravDep"]))
+    assert dg < 1.0e-5, f"np=1 vs np=3 gravity deposit differs by {dg:.3e} m"
