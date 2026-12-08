@@ -1,0 +1,60 @@
+--- a/include/aspect/simulator/solver/block_stokes_preconditioner.h
++++ b/include/aspect/simulator/solver/block_stokes_preconditioner.h
+@@ -18,6 +18,7 @@
+ 
+ #include <deal.II/lac/solver_bicgstab.h>
+ #include <deal.II/lac/solver_cg.h>
++#include <deal.II/lac/solver_gmres.h>
+ 
+ 
+ #include <deal.II/lac/la_parallel_vector.h>
+@@ -129,12 +130,48 @@
+             }
+           catch (const std::exception &exc)
+             {
++              // BiCGStab (non-symmetric A block: free-surface stabilization)
++              // can break down on an unlucky right-hand side: its residual
++              // grows instead of falling, although the system is well posed
++              // (goSPL coupling, 2026-12-09: 3.4 -> 8.3e9 in one inner solve,
++              // while the outer GMRES was two iterations from convergence).
++              // Retry once with FGMRES, from zero, with the same tolerance and
++              // preconditioner; it cannot break down this way. The failure is
++              // collective (global norms), so every rank takes this branch.
++              // Nothing changes when BiCGStab converges.
++              std::vector<SolverControl> controls {solver_control};
++              if (A_block_is_symmetric == false)
++                {
++                  n_iterations_ += solver_control.last_step();
++                  if (Utilities::MPI::this_mpi_process(src.get_mpi_communicator()) == 0)
++                    std::cout << "   A block: BiCGStab failed after " << solver_control.last_step()
++                              << " iterations (residual " << solver_control.last_value()
++                              << ", required " << solver_control.tolerance()
++                              << "); retrying with FGMRES" << std::endl;
++                  SolverControl retry_control(10000, src.l2_norm() * solver_tolerance);
++                  try
++                    {
++                      dst = 0.0;
++                      SolverFGMRES<VectorType> solver(retry_control, mem);
++                      solver.solve(matrix, dst, src, preconditioner);
++                      n_iterations_ += retry_control.last_step();
++                      if (Utilities::MPI::this_mpi_process(src.get_mpi_communicator()) == 0)
++                        std::cout << "   A block: FGMRES converged in " << retry_control.last_step()
++                                  << " iterations" << std::endl;
++                      return;
++                    }
++                  catch (const std::exception &)
++                    {
++                      controls.push_back(retry_control);
++                    }
++                }
++
+               // if the solver fails, report the error from processor 0 with some additional
+               // information about its location, and throw a quiet exception on all other
+               // processors
+               Utilities::throw_linear_solver_failure_exception("iterative (top left) solver",
+                                                                "BlockSchurPreconditioner::vmult",
+-                                                               std::vector<SolverControl> {solver_control},
++                                                               controls,
+                                                                exc,
+                                                                src.get_mpi_communicator());
+             }

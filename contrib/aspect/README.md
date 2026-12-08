@@ -46,6 +46,20 @@ goSPL side (`gospl.coupling.aspect`) is also tested through
        cmake -D ASPECT_WITH_PYTHON=ON -D Python3_EXECUTABLE=$(which python3) <aspect source>
        make
 
+   Apply `patches/aspect-bicgstab-fallback.patch` to the ASPECT source first
+   (`cd <aspect source> && git apply <this folder>/patches/aspect-bicgstab-fallback.patch`,
+   then `make` in the build directory; checked against `fb0a70cde`). It
+   concerns the stabilized free surface (see *Stability* below): the
+   stabilization makes the velocity block non-symmetric, so ASPECT's
+   expensive Stokes steps solve it with BiCGStab, which can break down on
+   one right-hand side and then stops the run with `The iterative (top left)
+   solver in BlockSchurPreconditioner::vmult did not converge` (the global
+   coupled study, 2026-12-09: residual 3.4 to 8.3e9 at the 5th coupled step,
+   while the processes-off control solved the same step in 72 iterations).
+   The patch retries such a solve once with FGMRES from zero, same tolerance
+   and preconditioner, and prints `A block: BiCGStab failed ... retrying with
+   FGMRES` in the log. Results are unchanged when BiCGStab converges.
+
    If deal.II was built with PETSc, petsc4py must use that same PETSc
    library (one PETSc per process); goSPL then runs on its ranks with
    `gospl.set_comm`, which the module does.
