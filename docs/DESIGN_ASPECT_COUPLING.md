@@ -415,8 +415,10 @@ One patch to ASPECT itself is recommended for long runs with the stabilized
 free surface (`contrib/aspect/patches/aspect-bicgstab-fallback.patch`,
 2026-12-09): the stabilization makes the velocity block non-symmetric, so
 ASPECT solves it with BiCGStab, which broke down once in the global study
-(5th coupled step) and stopped the run; the patch retries such a solve with
-FGMRES and is a no-op otherwise.
+(5th coupled step) and stopped the run; the patch stops a diverging
+BiCGStab early (residual above 1e4 times its initial value), retries with
+FGMRES and keeps FGMRES for the rest of that Stokes solve, and is a no-op
+otherwise.
 
 Worth reporting to ASPECT's developers (the first two affect `landlab` itself):
 the strain-rate hang and the one-rank limit; the draft patch for `landlab`

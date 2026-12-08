@@ -56,9 +56,15 @@ goSPL side (`gospl.coupling.aspect`) is also tested through
    solver in BlockSchurPreconditioner::vmult did not converge` (the global
    coupled study, 2026-12-09: residual 3.4 to 8.3e9 at the 5th coupled step,
    while the processes-off control solved the same step in 72 iterations).
-   The patch retries such a solve once with FGMRES from zero, same tolerance
-   and preconditioner, and prints `A block: BiCGStab failed ... retrying with
-   FGMRES` in the log. Results are unchanged when BiCGStab converges.
+   The patch stops BiCGStab as soon as its residual exceeds 1e4 times its
+   initial value (without it a breakdown ran its 10,000 iterations, 51 min of
+   a 25 min step), retries that solve with FGMRES from zero (same tolerance
+   and preconditioner) and keeps FGMRES for the rest of that Stokes solve;
+   it prints `A block: BiCGStab failed ...` and `A block: FGMRES converged
+   in N iterations` to the job's standard output (not ASPECT's `log.txt`).
+   Results are unchanged when BiCGStab converges. To replace an earlier
+   version: `git checkout include/aspect/simulator/solver/block_stokes_preconditioner.h`
+   in the ASPECT source, then `git apply` and `make`.
 
    If deal.II was built with PETSc, petsc4py must use that same PETSc
    library (one PETSc per process); goSPL then runs on its ranks with

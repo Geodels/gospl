@@ -8,7 +8,43 @@
  
  
  #include <deal.II/lac/la_parallel_vector.h>
-@@ -129,12 +130,48 @@
+@@ -61,6 +62,8 @@
+ 
+       private:
+         mutable unsigned int n_iterations_;
++        // set when BiCGStab failed: the rest of this Stokes solve uses FGMRES
++        mutable bool use_fgmres_;
+         const ABlockType &matrix;
+         const PreconditionerA &preconditioner;
+         const bool do_solve_A;
+@@ -78,6 +81,7 @@
+       const bool A_block_is_symmetric,
+       const double solver_tolerance)
+       : n_iterations_ (0),
++        use_fgmres_ (false),
+         matrix (matrix),
+         preconditioner (preconditioner),
+         do_solve_A (do_solve_A),
+@@ -113,8 +117,18 @@
+                   SolverCG<VectorType> solver(solver_control, mem);
+                   solver.solve(matrix, dst, src, preconditioner);
+                 }
++              else if (use_fgmres_)
++                {
++                  // BiCGStab failed earlier in this Stokes solve
++                  SolverFGMRES<VectorType> solver(solver_control, mem);
++                  solver.solve(matrix, dst, src, preconditioner);
++                }
+               else
+                 {
++                  // stop as soon as BiCGStab diverges (a breakdown grows the
++                  // residual by orders of magnitude; a converging solve stays
++                  // far below this bound) instead of after 10000 iterations
++                  solver_control.set_failure_criterion(1.0e4);
+                   // Use BiCGStab for non-symmetric matrices.
+                   // BiCGStab can also solve indefinite systems if necessary.
+                   // Do not compute the exact residual, as this
+@@ -129,12 +143,50 @@
              }
            catch (const std::exception &exc)
              {
@@ -17,19 +53,21 @@
 +              // grows instead of falling, although the system is well posed
 +              // (goSPL coupling, 2026-12-09: 3.4 -> 8.3e9 in one inner solve,
 +              // while the outer GMRES was two iterations from convergence).
-+              // Retry once with FGMRES, from zero, with the same tolerance and
-+              // preconditioner; it cannot break down this way. The failure is
-+              // collective (global norms), so every rank takes this branch.
-+              // Nothing changes when BiCGStab converges.
++              // Retry with FGMRES, from zero, with the same tolerance and
++              // preconditioner, and keep FGMRES for the rest of this Stokes
++              // solve. The failure is collective (global norms), so every
++              // rank takes this branch. Nothing changes when BiCGStab
++              // converges.
 +              std::vector<SolverControl> controls {solver_control};
-+              if (A_block_is_symmetric == false)
++              if (A_block_is_symmetric == false && use_fgmres_ == false)
 +                {
 +                  n_iterations_ += solver_control.last_step();
++                  use_fgmres_ = true;
 +                  if (Utilities::MPI::this_mpi_process(src.get_mpi_communicator()) == 0)
 +                    std::cout << "   A block: BiCGStab failed after " << solver_control.last_step()
 +                              << " iterations (residual " << solver_control.last_value()
 +                              << ", required " << solver_control.tolerance()
-+                              << "); retrying with FGMRES" << std::endl;
++                              << "); FGMRES for the rest of this Stokes solve" << std::endl;
 +                  SolverControl retry_control(10000, src.l2_norm() * solver_tolerance);
 +                  try
 +                    {
