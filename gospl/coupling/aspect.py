@@ -82,6 +82,15 @@ Conventions:
   with a free surface) can start a coupled run: the plugin then calls
   `start_after_restart`, goSPL starts from its input and its clock from the
   restart time (``relative=True`` only).
+- One-way runs (``record``, ``replay``): a run records the surface velocity
+  ASPECT gives goSPL at every step (``record=<folder>``, the control of a
+  study); another run (``replay=<folder>``) drives goSPL with that recorded
+  velocity instead of its own ASPECT's, so goSPL does not feel ASPECT's
+  response to goSPL's loads (no feedback), while ASPECT's surface still moves
+  with its own velocity and carries goSPL's loads. ``load_factor`` scales
+  those loads (a test of the linearity of ASPECT's response). Both need the
+  exchange points of ``exchange``, the same ASPECT mesh and the same ASPECT
+  steps (checked).
 
 Every function runs on the ranks ASPECT gives to goSPL (``MPI ranks for
 goSPL``), collectively.
@@ -101,7 +110,7 @@ __all__ = ["configure", "initialize", "set_mesh_information", "get_grid_x",
 _DEFAULTS = dict(input=None, datum=0.0, xy_offset=(0.0, 0.0), outer_radius=None,
                  smoothing=None, exchange=None, time_offset=0.0, profile_axis="x",
                  profile_spacing=None, verbose=False, fields_hook=None, relative=False,
-                 spinup=0.0, load=None)
+                 spinup=0.0, load=None, record=None, replay=None, load_factor=1.0)
 _LOAD = dict(top_density=None, grain_density=2650.0, porosity=0.4, eroded_density=2650.0,
              water_density=1030.0, water=True)
 _cfg = dict(_DEFAULTS)
@@ -157,6 +166,28 @@ def configure(**options):
         ``eroded_density`` (2650, the eroded material),
         ``water_density`` (1030), ``water`` (True: the sea's load; lakes are
         not loaded)
+    :arg record: folder where goSPL's first rank saves, at every ASPECT step,
+        the velocity ASPECT gives at all the exchange points
+        (``v_<ASPECT step number>.npz``: ``v`` in m/s, ``t`` and ``dt`` in s;
+        ``points.npy``, the points, once), for a later ``replay``. Needs
+        ``exchange``
+    :arg replay: folder written by ``record`` in a run with the same ASPECT
+        mesh and steps (the control of a one-way study): goSPL's uplift and
+        horizontal motion come from the recorded velocity of the same ASPECT
+        step instead of this run's, so goSPL does not feel ASPECT's response
+        to its loads; the change returned to ASPECT is goSPL's plus (this
+        run's minus the recorded vertical velocity) times goSPL's interval,
+        so ASPECT's surface still moves with its own velocity (the
+        difference of the horizontal velocities is neglected), and with
+        ``load`` the sea's depth is measured on ASPECT's surface (goSPL's
+        elevation plus the accumulated difference, saved with the
+        checkpoints). Needs ``exchange``; a missing step, another time or
+        other points stop the run
+    :arg load_factor: factor (>= 0, default 1) on the load of goSPL's erosion
+        and deposition returned to ASPECT (with ``load``: their mass and the
+        sea water they displace; without: the change of the topography they
+        make); goSPL's own run is unchanged. 0 returns ASPECT's own motion
+        only, 2 doubles the loads (linearity test)
     :arg profile_axis: 2-D box: goSPL axis along ASPECT's profile, x or y
     :arg profile_spacing: 2-D box: spacing of the profile points (m;
         default the mean goSPL node spacing)
@@ -183,6 +214,13 @@ def configure(**options):
             raise ValueError("configure(load=...) needs relative=True: otherwise ASPECT's "
                              "surface is goSPL's elevation")
         options = dict(options, load=dict(_LOAD, **ld))
+    if options.get("record") and options.get("replay"):
+        raise ValueError("configure: record and replay cannot be used together")
+    if "load_factor" in options:
+        f = float(options["load_factor"])
+        if not np.isfinite(f) or f < 0.0:
+            raise ValueError("configure(load_factor=...): a finite number >= 0")
+        options = dict(options, load_factor=f)
     _cfg.update(options)
 
 
@@ -208,6 +246,10 @@ class _State(object):
         self._ksp = None
         self._mat = None
         self.coarse = False
+        # replay with load: ASPECT's surface minus goSPL's elevation (m, local
+        # nodes), the vertical motion goSPL did not take
+        self.offset = None
+        self._replayChecked = False
 
     def setup(self, dim):
         if self.dim == dim:
@@ -310,6 +352,7 @@ class _State(object):
             nkey = m.lcoords[:, :2]
             cpts = ckey + off
         self.nc = len(ckey)
+        self.allPoints = np.ascontiguousarray(cpts, dtype=np.float64)
         nr, r = self.comm.Get_size(), self.comm.Get_rank()
         self.cstart = np.array([(self.nc * i) // nr for i in range(nr + 1)])
         self.points = cpts[self.cstart[r]:self.cstart[r + 1]]
@@ -709,6 +752,22 @@ def update_until(solution, aux):
                   % (t_aspect - step, _restartSpinup), flush=True)
     spinup = _spinup()
     t = t_aspect - spinup + float(_cfg["time_offset"])
+    rsol = None
+    if _cfg["record"] or _cfg["replay"]:
+        if not st.coarse:
+            raise ValueError("configure(record=/replay=) needs configure(exchange=...) "
+                             "(a spherical shell or a 3-D box)")
+        if "ASPECT timestep number" not in aux:
+            raise ValueError("configure(record=/replay=): ASPECT did not pass its step number "
+                             "(use the gospl plugin)")
+        step_no = int(round(float(aux["ASPECT timestep number"])))
+        if _cfg["record"]:
+            phase("record ASPECT's velocity (step %d)" % step_no)
+            _recordVelocity(st, solution, step_no, float(aux["ASPECT model time"]),
+                            float(aux.get("ASPECT timestep size", 0.0)))
+        else:
+            phase("replay the recorded velocity (step %d)" % step_no)
+            rsol = _replayVelocity(st, step_no, float(aux["ASPECT model time"]))
     # spin-up: the part of this ASPECT step before `spinup` moves ASPECT's
     # surface with its own vertical velocity, goSPL frozen
     free = min(max(spinup - (t_aspect - step), 0.0), step)
@@ -719,10 +778,14 @@ def update_until(solution, aux):
     t0 = m.tNow
     sl0 = float(m.sealevel)
     ld = _cfg["load"]
-    if ld is not None:
+    lf = float(_cfg["load_factor"])
+    if ld is not None or lf != 1.0:
         m.movedErodep()                 # starts (or resets) the record
     fields = None
+    # up, hd: this ASPECT's rates (the motion returned to ASPECT); upg, hdg:
+    # the rates goSPL runs with (replay: the recorded run's)
     up = hd = None
+    upg = hdg = None
     if free > 0.0:
         phase("spin-up: ASPECT's free surface over %.6g yr" % free)
         up, hd = st.rates(solution)
@@ -734,18 +797,19 @@ def update_until(solution, aux):
         phase("rates at goSPL's nodes")
         if up is None:
             up, hd = st.rates(solution)
+        upg, hdg = (up, hd) if rsol is None else st.rates(rsol)
         target = m.tNow
         for _ in range(nstep):
             target += m.dt
         if m.advscheme == 0:
             phase("whole-mesh rates")
-            upw, hdw = st.whole(up), st.whole(hd)
+            upw, hdw = st.whole(upg), st.whole(hdg)
             phase("setTectonics")
             m.setTectonics(upsub=upw, hdisp=hdw, duration=target - m.tNow, whole=True)
             del upw, hdw
         else:
             phase("setTectonics")
-            m.setTectonics(upsub=up, hdisp=hd)
+            m.setTectonics(upsub=upg, hdisp=hdg)
         phase("goSPL to %.6g yr" % target)
         m.advance(target)
         m.flushTectonics()
@@ -753,6 +817,11 @@ def update_until(solution, aux):
     dh = m.getField("elev") - h0
     if free > 0.0:
         dh = dh + up * free
+    delta = None
+    if rsol is not None and nstep >= 1:
+        # replay: ASPECT's own vertical motion, not the recorded one goSPL took
+        delta = (up - upg) * (m.tNow - t0)
+        dh = dh + delta
     vol = st.volume(dh[st.own])
     if not np.isfinite(vol):
         # vol is the same on every rank: all of them stop here
@@ -782,7 +851,19 @@ def update_until(solution, aux):
             # the same decision on every rank: all of them stop here
             raise ValueError("load: top_density must be positive and finite on goSPL's "
                              "%d local nodes" % m.lpoints)
-        corr = _loadCorrection(m, ld, rho_top, h0, e0, sl0)
+        off0 = off1 = None
+        if delta is not None:
+            off0 = np.zeros(m.lpoints) if st.offset is None else st.offset
+            off1 = off0 + delta
+        corr = _loadCorrection(m, ld, rho_top, h0, e0, sl0, factor=lf, off0=off0, off1=off1)
+        if off1 is not None:
+            st.offset = off1
+        dh = dh + corr
+        vol_load = st.volume(corr[st.own])
+    elif lf != 1.0 and nstep >= 1:
+        # without load densities: goSPL's erosion and deposition (their
+        # horizontal motion excluded) scaled by load_factor
+        corr = (lf - 1.0) * (m.getField("erodep") - e0 - m.movedErodep())
         dh = dh + corr
         vol_load = st.volume(corr[st.own])
     if _cfg["smoothing"]:
@@ -793,6 +874,7 @@ def update_until(solution, aux):
                        "steps": max(nstep, 0), "volume": vol, "volume_uplift": vol_up,
                        "volume_sediment": vol_sed, "volume_advection": vol_rest,
                        "volume_load": vol_load,
+                       "volume_offset": 0.0 if delta is None else st.volume(delta[st.own]),
                        "volume_returned": (st.volumeReturned(ret) if st.coarse
                                            else st.volume(out))})
     phase("done")
@@ -805,7 +887,7 @@ def update_until(solution, aux):
     return ret
 
 
-def _loadCorrection(m, ld, rho_top, h0, e0, sl0):
+def _loadCorrection(m, ld, rho_top, h0, e0, sl0, factor=1.0, off0=None, off1=None):
     """
     Change to add to goSPL's change of the topography so that ASPECT's top
     material (density ``rho_top``) carries the real load of the interval
@@ -813,10 +895,20 @@ def _loadCorrection(m, ld, rho_top, h0, e0, sl0):
     processes ``e`` (``erodep`` change minus its horizontal motion) with
     their density, and the change of the sea's depth. Returns
     ``(rho_e e + rho_w dw) / rho_top - e`` on the local nodes. Rank-local.
+
+    ``factor`` (``load_factor``) scales the load of ``e``: its mass and the
+    water it displaces (the change of the sea's depth from ``e`` on the final
+    surface); the rest of the water's change (ASPECT's own motion) is not
+    scaled. ``off0``, ``off1`` (replay): ASPECT's surface minus goSPL's
+    elevation at the start and the end of the interval, so that the sea's
+    depth is measured on ASPECT's surface.
     """
     h1 = m.getField("elev")
     sl1 = float(m.sealevel)
     e = m.getField("erodep") - e0 - m.movedErodep()
+    if off0 is not None:
+        h0 = h0 + off0
+        h1 = h1 + off1
     wet = h0 < sl0
     rw = float(ld["water_density"])
     phi = float(ld["porosity"])
@@ -824,9 +916,71 @@ def _loadCorrection(m, ld, rho_top, h0, e0, sl0):
     rho_dep = (1.0 - phi) * float(ld["grain_density"]) + phi * rw * wet
     rho_e = np.where(e > 0.0, rho_dep, float(ld["eroded_density"]))
     load = rho_e * e
+    if factor != 1.0:
+        load = factor * load
     if ld["water"]:
         load += rw * (np.maximum(sl1 - h1, 0.0) - np.maximum(sl0 - h0, 0.0))
+        if factor != 1.0:
+            load += (factor - 1.0) * rw * (np.maximum(sl1 - h1, 0.0)
+                                           - np.maximum(sl1 - (h1 - e), 0.0))
     return load / rho_top - e
+
+
+_OFFSET_FILE = "aspect_adapter_offset.npy"
+
+
+def _recordVelocity(st, solution, n, t_s, dt_s):
+    """``record``: ASPECT's velocity at all the exchange points (m/s) to
+    ``<record>/v_<n>.npz`` (written by goSPL's first rank, then renamed, so a
+    reader never sees half a file), and the points once. Collective."""
+    import os
+
+    v = np.column_stack([solution["x velocity"], solution["y velocity"], solution["z velocity"]])
+    allv = st._gatherCoarse(v)
+    if st.comm.Get_rank() == 0:
+        d = _cfg["record"]
+        os.makedirs(d, exist_ok=True)
+        pf = os.path.join(d, "points.npy")
+        if not os.path.exists(pf):
+            np.save(pf, st.allPoints)
+        f = os.path.join(d, "v_%06d.npz" % n)
+        tmp = os.path.join(d, "v_%06d.tmp.npz" % n)
+        np.savez(tmp, v=allv, t=t_s, dt=dt_s, n=n)
+        os.replace(tmp, f)
+    st.comm.Barrier()
+
+
+def _replayVelocity(st, n, t_s):
+    """``replay``: the recorded velocity of ASPECT step ``n`` at this rank's
+    exchange points, as ASPECT's ``solution`` gives it. Every rank reads the
+    same file and takes the same decisions. Collective-safe."""
+    import os
+
+    d = _cfg["replay"]
+    f = os.path.join(d, "v_%06d.npz" % n)
+    if not os.path.exists(f):
+        raise FileNotFoundError("replay: no recorded velocity for ASPECT step %d (%s): the "
+                                "recorded run has not reached this step" % (n, f))
+    with np.load(f) as r:
+        v = np.array(r["v"], dtype=np.float64)
+        tr = float(r["t"])
+    if v.shape != (st.nc, 3):
+        raise ValueError("replay: %s holds %d points, this run exchanges at %d"
+                         % (f, len(v), st.nc))
+    if abs(tr - t_s) > 1.0:
+        raise ValueError("replay: ASPECT step %d is at %.9g yr here and %.9g yr in the recorded "
+                         "run (the two runs must take the same steps)" % (n, t_s / YEAR, tr / YEAR))
+    if not st._replayChecked:
+        pts = np.load(os.path.join(d, "points.npy"))
+        scale = float(np.abs(st.allPoints).max())
+        if pts.shape != st.allPoints.shape or \
+                float(np.abs(pts - st.allPoints).max()) > 1.0e-9 * scale:
+            raise ValueError("replay: the recorded run exchanged at other points (another "
+                             "ASPECT mesh or exchange)")
+        st._replayChecked = True
+    r = st.comm.Get_rank()
+    blk = v[st.cstart[r]:st.cstart[r + 1]]
+    return {"x velocity": blk[:, 0], "y velocity": blk[:, 1], "z velocity": blk[:, 2]}
 
 
 def _ckptPath(info, key):
@@ -853,6 +1007,18 @@ def checkpoint_model_grid(info):
     if st.comm.Get_rank() == 0:
         with open(os.path.join(path, _ADAPTER_STATE), "w") as f:
             json.dump({"spinup": _restartSpinup}, f)
+    if st.offset is not None:
+        # replay with load: the offset of ASPECT's surface, in input-mesh
+        # order (gathered on goSPL's first rank), so a restart may change the
+        # number of goSPL ranks
+        m = st.model
+        parts = st.comm.gather((m.getLocalIDs()[st.own], st.offset[st.own]), root=0)
+        if st.comm.Get_rank() == 0:
+            full = np.zeros(m.mpoints)
+            for i, v in parts:
+                full[i] = v
+            np.save(os.path.join(path, _OFFSET_FILE), full)
+            del full
     st.comm.Barrier()
 
 
@@ -868,8 +1034,13 @@ def load_model_grid(info):
 
     global _restartSpinup
     path = _ckptPath(info, "Resume checkpoint ID")
-    _model(restart=path)
+    st = _model(restart=path)
     _resetRestartSpinup()
+    off = os.path.join(path, _OFFSET_FILE)
+    if os.path.exists(off):
+        # each rank reads its own rows (memory-mapped)
+        st.offset = np.array(np.load(off, mmap_mode="r")[st.model.getLocalIDs()],
+                             dtype=np.float64)
     state = os.path.join(path, _ADAPTER_STATE)
     if os.path.exists(state):
         with open(state) as f:

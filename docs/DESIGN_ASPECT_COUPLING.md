@@ -303,6 +303,39 @@ deformed surface, so only changes can be exchanged (`relative=True`, checked).
 This spin-up is the adapter's only state: `checkpoint_model_grid` writes it to
 `aspect_adapter.json` in the checkpoint folder and `load_model_grid` reads it
 back. Guard: `tests/test_aspect_adapter.py::test_start_from_checkpoint_without_gospl`.
+The other state, of one-way runs with load densities, is the offset below
+(`aspect_adapter_offset.npy`).
+
+### 2.7 One-way runs and the load factor (2026-12-09)
+
+A coupled run mixes two effects: ASPECT's response to goSPL's loads, and
+the feedback of that response on goSPL (the loads move the surface, goSPL
+takes the motion as uplift, erosion and deposition change). To separate
+them, `configure(record=<folder>)` saves, at every ASPECT step, the
+velocity ASPECT gives at ALL the exchange points (gathered on goSPL's first
+rank, `v_<ASPECT step>.npz`, written then renamed; `points.npy` once), and
+`configure(replay=<folder>)` drives goSPL with the recorded velocity of the
+same step (`_replayVelocity`: the recorded block of this rank's points, so
+the number of goSPL ranks may differ from the recording run's). The change
+returned to ASPECT is goSPL's plus `(u_own - u_recorded) * (goSPL's
+interval)`: ASPECT's surface keeps its own vertical motion (the horizontal
+difference is neglected: it only moves the relief, and the load response
+changes plate speeds by far less than the vertical motion). With `load`,
+the sea's depth is measured on ASPECT's surface: the accumulated difference
+`offset` (ASPECT minus goSPL, per goSPL node) is added to goSPL's elevation
+in `_loadCorrection`, and saved with each checkpoint in input-mesh order
+(gathered on goSPL's first rank; read back memory-mapped, each rank its own
+rows). Both need the coarse exchange, whose points do not depend on goSPL's
+ranks, and the same ASPECT steps (checked: points, step time; a missing step
+stops the run). `load_factor` scales the load of erosion and deposition
+returned to ASPECT (with `load`: `f rho_e e` and the water `e` displaces on
+the final surface; without: `(f - 1) e` added); goSPL's run is unchanged.
+Use: control with `record`, one-way run with `replay` (coupled minus one-way
+= feedback), one-way with `load_factor=2` (linearity of the response).
+Byte-identical when the three options are off (the factor-1 and no-offset
+branches are skipped). Guards: `test_record_and_replay`,
+`test_replay_offset_restart`, `test_load_factor`,
+`test_load_correction_analytic`.
 
 ## 3. Phases
 
@@ -364,7 +397,7 @@ FastScape. goSPL then runs on the first `n` ASPECT ranks.
 
 ## 6. Changes to ASPECT
 
-None: the `gospl` plugin (`contrib/aspect/gospl.h`, `gospl.cc`,
+None needed to run: the `gospl` plugin (`contrib/aspect/gospl.h`, `gospl.cc`,
 `CMakeLists.txt`, `README.md`) is built against an unchanged ASPECT
 (configured with `ASPECT_WITH_PYTHON`) and loaded with `Additional shared
 libraries`. It differs from ASPECT's `landlab` plugin (ASPECT `4f97e03`) in:
@@ -377,6 +410,13 @@ libraries`. It differs from ASPECT's `landlab` plugin (ASPECT `4f97e03`) in:
 | its own numpy C API table (`GOSPL_ARRAY_API`), imported in `initialize` | numpy's C API is initialised per shared object |
 | `set_mesh_information` receives ASPECT's surface nodes (`surface points`, flat, and `dimension`), gathered on every rank before the branch on goSPL's ranks; `landlab` passes `None` | `configure(exchange="aspect")`: goSPL evaluates ASPECT at its nodes, so the nearest-point mapping of `ParallelUnstructuredInterface` is exact |
 | checkpoints in `gospl_checkpoints/`, subsection `goSPL`, defaults `Script path = ./`, `Script name = gospl_surface`; no paths into ASPECT's source tree | an external plugin |
+
+One patch to ASPECT itself is recommended for long runs with the stabilized
+free surface (`contrib/aspect/patches/aspect-bicgstab-fallback.patch`,
+2026-12-09): the stabilization makes the velocity block non-symmetric, so
+ASPECT solves it with BiCGStab, which broke down once in the global study
+(5th coupled step) and stopped the run; the patch retries such a solve with
+FGMRES and is a no-op otherwise.
 
 Worth reporting to ASPECT's developers (the first two affect `landlab` itself):
 the strain-rate hang and the one-rank limit; the draft patch for `landlab`

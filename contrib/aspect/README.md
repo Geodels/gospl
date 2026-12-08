@@ -108,7 +108,11 @@ mesh), `time_offset` (goSPL time
 minus ASPECT time, years), `relative` (ASPECT starts from its undeformed top
 and only changes are exchanged: a relief ASPECT does not support), `spinup`
 (ASPECT time, years, until which goSPL is frozen and ASPECT's surface moves
-with its own velocity), `verbose`.
+with its own velocity), `load` (real densities of the loads), `record` and
+`replay` (one-way runs: a run records ASPECT's velocity at the exchange
+points, another drives goSPL with it, so goSPL does not feel ASPECT's
+response to its loads), `load_factor` (scales the loads ASPECT receives),
+`verbose`. Details: the user guide, *Coupling with ASPECT*.
 
 Geometries: 3-D box on a flat goSPL mesh, 3-D spherical shell (or chunk) on a
 global goSPL mesh, 2-D box on a flat goSPL strip. goSPL's flexure must be

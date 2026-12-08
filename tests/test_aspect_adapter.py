@@ -50,8 +50,8 @@ def rates_profile(p, t):
     return v
 
 
-W = np.array([0.0, 0.0, 2.0e-9])                       # rad/yr about z
-VR = 2.0e-3
+W = np.array([0.0, 0.0, cfg.get("w", 2.0e-9)])         # rad/yr about z
+VR = cfg.get("vr", 2.0e-3)
 
 
 def rates_sphere(p, t):
@@ -121,6 +121,7 @@ if mode == "coupled":
                        volsplit=[(h["volume_uplift"], h["volume_sediment"], h["volume_advection"])
                                  for h in hist],
                        volload=[h["volume_load"] for h in hist],
+                       voloff=[h.get("volume_offset", 0.0) for h in hist],
                        disp=res["displacement"], initial=res["initial"], near=res["near"],
                        z_steps=np.array(snaps),
                        disp_steps=np.array([h["displacement"] for h in res["history"]]))
@@ -467,6 +468,22 @@ def test_load_correction_analytic():
                     rw * 5.0 / 3300.0,
                     0.0])
     np.testing.assert_allclose(c, exp, rtol=1e-14, atol=1e-14)
+    # load_factor 2: the mass of e and the water it displaces doubled, the
+    # water of ASPECT's own subsidence (node 3) not
+    c2 = _loadCorrection(m, ld, np.full(5, 3300.0), h0, e0, 0.0, factor=2.0)
+    exp2 = np.array([2.0 * (1 - phi) * (g - rw) * 10.0 / 3300.0 - 10.0,
+                     2.0 * (1 - phi) * g * 2.0 / 3300.0 - 2.0,
+                     -2.0 * g * 4.0 / 3300.0 + 4.0,
+                     rw * 5.0 / 3300.0,
+                     0.0])
+    np.testing.assert_allclose(c2, exp2, rtol=1e-14, atol=1e-12)
+    # factor 1 is the default exactly; replay offsets: ASPECT's surface at
+    # node 3 did not subside (offset +5 m at the end), so no water there
+    np.testing.assert_array_equal(
+        _loadCorrection(m, ld, np.full(5, 3300.0), h0, e0, 0.0, factor=1.0), c)
+    off1 = np.array([0.0, 0.0, 0.0, 5.0, 0.0])
+    co = _loadCorrection(m, ld, np.full(5, 3300.0), h0, e0, 0.0, off0=np.zeros(5), off1=off1)
+    np.testing.assert_allclose(co, np.where(np.arange(5) == 3, 0.0, exp), rtol=1e-14, atol=1e-12)
     ld["water"] = False
     c = _loadCorrection(m, ld, np.full(5, 3300.0), h0, e0, 0.0)
     exp[0] = (1 - phi) * g * 10.0 / 3300.0 + phi * rw * 10.0 / 3300.0 - 10.0
@@ -508,6 +525,107 @@ def test_load_densities_coupling(tmp_path):
     assert np.abs(half["volload"]).max() < 1e-3 * np.abs(sed).max(), (half["volload"], sed)
 
 
+def test_record_and_replay(tmp_path):
+    """``configure(record=..., replay=...)`` (one-way runs): a run records
+    ASPECT's velocity at the exchange points; replaying it with the same
+    ASPECT reproduces that run bitwise (goSPL's surface and ASPECT's), with
+    load densities too; with an ASPECT that moves differently (radial 5 mm/yr
+    against the recorded 2) goSPL's run is still the recorded one (no
+    feedback) while ASPECT's surface takes its own extra motion, about 3 mm/yr
+    over goSPL's 10 kyr; and a missing step stops the run with a message."""
+    import os
+
+    _sphere(tmp_path)
+    base = dict(input="sph.yml", outer_radius=6371.0e3, exchange="aspect", relative=True)
+    ld = dict(top_density=3300.0)
+    runs = {}
+    for name, opts, vr in (("rec", dict(base, record="vel"), 2.0e-3),
+                           ("same", dict(base, replay="vel"), 2.0e-3),
+                           ("fast", dict(base, replay="vel"), 5.0e-3),
+                           ("recl", dict(base, record="vell", load=ld), 2.0e-3),
+                           ("samel", dict(base, replay="vell", load=ld), 2.0e-3),
+                           ("fastl", dict(base, replay="vell", load=ld), 5.0e-3)):
+        s = _script(tmp_path, "gs_" + name, **opts)
+        runs[name] = _child(tmp_path, 1, dict(case="sphere", mode="coupled", script=s,
+                                              times=TIMES, n_ranks=1, vr=vr, out=name + ".npz"))
+    files = sorted(os.listdir(tmp_path / "vel"))
+    assert files == ["points.npy"] + ["v_%06d.npz" % k for k in range(len(TIMES))], files
+    for rec, same, fast in (("rec", "same", "fast"), ("recl", "samel", "fastl")):
+        r, a, b = runs[rec], runs[same], runs[fast]
+        np.testing.assert_array_equal(a["z"], r["z"])
+        np.testing.assert_array_equal(a["disp"], r["disp"])
+        assert np.all(np.asarray(a["voloff"]) == 0.0)
+        # goSPL does not feel the faster ASPECT
+        np.testing.assert_array_equal(b["z"], r["z"])
+        extra = b["disp"] - r["disp"]
+        np.testing.assert_allclose(extra, 3.0e-3 * 1.0e4, rtol=2e-2)
+    # without the sea the load densities change nothing in the extra motion
+    np.testing.assert_allclose(runs["fastl"]["disp"] - runs["recl"]["disp"],
+                               runs["fast"]["disp"] - runs["rec"]["disp"], rtol=1e-9, atol=1e-9)
+    # a step the recorded run did not reach
+    os.remove(tmp_path / "vel" / ("v_%06d.npz" % 3))
+    s = _script(tmp_path, "gs_miss", **dict(base, replay="vel"))
+    cfg = dict(case="sphere", mode="coupled", script=s, times=TIMES, n_ranks=1, out="miss.npz")
+    r = subprocess.run([sys.executable, "child.py", json.dumps(cfg)], cwd=tmp_path,
+                       capture_output=True, text=True, timeout=600)
+    assert r.returncode != 0
+    assert "no recorded velocity for ASPECT step 3" in r.stderr, r.stderr[-2000:]
+
+
+def test_replay_offset_restart(tmp_path):
+    """Replay with load densities under the sea: the offset of ASPECT's
+    surface (the motion goSPL did not take) sets the sea's depth there, is
+    saved with the checkpoints, and a restart from one continues the run
+    bitwise; without the saved offset the restarted run differs."""
+    import os
+
+    _sphere(tmp_path)
+    yml = tmp_path / "sph.yml"
+    yml.write_text(yml.read_text().replace("position: -1000.", "position: 1500."))
+    base = dict(input="sph.yml", outer_radius=6371.0e3, exchange="aspect", relative=True,
+                load=dict(top_density=3300.0))
+    s = _script(tmp_path, "gs_rec", **dict(base, record="vel"))
+    _child(tmp_path, 1, dict(case="sphere", mode="coupled", script=s, times=TIMES, n_ranks=1,
+                             out="rec.npz"))
+    s = _script(tmp_path, "gs_rep", **dict(base, replay="vel"))
+    run = dict(case="sphere", mode="coupled", script=s, times=TIMES, n_ranks=1, vr=5.0e-3)
+    full = _child(tmp_path, 1, dict(run, checkpoint_at=[2], out="full.npz"))
+    off = tmp_path / "gospl_checkpoints" / "2" / "aspect_adapter_offset.npy"
+    assert off.exists() and np.abs(np.load(off)).max() > 0.0
+    rest = _child(tmp_path, 1, dict(run, resume=2, out="rest.npz"))
+    np.testing.assert_array_equal(rest["z"], full["z"])
+    np.testing.assert_array_equal(rest["disp"], full["disp"])
+    os.remove(off)
+    lost = _child(tmp_path, 1, dict(run, resume=2, out="lost.npz"))
+    assert np.abs(lost["disp"] - full["disp"]).max() > 1.0e-3
+
+
+def test_load_factor(tmp_path):
+    """``configure(load_factor=f)`` without load densities, on a sphere that
+    does not rotate (no horizontal motion of ``erodep``): goSPL's run is
+    unchanged; f = 1 is the default bitwise; each step returns the volume of
+    f = 1 plus (f - 1) times goSPL's erosion and deposition."""
+    _sphere(tmp_path)
+    base = dict(input="sph.yml", outer_radius=6371.0e3, relative=True)
+    runs = {}
+    for name, opts in (("def", base), ("f1", dict(base, load_factor=1.0)),
+                       ("f0", dict(base, load_factor=0.0)), ("f2", dict(base, load_factor=2.0))):
+        s = _script(tmp_path, "gs_" + name, **opts)
+        runs[name] = _child(tmp_path, 1, dict(case="sphere", mode="coupled", script=s,
+                                              times=TIMES, n_ranks=1, w=0.0, out=name + ".npz"))
+    d = runs["def"]
+    np.testing.assert_array_equal(runs["f1"]["disp"], d["disp"])
+    sed = np.asarray(d["volsplit"])[:, 1]
+    assert np.abs(sed).max() > 0.0
+    scale = np.abs(np.asarray(d["volret"])).max()
+    for f in (0.0, 2.0):
+        r = runs["f%d" % f]
+        np.testing.assert_array_equal(r["z"], d["z"])
+        np.testing.assert_allclose(np.asarray(r["volret"]),
+                                   np.asarray(d["volret"]) + (f - 1.0) * sed,
+                                   rtol=0.0, atol=1e-9 * scale)
+
+
 def test_adapter_checks(tmp_path):
     """Clear errors: no input configured; flexure on; a global mesh without
     ASPECT's radius; unknown option."""
@@ -521,6 +639,14 @@ try:
     A.initialize(None)
 except ValueError as e:
     print("ERR2", e)
+try:
+    A.configure(record="a", replay="b")
+except ValueError as e:
+    print("ERR5", e)
+try:
+    A.configure(load_factor=-1.0)
+except ValueError as e:
+    print("ERR6", e)
 A.configure(input="sph.yml")
 A.initialize(None)
 try:
@@ -540,6 +666,8 @@ A.finalize()
     assert r.returncode == 0, r.stderr[-2000:]
     assert "ERR1" in r.stdout and "ERR2" in r.stdout and "ERR3 configure(outer_radius" in r.stdout
     assert "ERR4 a restart from a checkpoint without goSPL state needs" in r.stdout
+    assert "ERR5 configure: record and replay cannot be used together" in r.stdout
+    assert "ERR6 configure(load_factor=...)" in r.stdout
 
 
 @pytest.mark.parametrize("np_job,n_ranks", [(1, 1), (4, 2)])

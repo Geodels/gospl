@@ -203,6 +203,19 @@ and the ASPECT parameter file selects the plugin:
        deposits and the sea's water with their real density instead of the
        density of its top material (``relative=True`` only); see *Density of
        the load*
+   * - ``record``
+     - folder where goSPL's first rank saves ASPECT's velocity at all the
+       exchange points at every ASPECT step, for a later ``replay``; needs
+       ``exchange``. See *One-way runs*
+   * - ``replay``
+     - folder written by ``record``: goSPL runs with the recorded velocity of
+       the same ASPECT step instead of this run's (no feedback of ASPECT's
+       response on goSPL), ASPECT's surface still moves with its own
+       velocity; needs ``exchange``, the same ASPECT mesh and steps. See
+       *One-way runs*
+   * - ``load_factor``
+     - factor (>= 0, default 1) on the load of goSPL's erosion and deposition
+       returned to ASPECT; goSPL's run is unchanged. See *One-way runs*
    * - ``verbose``
      - goSPL's verbose output and a line per coupling step: ASPECT's time,
        goSPL's steps and the volume of the change returned to ASPECT (m³),
@@ -341,6 +354,55 @@ subsiding seafloor: the isostatic response at sea grows by about
 
 The adapter's history keeps the volume of the correction (``volume_load``).
 The density of ASPECT's top material must be positive on every node.
+
+One-way runs
+^^^^^^^^^^^^
+
+In a coupled run goSPL's loads move ASPECT's surface, and goSPL takes that
+motion as uplift: the response feeds back on erosion and deposition. To
+separate the response from the feedback (since 2026-12-09):
+
+- the **control** (goSPL's processes off, or any reference run) records the
+  velocity ASPECT gives goSPL at every step, ``record="<folder>"``
+  (``v_<ASPECT step>.npz`` and ``points.npy``, a few hundred kB a step at
+  ASPECT's surface nodes);
+- the **one-way run** starts from the same ASPECT state with
+  ``replay="<folder>"``: goSPL runs with the control's velocity of the same
+  step, so its erosion and deposition are those of a surface that does not
+  feel its own loads, while ASPECT carries them and its surface moves with
+  its own velocity. The adapter returns goSPL's change plus
+  (u\ :sub:`ASPECT` - u\ :sub:`recorded`) times goSPL's interval, the
+  vertical motion goSPL did not take (the difference of the horizontal
+  velocities is neglected); with ``load`` the sea's depth is measured on
+  ASPECT's surface, goSPL's elevation plus that accumulated difference,
+  which is saved with the checkpoints (``aspect_adapter_offset.npy``).
+
+Coupled minus one-way is then the feedback, one-way minus control the
+response to the loads without it. Both runs need the coarse exchange
+(``exchange``: its points do not depend on the number of goSPL ranks, which
+may differ), the same ASPECT mesh and the same ASPECT steps (a fixed
+``Maximum time step``); the adapter checks the points and the time of every
+step and stops if a step was not recorded (start the one-way run once the
+control is ahead of it).
+
+``load_factor=f`` multiplies the load of goSPL's erosion and deposition
+that ASPECT receives (with ``load``: their mass and the sea water they
+displace; without: the change of the topography they make), goSPL's own
+run unchanged: with ``replay`` and f = 2, one-way minus control is twice
+that of f = 1 if ASPECT's response is linear in the load. ``f = 0`` returns
+ASPECT's own motion only.
+
+.. code-block:: python
+
+    # control
+    configure(input="gospl_off.yml", outer_radius=6371.0e3, exchange="aspect",
+              relative=True, load=load, record="control/gospl_velocities")
+    # one-way run (and with load_factor=2.0, the linearity test)
+    configure(input="gospl.yml", outer_radius=6371.0e3, exchange="aspect",
+              relative=True, load=load, replay="control/gospl_velocities")
+
+The adapter's history keeps the volume of the returned vertical motion
+goSPL did not take (``volume_offset``).
 
 Time steps
 ^^^^^^^^^^
