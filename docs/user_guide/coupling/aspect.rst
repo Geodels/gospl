@@ -416,6 +416,21 @@ in ``<ASPECT output>/gospl_checkpoints/<id>/``; when ASPECT restarts from it,
 goSPL continues from the same time (same goSPL input; the number of goSPL
 ranks may change).
 
+**Starting a coupled run from an ASPECT-alone spin-up** (since 2026-12-08). A
+checkpoint written by a run without goSPL (``top: free surface``, to let the
+dynamic topography settle) can start a coupled run: copy its ``restart/``
+folder into the output folder of the coupled run and resume it
+(``set Resume computation = true``) with ``top: gospl``. The checkpoint holds
+no goSPL state, so the plugin calls ``start_after_restart`` instead of
+``load_model_grid``: goSPL starts from its input, and its clock from the
+restart time, as after a ``spinup`` of that length (or the configured
+``spinup`` if it is later). ASPECT keeps the spin-up's deformed surface, so
+only changes are exchanged: ``configure(relative=True)`` is required. The
+coupled run's own checkpoints save that spin-up with goSPL's state
+(``aspect_adapter.json``), so later restarts keep goSPL's clock. This needs
+the plugin built from goSPL of 2026-12-08 or later; an older plugin stops
+with "no data seems to have been written".
+
 Examples
 ^^^^^^^^
 

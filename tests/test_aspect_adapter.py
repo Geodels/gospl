@@ -96,7 +96,8 @@ if mode == "coupled":
 
     res = ma.run(cfg["script"], vel, times, surf, dim=dim, spherical=sph,
                  n_ranks=cfg["n_ranks"], finalize=False, on_step=on_step,
-                 checkpoint_at=cfg.get("checkpoint_at"), resume=cfg.get("resume"))
+                 checkpoint_at=cfg.get("checkpoint_at"), resume=cfg.get("resume"),
+                 module_state=cfg.get("module_state", True))
     out = {}
     if world.Get_rank() < cfg["n_ranks"]:
         import gospl
@@ -526,6 +527,10 @@ try:
     A.get_grid_x(3)
 except ValueError as e:
     print("ERR3", e)
+try:
+    A.start_after_restart({})
+except ValueError as e:
+    print("ERR4", e)
 A.finalize()
 '''
     _sphere(tmp_path)
@@ -534,6 +539,7 @@ A.finalize()
                        timeout=300)
     assert r.returncode == 0, r.stderr[-2000:]
     assert "ERR1" in r.stdout and "ERR2" in r.stdout and "ERR3 configure(outer_radius" in r.stdout
+    assert "ERR4 a restart from a checkpoint without goSPL state needs" in r.stdout
 
 
 @pytest.mark.parametrize("np_job,n_ranks", [(1, 1), (4, 2)])
@@ -556,6 +562,43 @@ def test_restart_from_aspect_checkpoint(tmp_path, np_job, n_ranks):
     scale = max(np.abs(full["z"]).max(), 1.0)
     np.testing.assert_allclose(rest["z"], full["z"], rtol=0.0, atol=1.0e-9 * scale)
     np.testing.assert_allclose(rest["disp"], full["disp"], rtol=0.0, atol=1.0e-9 * scale)
+
+
+def test_start_from_checkpoint_without_gospl(tmp_path):
+    """A coupled run started from the checkpoint of a run without goSPL (an
+    ASPECT-alone spin-up: ASPECT's free surface, goSPL frozen, its state then
+    removed) at step 2 (4800 yr): the plugin calls `start_after_restart`,
+    goSPL starts from its input with its clock at 4800 yr, and the run equals
+    a continuous one with `spinup=4800` (goSPL's elevation and ASPECT's
+    surface), instead of catching up 4800 yr in one call. A checkpoint of the
+    restarted run keeps that spin-up for a further restart."""
+    _sphere(tmp_path)
+    base = dict(input="sph.yml", outer_radius=6371.0e3, relative=True)
+    ref = _child(tmp_path, 1, dict(case="sphere", mode="coupled", times=TIMES, n_ranks=1,
+                                   script=_script(tmp_path, "gs_ref", spinup=4800.0, **base),
+                                   out="ref.npz"))
+    assert list(ref["steps"]) == [0, 0, 0, 0, 2]
+    # the "ASPECT-alone" spin-up to step 2, then its goSPL state removed
+    _child(tmp_path, 1, dict(case="sphere", mode="coupled", times=TIMES[:3], n_ranks=1,
+                             script=_script(tmp_path, "gs_free", spinup=1.0e9, **base),
+                             checkpoint_at=2, out="free.npz"))
+    shutil.rmtree(tmp_path / "gospl_checkpoints" / "2")
+    s = _script(tmp_path, "gs_cpl", **base)
+    rest = _child(tmp_path, 1, dict(case="sphere", mode="coupled", times=TIMES, n_ranks=1,
+                                    script=s, resume=2, module_state=False, checkpoint_at=3,
+                                    out="rest.npz"))
+    assert list(rest["steps"]) == [0, 2]
+    scale = max(np.abs(ref["z"]).max(), 1.0)
+    np.testing.assert_allclose(rest["z"], ref["z"], rtol=0.0, atol=1.0e-9 * scale)
+    dscale = np.abs(ref["disp"]).max()
+    np.testing.assert_allclose(rest["disp"], ref["disp"], rtol=0.0, atol=1.0e-9 * dscale)
+    state = json.loads((tmp_path / "gospl_checkpoints" / "3" / "aspect_adapter.json").read_text())
+    assert state["spinup"] == 4800.0
+    again = _child(tmp_path, 1, dict(case="sphere", mode="coupled", times=TIMES, n_ranks=1,
+                                     script=s, resume=3, out="again.npz"))
+    assert list(again["steps"]) == [2]
+    np.testing.assert_allclose(again["z"], ref["z"], rtol=0.0, atol=1.0e-9 * scale)
+    np.testing.assert_allclose(again["disp"], ref["disp"], rtol=0.0, atol=1.0e-9 * dscale)
 
 
 def test_contrib_aspect_rift_example(tmp_path):

@@ -79,6 +79,7 @@ Recent (Sept. to Nov. 2026). It is the template for goSPL:
   | `get_initial_topography(dim)` | start | initial elevation (m) at those nodes: ASPECT deforms its initial mesh with it (the external code is the master from t = 0) |
   | `update_until(solution, aux)` | each step | elevation change (m) at the nodes over the step; ASPECT divides by `dt` and moves the surface along `-g` |
   | `checkpoint_model_grid(d)`, `load_model_grid(d)` | checkpoint, restart | `d`: `Current checkpoint ID` or `Resume checkpoint ID`, `Output directory` |
+  | `start_after_restart(d)` | restart from a checkpoint without goSPL state (an ASPECT-alone spin-up) | `d`: unused |
 
   `solution` maps `x velocity`, `y velocity`, `z velocity`, `pressure`,
   `temperature`, every compositional field and optionally `strain rate` to
@@ -289,6 +290,19 @@ state is exact, the steps after it agree to round-off). The model is created
 at its first use, so a restart does not build it twice. The adapter keeps no
 state of its own between ASPECT steps (the remainder is goSPL's time; a plate
 displacement is applied at the end of each call).
+
+**Restart from a checkpoint without goSPL state** (2026-12-08). A coupled run
+can start from the checkpoint of an ASPECT-alone spin-up (free surface): the
+plugin's `load` finds no `goSPL Checkpoint ID` and calls `start_after_restart`
+instead of `load_model_grid`. goSPL is built from its input at its first use,
+and the first `update_until` takes the start of its ASPECT step (the restart
+time) as the spin-up, or the configured `spinup` if later: goSPL time = ASPECT
+time - that spin-up + `time_offset`, so goSPL starts at its input's start time
+instead of catching up the spin-up in one call. ASPECT keeps the checkpoint's
+deformed surface, so only changes can be exchanged (`relative=True`, checked).
+This spin-up is the adapter's only state: `checkpoint_model_grid` writes it to
+`aspect_adapter.json` in the checkpoint folder and `load_model_grid` reads it
+back. Guard: `tests/test_aspect_adapter.py::test_start_from_checkpoint_without_gospl`.
 
 ## 3. Phases
 

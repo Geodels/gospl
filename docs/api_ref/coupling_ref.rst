@@ -29,6 +29,7 @@ ASPECT as a shared library; see its ``README.md`` and :ref:`coupling_aspect`).
 .. autofunction:: coupling.aspect.update_until
 .. autofunction:: coupling.aspect.checkpoint_model_grid
 .. autofunction:: coupling.aspect.load_model_grid
+.. autofunction:: coupling.aspect.start_after_restart
 .. autofunction:: coupling.aspect.write_output
 .. autofunction:: coupling.aspect.finalize
 .. autofunction:: coupling.aspect.get_model

@@ -119,7 +119,14 @@ otherwise; `examples/shell_3d` does it). If it still oscillates, lower
 
 Restart: at each ASPECT checkpoint goSPL writes its state in
 `<output>/gospl_checkpoints/<id>/`; an ASPECT restart continues goSPL from
-it (the number of goSPL ranks may change).
+it (the number of goSPL ranks may change). A checkpoint written without
+goSPL (an ASPECT-alone spin-up with `top: free surface`) can start a coupled
+run: copy its `restart/` folder into the coupled run's output folder and
+resume with `top: gospl`. The plugin then calls `start_after_restart`: goSPL
+starts from its input and its clock from the restart time, and ASPECT keeps
+the spin-up's deformed surface (needs `configure(relative=True)`; the restart
+time is saved with goSPL's later checkpoints, so further restarts keep the
+clock).
 
 Parameters of the plugin (`subsection Mesh deformation / goSPL`):
 

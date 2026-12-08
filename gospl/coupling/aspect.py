@@ -76,7 +76,10 @@ Conventions:
   (`Model.checkpoint`) in the folder the plugin passes
   (``gospl_checkpoints/<id>/``); when ASPECT restarts, goSPL continues from
   it (same input file; the number of goSPL ranks may change). goSPL's model is created at its first use, so a restart does not
-  build it twice.
+  build it twice. A checkpoint without goSPL state (an ASPECT-alone spin-up
+  with a free surface) can start a coupled run: the plugin then calls
+  `start_after_restart`, goSPL starts from its input and its clock from the
+  restart time (``relative=True`` only).
 
 Every function runs on the ranks ASPECT gives to goSPL (``MPI ranks for
 goSPL``), collectively.
@@ -90,8 +93,8 @@ YEAR = 60.0 * 60.0 * 24.0 * 365.2425
 
 __all__ = ["configure", "initialize", "set_mesh_information", "get_grid_x",
            "get_grid_y", "get_grid_z", "get_initial_topography", "update_until",
-           "checkpoint_model_grid", "load_model_grid", "write_output", "finalize",
-           "get_model", "YEAR"]
+           "checkpoint_model_grid", "load_model_grid", "start_after_restart",
+           "write_output", "finalize", "get_model", "YEAR"]
 
 _DEFAULTS = dict(input=None, datum=0.0, xy_offset=(0.0, 0.0), outer_radius=None,
                  smoothing=None, exchange=None, time_offset=0.0, profile_axis="x",
@@ -557,9 +560,29 @@ def initialize(comm):
             raise
     _comm = c
     _st = None
+    _resetRestartSpinup()
 
 
 _comm = None
+# Spin-up in effect after ASPECT restarted from a checkpoint that holds no
+# goSPL state (`start_after_restart`): the ASPECT time of the restart, or the
+# configured `spinup` if later (years); None: the configured `spinup`.
+_restartSpinup = None
+# set by `start_after_restart`, consumed by the first `update_until`
+_freshStart = False
+_ADAPTER_STATE = "aspect_adapter.json"
+
+
+def _resetRestartSpinup():
+    global _restartSpinup, _freshStart
+    _restartSpinup = None
+    _freshStart = False
+
+
+def _spinup():
+    """The spin-up (years) in effect: goSPL time = ASPECT time - spin-up +
+    ``time_offset``."""
+    return float(_cfg["spinup"]) if _restartSpinup is None else _restartSpinup
 
 
 def _model(restart=None):
@@ -667,14 +690,25 @@ def update_until(solution, aux):
                   flush=True)
             clock[0] = now
 
+    global _restartSpinup, _freshStart
     phase("setup")
     st.setup(int(aux.get("ASPECT dimension", st.dim or 3)))
     t_aspect = float(aux["ASPECT model time"]) / YEAR
-    spinup = float(_cfg["spinup"])
+    step = float(aux.get("ASPECT timestep size", 0.0)) / YEAR
+    if _freshStart:
+        # first step after a restart without goSPL state: goSPL's clock
+        # starts at the restart time (the start of this step), as after a
+        # spin-up of that length
+        _restartSpinup = max(float(_cfg["spinup"]), t_aspect - step)
+        _freshStart = False
+        if st.comm.Get_rank() == 0:
+            print("[gospl-aspect] goSPL starts from its input at ASPECT time %.6g yr "
+                  "(restart without goSPL state): spin-up %.6g yr"
+                  % (t_aspect - step, _restartSpinup), flush=True)
+    spinup = _spinup()
     t = t_aspect - spinup + float(_cfg["time_offset"])
     # spin-up: the part of this ASPECT step before `spinup` moves ASPECT's
     # surface with its own vertical velocity, goSPL frozen
-    step = float(aux.get("ASPECT timestep size", 0.0)) / YEAR
     free = min(max(spinup - (t_aspect - step), 0.0), step)
     nstep = int(np.floor((t - m.tNow) / m.dt + 1.0e-6))
     nstep = min(nstep, int(np.floor((m.tEnd - m.tNow) / m.dt + 1.0e-6)))
@@ -803,18 +837,62 @@ def checkpoint_model_grid(info):
     """
     ASPECT checkpoint: goSPL's state at the current time, in
     ``<Output directory>/<Current checkpoint ID>/`` (the plugin passes
-    ``<ASPECT output>/gospl_checkpoints/``), with `Model.checkpoint`.
+    ``<ASPECT output>/gospl_checkpoints/``), with `Model.checkpoint`. After a
+    restart without goSPL state (`start_after_restart`) the spin-up in effect
+    is saved with it (``aspect_adapter.json``), so that later restarts keep
+    goSPL's clock.
     """
-    _model().model.checkpoint(_ckptPath(info, "Current checkpoint ID"))
+    import json
+    import os
+
+    st = _model()
+    path = _ckptPath(info, "Current checkpoint ID")
+    st.model.checkpoint(path)
+    if st.comm.Get_rank() == 0:
+        with open(os.path.join(path, _ADAPTER_STATE), "w") as f:
+            json.dump({"spinup": _restartSpinup}, f)
+    st.comm.Barrier()
 
 
 def load_model_grid(info):
     """
     ASPECT restart (called after `initialize`, before the first time step):
     goSPL continues from the checkpoint ``<Output directory>/<Resume
-    checkpoint ID>/`` (`Model(..., restart=...)`).
+    checkpoint ID>/`` (`Model(..., restart=...)`), with the spin-up of the run
+    that wrote it.
     """
-    _model(restart=_ckptPath(info, "Resume checkpoint ID"))
+    import json
+    import os
+
+    global _restartSpinup
+    path = _ckptPath(info, "Resume checkpoint ID")
+    _model(restart=path)
+    _resetRestartSpinup()
+    state = os.path.join(path, _ADAPTER_STATE)
+    if os.path.exists(state):
+        with open(state) as f:
+            s = json.load(f).get("spinup")
+        _restartSpinup = None if s is None else float(s)
+
+
+def start_after_restart(info=None):
+    """
+    ASPECT restart from a checkpoint that holds no goSPL state (written by a
+    run without goSPL, e.g. an ASPECT-alone spin-up with a free surface; the
+    ``gospl`` plugin calls this instead of `load_model_grid`): goSPL starts
+    from its input at the first step, and its clock from the restart time,
+    as after a spin-up of that length (or the configured ``spinup`` if
+    later). ASPECT's surface is the checkpoint's, so only changes can be
+    exchanged: needs ``configure(relative=True)``.
+
+    :arg info: unused (the plugin passes a dict)
+    """
+    global _freshStart
+    if not _cfg["relative"]:
+        raise ValueError("a restart from a checkpoint without goSPL state needs "
+                         "configure(relative=True): ASPECT's surface is not goSPL's elevation")
+    _resetRestartSpinup()
+    _freshStart = True
 
 
 def write_output():

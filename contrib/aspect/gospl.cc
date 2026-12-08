@@ -807,8 +807,25 @@ namespace aspect
 #ifdef ASPECT_WITH_PYTHON
       if (this_rank_runs_gospl)
         {
-          AssertThrow(status_strings.find("goSPL Checkpoint ID") != status_strings.end(),
-                      ExcMessage("Trying to load data for goSPL from a checkpoint, but no data seems to have been written."));
+          // A checkpoint written by a run without goSPL (an ASPECT-alone
+          // spin-up with a free surface) has no goSPL state: goSPL then starts
+          // from its input, its clock from the restart time
+          // (start_after_restart, relative coupling only). The checkpoint's
+          // deformed mesh is ASPECT's surface.
+          if (status_strings.find("goSPL Checkpoint ID") == status_strings.end())
+            {
+              if (Utilities::MPI::this_mpi_process(this->get_mpi_communicator()) == 0)
+                std::cout << "\n   goSPL plugin: the checkpoint holds no goSPL state (written by a run "
+                          << "without goSPL): goSPL starts from its input at the restart time.\n"
+                          << std::endl;
+              PyObject *pDict = PyDict_New();
+              PyObject *pArgs = PyTuple_Pack(1, pDict);
+              Py_DECREF(pDict);
+              PyObject *pValue = call_gospl(pModule, "start_after_restart", pArgs);
+              Py_DECREF(pArgs);
+              Py_DECREF(pValue);
+              return;
+            }
 
           // Check to see whether ASPECT is restarting from a user defined checkpoint, or from the most recent checkpoint.
           const unsigned int resume_checkpoint_id = this->get_parameters().resume_checkpoint_id == 0 ?

@@ -36,7 +36,8 @@ namespace aspect
      * implements the same functions as for ASPECT's `landlab` plugin
      * (initialize, set_mesh_information, get_grid_x/y/z,
      * get_initial_topography, update_until, checkpoint_model_grid,
-     * load_model_grid, finalize).
+     * load_model_grid, finalize), and start_after_restart, called instead
+     * of load_model_grid when a checkpoint holds no goSPL state.
      *
      * @ingroup MeshDeformation
      */
@@ -115,7 +116,9 @@ namespace aspect
         save (std::map<std::string, std::string> &status_strings) const override;
 
         /**
-         * Restore the goSPL state from a previous checkpoint.
+         * Restore the goSPL state from a previous checkpoint, or, if the
+         * checkpoint was written by a run without goSPL, start goSPL from its
+         * input at the restart time (start_after_restart).
          */
         void
         load (const std::map<std::string, std::string> &status_strings) override;

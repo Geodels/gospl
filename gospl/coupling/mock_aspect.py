@@ -20,7 +20,9 @@ its ``landlab`` plugin do (``ParallelUnstructuredInterface``, ASPECT
 - each node of ASPECT's surface takes the value of the NEAREST evaluation
   point, as ASPECT does;
 - checkpoints (``checkpoint_model_grid``) and restarts (``initialize``,
-  ``load_model_grid``, then the evaluation points), as ASPECT calls them.
+  ``load_model_grid``, then the evaluation points), as ASPECT calls them;
+  a restart from a checkpoint without the module's state (an ASPECT-alone
+  spin-up) calls ``start_after_restart`` instead of ``load_model_grid``.
 
 The velocity is a function of the points and time (ASPECT's solution is not
 computed): ``velocity(points, t)`` -> ``(n, dim)`` m/s. ASPECT's surface is
@@ -73,7 +75,8 @@ def sphere_surface(n, radius):
 
 def run(script, velocity, times, surface, dim=3, spherical=False, n_ranks=1,
         module=None, finalize=True, world=None, on_step=None, checkpoint_at=None,
-        resume=None, checkpoint_dir="gospl_checkpoints", fields=None, mesh_info=True):
+        resume=None, checkpoint_dir="gospl_checkpoints", fields=None, mesh_info=True,
+        module_state=True):
     """
     Drive the module through ASPECT's calls.
 
@@ -97,6 +100,12 @@ def run(script, velocity, times, surface, dim=3, spherical=False, n_ranks=1,
     :arg resume: a checkpoint ID to restart from, as ASPECT does:
         ``initialize``, ``load_model_grid``, then the evaluation points; the
         surface comes from the checkpoint and the steps continue after it
+    :arg module_state: with ``resume``, the checkpoint holds the module's
+        state (``load_model_grid``); ``False``: it was written by a run
+        without the module (an ASPECT-alone spin-up), the ``gospl`` plugin
+        then calls ``start_after_restart`` instead. The mock's own
+        ``checkpoint_dir/mock_<k>.npz`` (``disp``, ``initial``, ``dh_sum``)
+        must exist either way
     :arg fields: other solution fields to send, ``{name: f(points, t)}`` (e.g.
         ``{"strain rate": ...}`` for ``List of additional ASPECT quantities``,
         or a compositional field by its name); pressure and temperature are
@@ -124,9 +133,11 @@ def run(script, velocity, times, surface, dim=3, spherical=False, n_ranks=1,
     if runs:
         mod = module if module is not None else load_module(script)
         mod.initialize(None if n_ranks == 1 else MPI.Comm.py2f(sub))
-        if resume is not None:
+        if resume is not None and module_state:
             mod.load_model_grid({"Output directory": checkpoint_dir,
                                  "Resume checkpoint ID": int(resume)})
+        elif resume is not None:
+            mod.start_after_restart({})
         info = None
         if mesh_info:
             info = {"surface points": np.ascontiguousarray(np.asarray(surface, dtype=np.float64)
