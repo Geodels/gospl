@@ -25,16 +25,55 @@
          matrix (matrix),
          preconditioner (preconditioner),
          do_solve_A (do_solve_A),
-@@ -113,8 +117,18 @@
-                   SolverCG<VectorType> solver(solver_control, mem);
-                   solver.solve(matrix, dst, src, preconditioner);
+@@ -101,6 +105,46 @@
+       // iterations of our two-stage outer GMRES iteration)
+       if (do_solve_A == true)
+         {
++          // goSPL coupling patch (2026-12-09). BiCGStab (non-symmetric A
++          // block: free-surface stabilization) can break down on an unlucky
++          // right-hand side, and the AMG preconditioner can be too weak for
++          // it: in the global coupled study BiCGStab's residual grew from
++          // 3.4 to 8.3e9 in 10000 iterations, and FGMRES(30) reduced it only
++          // 27 times (100 required). FGMRES minimises the residual, so its
++          // iterate is never worse than zero: it is kept even when it does
++          // not reach the tolerance, since the outer solver is flexible and
++          // checks the true residual itself. Every decision below follows
++          // global norms, so all ranks take the same branch.
++          const auto solve_with_fgmres = [&]()
++          {
++            SolverControl fgmres_control(2000, src.l2_norm() * solver_tolerance);
++            PrimitiveVectorMemory<VectorType> fgmres_mem;
++            SolverFGMRES<VectorType> solver(fgmres_control, fgmres_mem,
++                                            typename SolverFGMRES<VectorType>::AdditionalData(100));
++            dst = 0.0;
++            bool converged = true;
++            try
++              {
++                solver.solve(matrix, dst, src, preconditioner);
++              }
++            catch (const std::exception &)
++              {
++                converged = false;
++              }
++            n_iterations_ += fgmres_control.last_step();
++            if (Utilities::MPI::this_mpi_process(src.get_mpi_communicator()) == 0)
++              std::cout << "   A block: FGMRES " << (converged ? "converged" : "stopped")
++                        << " after " << fgmres_control.last_step() << " iterations (residual "
++                        << fgmres_control.last_value() << ", required " << fgmres_control.tolerance()
++                        << (converged ? ")" : "), iterate kept") << std::endl;
++          };
++
++          if (A_block_is_symmetric == false && use_fgmres_)
++            {
++              solve_with_fgmres();
++              return;
++            }
++
+           SolverControl solver_control(10000, src.l2_norm() * solver_tolerance);
+           PrimitiveVectorMemory<VectorType> mem;
+ 
+@@ -115,6 +159,10 @@
                  }
-+              else if (use_fgmres_)
-+                {
-+                  // BiCGStab failed earlier in this Stokes solve
-+                  SolverFGMRES<VectorType> solver(solver_control, mem);
-+                  solver.solve(matrix, dst, src, preconditioner);
-+                }
                else
                  {
 +                  // stop as soon as BiCGStab diverges (a breakdown grows the
@@ -44,22 +83,11 @@
                    // Use BiCGStab for non-symmetric matrices.
                    // BiCGStab can also solve indefinite systems if necessary.
                    // Do not compute the exact residual, as this
-@@ -129,12 +143,50 @@
+@@ -129,6 +177,19 @@
              }
            catch (const std::exception &exc)
              {
-+              // BiCGStab (non-symmetric A block: free-surface stabilization)
-+              // can break down on an unlucky right-hand side: its residual
-+              // grows instead of falling, although the system is well posed
-+              // (goSPL coupling, 2026-12-09: 3.4 -> 8.3e9 in one inner solve,
-+              // while the outer GMRES was two iterations from convergence).
-+              // Retry with FGMRES, from zero, with the same tolerance and
-+              // preconditioner, and keep FGMRES for the rest of this Stokes
-+              // solve. The failure is collective (global norms), so every
-+              // rank takes this branch. Nothing changes when BiCGStab
-+              // converges.
-+              std::vector<SolverControl> controls {solver_control};
-+              if (A_block_is_symmetric == false && use_fgmres_ == false)
++              if (A_block_is_symmetric == false)
 +                {
 +                  n_iterations_ += solver_control.last_step();
 +                  use_fgmres_ = true;
@@ -68,31 +96,10 @@
 +                              << " iterations (residual " << solver_control.last_value()
 +                              << ", required " << solver_control.tolerance()
 +                              << "); FGMRES for the rest of this Stokes solve" << std::endl;
-+                  SolverControl retry_control(10000, src.l2_norm() * solver_tolerance);
-+                  try
-+                    {
-+                      dst = 0.0;
-+                      SolverFGMRES<VectorType> solver(retry_control, mem);
-+                      solver.solve(matrix, dst, src, preconditioner);
-+                      n_iterations_ += retry_control.last_step();
-+                      if (Utilities::MPI::this_mpi_process(src.get_mpi_communicator()) == 0)
-+                        std::cout << "   A block: FGMRES converged in " << retry_control.last_step()
-+                                  << " iterations" << std::endl;
-+                      return;
-+                    }
-+                  catch (const std::exception &)
-+                    {
-+                      controls.push_back(retry_control);
-+                    }
++                  solve_with_fgmres();
++                  return;
 +                }
 +
                // if the solver fails, report the error from processor 0 with some additional
                // information about its location, and throw a quiet exception on all other
                // processors
-               Utilities::throw_linear_solver_failure_exception("iterative (top left) solver",
-                                                                "BlockSchurPreconditioner::vmult",
--                                                               std::vector<SolverControl> {solver_control},
-+                                                               controls,
-                                                                exc,
-                                                                src.get_mpi_communicator());
-             }

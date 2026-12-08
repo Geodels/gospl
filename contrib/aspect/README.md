@@ -59,9 +59,14 @@ goSPL side (`gospl.coupling.aspect`) is also tested through
    The patch stops BiCGStab as soon as its residual exceeds 1e4 times its
    initial value (without it a breakdown ran its 10,000 iterations, 51 min of
    a 25 min step), retries that solve with FGMRES from zero (same tolerance
-   and preconditioner) and keeps FGMRES for the rest of that Stokes solve;
-   it prints `A block: BiCGStab failed ...` and `A block: FGMRES converged
-   in N iterations` to the job's standard output (not ASPECT's `log.txt`).
+   and preconditioner, Krylov basis of 100, at most 2,000 iterations) and
+   keeps FGMRES for the rest of that Stokes solve. FGMRES minimises the
+   residual, so when it stops short of the tolerance its iterate is kept and
+   the outer (flexible) FGMRES carries on: FGMRES(30) reduced the residual of
+   that step 27 times, not the 100 required, and the outer solve was then two
+   iterations from its tolerance. It prints `A block: BiCGStab failed ...` and
+   `A block: FGMRES converged|stopped after N iterations` to the job's
+   standard output (not ASPECT's `log.txt`).
    Results are unchanged when BiCGStab converges. To replace an earlier
    version: `git checkout include/aspect/simulator/solver/block_stokes_preconditioner.h`
    in the ASPECT source, then `git apply` and `make`.
