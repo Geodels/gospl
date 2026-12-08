@@ -145,6 +145,14 @@ class WriteMesh(object):
         import json
 
         self.flushTectonics()
+        if self.tNow <= self.tEnd and (self.saveTime == self.tStart or self.tNow >= self.saveTime):
+            # the output due now is written first, as the next `runStep`
+            # would (paleo-elevation fit, then `visModel`; both idempotent at
+            # a given time): the restarted run does not write it again with
+            # its discharge recomputed on the restored surface, and a run
+            # that stops here keeps its output at this time (2026-12)
+            self.updatePaleoZ()
+            self.visModel()
         if MPIrank == 0:
             os.makedirs(path, exist_ok=True)
         MPIcomm.Barrier()
@@ -364,7 +372,7 @@ class WriteMesh(object):
         else:
             self.outputDir = os.path.join(os.getcwd(), "output")
 
-        if self.rStep == 0:
+        if self.rStep == 0 and getattr(self, "_ckptDir", None) is None:
             if self.makedir:
                 if os.path.exists(self.outputDir):
                     # Find the first free numeric suffix (handles gaps in the
@@ -381,6 +389,14 @@ class WriteMesh(object):
             os.makedirs(self.outputDir)
             os.makedirs(self.outputDir + "/h5")
             os.makedirs(self.outputDir + "/xmf")
+        else:
+            # a restart (output step or checkpoint) continues in the run's
+            # folder and keeps its earlier outputs; created if absent (a
+            # restart into another folder). Until 2026-12 a checkpoint restart
+            # deleted the folder (or, with `makedir`, wrote to a new one): a
+            # chain of coupled jobs kept only its last job's outputs.
+            for sub in ("", "/h5", "/xmf"):
+                os.makedirs(self.outputDir + sub, exist_ok=True)
 
         shutil.copy(self.finput, self.outputDir)
 

@@ -121,7 +121,13 @@ the state carried between steps, see :ref:`outputs`) and ``gospl_state.json``
 forcing table, plate-motion state). The restarted run replays the forcing of
 the time it stopped at, so the climate, sea-level, erodibility, Te and
 tectonic events active then are used, and continues writing outputs in the
-same folder at the same times. Use the same input file.
+same folder at the same times, keeping the earlier ones (whatever
+``makedir`` says; the folder is created if it is missing). A checkpoint taken
+when an output is due (at an output time) writes that output first, so a run
+that stops there has its last output and the restarted run does not write it
+again. Until December 2026 a restart from a checkpoint deleted the output
+folder (or, with ``makedir``, wrote to a new one), and rewrote the output at
+the restart time with its discharge recomputed. Use the same input file.
 
 **Another number of processors.** A checkpoint, or the outputs of ``rstep``,
 can be read on a different number of processors than wrote them: each

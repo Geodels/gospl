@@ -486,3 +486,68 @@ def test_restart_on_another_number_of_ranks(tmp_path, fixture, np_from, np_to):
             re.sub(r"(\n    tout: *[^\n]+\n)", r"\1    rstep: 1\n", text, count=1))
         d = run(3, "rstep", "rst.yml", "d.npz")
         same(c, d)
+
+
+def _outputs(folder):
+    """Every dataset of every output file of a run, by file and dataset name."""
+    import glob
+
+    import h5py
+
+    out = {}
+    for f in sorted(glob.glob(os.path.join(folder, "h5", "gospl.*.h5"))):
+        with h5py.File(f, "r") as h:
+            def keep(name, obj, f=f):
+                if isinstance(obj, h5py.Dataset):
+                    out[(os.path.basename(f), name)] = obj[()]
+            h.visititems(keep)
+    return out
+
+
+def test_checkpoint_at_an_output_time_writes_that_output(tmp_path, monkeypatch):
+    """A checkpoint taken when an output is due (between steps, at an output
+    time) writes that output before saving the state, as the next step would:
+    the restarted run does not write it again; it continues in the run's
+    output folder, and every output file equals the continuous run's. Until
+    2026-12 the restarted run wrote that output at its first step with the
+    discharge recomputed on the restored surface (coupled ASPECT run on Gadi:
+    `FA` differed on 14 % of the nodes of the output at the restart time,
+    every later output identical), a run stopped there had no output at its
+    last time, and the restarted model deleted the output folder (with
+    `makedir`, wrote to a new one)."""
+    from gospl.model import Model
+
+    monkeypatch.chdir(tmp_path)
+    yml = _ck_case(tmp_path, "conta")
+    text = (tmp_path / yml).read_text()
+    (tmp_path / "contb.yml").write_text(text.replace("dir: 'out'", "dir: 'outb'"))
+
+    m = Model(yml, verbose=False, showlog=False)
+    try:
+        m.advance(m.tEnd)
+        m.finalise()
+    finally:
+        m.destroy()
+
+    m = Model("contb.yml", verbose=False, showlog=False)
+    try:
+        m.advance(150.0)                    # an output time (every 50 yr)
+        m.checkpoint("ck")
+        assert os.path.exists(os.path.join("outb", "h5", "gospl.3.p0.h5"))
+    finally:
+        m.destroy()
+    m = Model("contb.yml", verbose=False, showlog=False, restart="ck")
+    try:
+        m.advance(m.tEnd)
+        m.finalise()
+    finally:
+        m.destroy()
+
+    # the restarted model continues in the run's folder: outputs 0 to 2 of
+    # the first model are kept, 3 (150 yr) is the checkpoint's, 4 (200 yr)
+    # the restarted model's
+    a, b = _outputs("out"), _outputs("outb")
+    assert sorted(a) == sorted(b)
+    assert ("gospl.4.p0.h5", "FA") in b
+    for k in a:
+        assert np.array_equal(a[k], b[k]), k

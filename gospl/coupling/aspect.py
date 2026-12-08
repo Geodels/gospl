@@ -75,7 +75,9 @@ Conventions:
 - Restart: at each ASPECT checkpoint goSPL writes its state
   (`Model.checkpoint`) in the folder the plugin passes
   (``gospl_checkpoints/<id>/``); when ASPECT restarts, goSPL continues from
-  it (same input file; the number of goSPL ranks may change). goSPL's model is created at its first use, so a restart does not
+  it (same input file; the number of goSPL ranks may change) and keeps
+  writing in the same output folder, earlier outputs kept; an output due at
+  the checkpoint time is written by the checkpoint. goSPL's model is created at its first use, so a restart does not
   build it twice. A checkpoint without goSPL state (an ASPECT-alone spin-up
   with a free surface) can start a coupled run: the plugin then calls
   `start_after_restart`, goSPL starts from its input and its clock from the
