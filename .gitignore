@@ -66,3 +66,6 @@ docs/_examples_src/
 docs/user_guide/reference/inputs.rst
 docs/user_guide/reference/outputs_ref.rst
 docs/user_guide/reference/modules.rst
+
+# local test-suite logs
+.test_logs/
