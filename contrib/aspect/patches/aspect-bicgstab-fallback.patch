@@ -8,40 +8,24 @@
  
  
  #include <deal.II/lac/la_parallel_vector.h>
-@@ -61,6 +62,8 @@
- 
-       private:
-         mutable unsigned int n_iterations_;
-+        // set when BiCGStab failed: the rest of this Stokes solve uses FGMRES
-+        mutable bool use_fgmres_;
-         const ABlockType &matrix;
-         const PreconditionerA &preconditioner;
-         const bool do_solve_A;
-@@ -78,6 +81,7 @@
-       const bool A_block_is_symmetric,
-       const double solver_tolerance)
-       : n_iterations_ (0),
-+        use_fgmres_ (false),
-         matrix (matrix),
-         preconditioner (preconditioner),
-         do_solve_A (do_solve_A),
-@@ -101,6 +105,46 @@
+@@ -101,6 +102,41 @@
        // iterations of our two-stage outer GMRES iteration)
        if (do_solve_A == true)
          {
-+          // goSPL coupling patch (2026-12-09). BiCGStab (non-symmetric A
-+          // block: free-surface stabilization) can break down on an unlucky
-+          // right-hand side, and the AMG preconditioner can be too weak for
-+          // it: in the global coupled study BiCGStab's residual grew from
-+          // 3.4 to 8.3e9 in 10000 iterations, and FGMRES(30) reduced it only
-+          // 27 times (100 required). FGMRES minimises the residual, so its
-+          // iterate is never worse than zero: it is kept even when it does
-+          // not reach the tolerance, since the outer solver is flexible and
-+          // checks the true residual itself. Every decision below follows
-+          // global norms, so all ranks take the same branch.
++          // goSPL coupling patch (2026-12-09, version 4). BiCGStab (non-symmetric
++          // A block: free-surface stabilization) can break down on an unlucky
++          // right-hand side: in the global coupled study its residual grew from
++          // 3.4 to 8.3e9 in 10000 iterations and stopped the run. A breakdown
++          // is stopped when the residual exceeds 1e8 times its initial value (a
++          // converging solve of the same study peaked near 4e4 times), and only
++          // that solve is redone with FGMRES (basis 100, at most 300 iterations).
++          // FGMRES minimises the residual, so its iterate is kept even when it
++          // stops short of the tolerance: the outer solver is flexible and
++          // checks the true residual itself. The next solve tries BiCGStab
++          // again. Every decision follows global norms, so all ranks agree.
 +          const auto solve_with_fgmres = [&]()
 +          {
-+            SolverControl fgmres_control(2000, src.l2_norm() * solver_tolerance);
++            SolverControl fgmres_control(300, src.l2_norm() * solver_tolerance);
 +            PrimitiveVectorMemory<VectorType> fgmres_mem;
 +            SolverFGMRES<VectorType> solver(fgmres_control, fgmres_mem,
 +                                            typename SolverFGMRES<VectorType>::AdditionalData(100));
@@ -63,39 +47,30 @@
 +                        << (converged ? ")" : "), iterate kept") << std::endl;
 +          };
 +
-+          if (A_block_is_symmetric == false && use_fgmres_)
-+            {
-+              solve_with_fgmres();
-+              return;
-+            }
-+
            SolverControl solver_control(10000, src.l2_norm() * solver_tolerance);
            PrimitiveVectorMemory<VectorType> mem;
  
-@@ -115,6 +159,10 @@
+@@ -115,6 +151,8 @@
                  }
                else
                  {
-+                  // stop as soon as BiCGStab diverges (a breakdown grows the
-+                  // residual by orders of magnitude; a converging solve stays
-+                  // far below this bound) instead of after 10000 iterations
-+                  solver_control.set_failure_criterion(1.0e4);
++                  // stop a BiCGStab breakdown early (see above)
++                  solver_control.set_failure_criterion(1.0e8);
                    // Use BiCGStab for non-symmetric matrices.
                    // BiCGStab can also solve indefinite systems if necessary.
                    // Do not compute the exact residual, as this
-@@ -129,6 +177,19 @@
+@@ -129,6 +167,18 @@
              }
            catch (const std::exception &exc)
              {
 +              if (A_block_is_symmetric == false)
 +                {
 +                  n_iterations_ += solver_control.last_step();
-+                  use_fgmres_ = true;
 +                  if (Utilities::MPI::this_mpi_process(src.get_mpi_communicator()) == 0)
 +                    std::cout << "   A block: BiCGStab failed after " << solver_control.last_step()
 +                              << " iterations (residual " << solver_control.last_value()
 +                              << ", required " << solver_control.tolerance()
-+                              << "); FGMRES for the rest of this Stokes solve" << std::endl;
++                              << "); FGMRES for this solve" << std::endl;
 +                  solve_with_fgmres();
 +                  return;
 +                }

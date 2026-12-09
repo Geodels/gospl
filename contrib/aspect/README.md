@@ -56,17 +56,18 @@ goSPL side (`gospl.coupling.aspect`) is also tested through
    solver in BlockSchurPreconditioner::vmult did not converge` (the global
    coupled study, 2026-12-09: residual 3.4 to 8.3e9 at the 5th coupled step,
    while the processes-off control solved the same step in 72 iterations).
-   The patch stops BiCGStab as soon as its residual exceeds 1e4 times its
-   initial value (without it a breakdown ran its 10,000 iterations, 51 min of
-   a 25 min step), retries that solve with FGMRES from zero (same tolerance
-   and preconditioner, Krylov basis of 100, at most 2,000 iterations) and
-   keeps FGMRES for the rest of that Stokes solve. FGMRES minimises the
+   The patch stops BiCGStab when its residual exceeds 1e8 times its initial
+   value (a breakdown otherwise ran its 10,000 iterations, 51 min of a 25 min
+   step; a converging solve of that study peaked near 4e4 times, so a bound
+   of 1e4 stopped good solves) and redoes only that solve with FGMRES (same
+   tolerance and preconditioner, Krylov basis of 100, at most 300
+   iterations); the next solve tries BiCGStab again. FGMRES minimises the
    residual, so when it stops short of the tolerance its iterate is kept and
-   the outer (flexible) FGMRES carries on: FGMRES(30) reduced the residual of
-   that step 27 times, not the 100 required, and the outer solve was then two
-   iterations from its tolerance. It prints `A block: BiCGStab failed ...` and
-   `A block: FGMRES converged|stopped after N iterations` to the job's
-   standard output (not ASPECT's `log.txt`).
+   the outer (flexible) FGMRES carries on: with this AMG it often stalls at 2
+   to 6 times the tolerance, even after 2,000 iterations. It prints
+   `A block: BiCGStab failed ...` and `A block: FGMRES converged|stopped
+   after N iterations` to the job's standard output (not ASPECT's `log.txt`;
+   `qcat -o <job id>` on Gadi while it runs).
    Results are unchanged when BiCGStab converges. To replace an earlier
    version: `git checkout include/aspect/simulator/solver/block_stokes_preconditioner.h`
    in the ASPECT source, then `git apply` and `make`.
