@@ -2205,6 +2205,13 @@ class FAMesh(object):
                 np.clip(arr, 0.0, None, out=arr)
                 vec.setArray(arr)
 
+        # River dissolved load (groundwater geochemistry `river_load`): keep
+        # the step's final water surface, on which `gwplex._routeRiverSolute`
+        # routes the solute (spilling lakes pass it on, closed or partly
+        # filled ones keep it). Only when that option is on.
+        if getattr(self, "gwRiverLoad", False):
+            self._soluteSurf = self.waterFilled.copy()
+
         # Get water level
         self.waterFilled -= hl
         self.profiler.stop("flow_dist")

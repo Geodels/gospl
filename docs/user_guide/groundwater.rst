@@ -223,6 +223,9 @@ declaration with sensible values:
     * - ``river_decay``
       - first-order **in-transit loss** along the river (in-channel precipitation / uptake), per drainage step. ``0`` = conservative; a small value (``0.1``–``0.5``) for a reactive species.
       - ``0.0``
+    * - ``marine_init``
+      - initial **marine reservoir** of the species (solute units, the same as ``riverSolute`` integrated over time), with ``marine_coupling``: the ocean's inventory at the start of the run. Without it the reservoir starts empty, so a supply-limited burial (``carbonate_supply``) is starved in the first steps of a run that starts from today's ocean. A restart reads the saved reservoir instead.
+      - ``0.0``
 
 **Spatial (lithology-driven) weatherability.** The ``weatherability`` may vary in
 space so *lithology* controls which species each region yields (mafic rock →
@@ -260,8 +263,12 @@ River dissolved load and the ocean
 **River dissolved load** (``river_load: True``). The exported (seepage / baseflow)
 solute is routed **down the drainage network** to the shoreline, the dominant
 natural pathway of weathering products to the sea, **per species** on the flow
-matrix. ``riverSolute`` (m³/yr) grows downstream, is delivered at the coast, and
-is trapped in closed continental basins (evaporite behaviour). Two refinements:
+matrix. ``riverSolute`` (m³/yr) grows downstream and is delivered at the coast.
+It crosses the lakes that spill, as the water does, and is trapped in those that
+do not (closed basins where evaporation balances the inflow, or lakes the step's
+inflow does not fill: evaporite behaviour; the trapped total per species is in
+the ``-v`` log line ``[gw] river dissolved load to ocean``). Before 2026-12-10
+every lake kept it, spilling or not. Two refinements:
 
 * per-species ``river_decay``: a first-order **in-transit loss** (in-channel
   precipitation / uptake; ``0`` = conservative);

@@ -43,6 +43,7 @@ Class GWMesh
       ~GWMesh._soluteSolveRHS
       ~GWMesh._updateSolute
       ~GWMesh._routeRiverSolute
+      ~GWMesh._soluteRouting
       ~GWMesh._syncHalo
       ~GWMesh._subaerialMask
       ~GWMesh._underLake
@@ -78,6 +79,7 @@ Private functions
 .. automethod:: flow.gwplex.GWMesh._soluteSolveRHS
 .. automethod:: flow.gwplex.GWMesh._updateSolute
 .. automethod:: flow.gwplex.GWMesh._routeRiverSolute
+.. automethod:: flow.gwplex.GWMesh._soluteRouting
 .. automethod:: flow.gwplex.GWMesh._syncHalo
 .. automethod:: flow.gwplex.GWMesh._subaerialMask
 .. automethod:: flow.gwplex.GWMesh._underLake

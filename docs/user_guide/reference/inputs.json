@@ -2710,6 +2710,15 @@
     "range": "0 to 0.5",
     "resolution": "Per receiver hop, so the loss per km grows on finer meshes.",
     "notes": ""
+   },
+   {
+    "key": "marine_init",
+    "unit": "solute units",
+    "default": "0.0",
+    "meaning": "Initial marine reservoir of the species (needs river_load and marine_coupling): the ocean inventory at the start of the run, read by carbonate_supply.",
+    "range": "0 (empty ocean) to the species' ocean inventory in the units of the geochemistry",
+    "resolution": "None.",
+    "notes": "A restart reads the saved reservoir instead."
    }
   ]
  },

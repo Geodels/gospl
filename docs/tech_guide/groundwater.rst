@@ -296,12 +296,28 @@ the lumped multi-tracer model is the scale-appropriate choice at km / My.
 With ``geochem: river_load`` on, the exported solute does not simply vanish to
 the ocean: it is **routed down the surface drainage network**, **per species**
 (the river dissolved load — the dominant natural pathway for weathering products
-to the sea). For each tracer an implicit accumulation solve reuses the
-flow-accumulation matrix with the per-node seepage export :math:`s` as the
-source, so the dissolved load :math:`L` (``riverSolute``) grows downstream and is
-delivered at the shoreline; solute routed into a closed continental basin is
-trapped there (evaporite behaviour). No deposition or cascade is needed — unlike
-sediment, dissolved load neither settles nor fills pits. An optional per-species
+to the sea). For each tracer an implicit accumulation solve
+:math:`(I - W^\mathsf{T})\,L = s`, with the per-node seepage export :math:`s` as
+the source, gives the dissolved load :math:`L` (``riverSolute``), which grows
+downstream and is delivered at the shoreline. The weights :math:`W` are the flow
+directions of the step's final water surface (the topography with the lakes the
+water cascade filled): a lake that spilled is flat at its spill level and drains
+through its spill point, so its solute goes on downstream as its water does; a
+closed lake (evaporation balances the inflow) or a partly filled one stays a
+depression, and the solute that reaches it is trapped there (evaporite
+behaviour, ``riverSoluteTrapped`` per species). Unlike sediment, dissolved load
+neither settles nor fills pits, so one solve per species replaces the cascade.
+Per species, :math:`\sum s` = delivered to the sea + trapped + lost in transit,
+to the solve tolerance.
+
+.. note::
+
+   Until 2026-12-10 the solve used the drainage of the unfilled surface, on which
+   every depression is a sink, so every lake kept the solute that reached it,
+   whether it spilled or not. On a 10 km global mesh about 70 % of the dissolved
+   load stopped in lakes and pits (the Amazon load fell a hundredfold between two
+   lowland pits). Runs made before that date under-deliver the river load and
+   the marine reservoir in proportion to the lakes their rivers cross. An optional per-species
 ``river_decay`` adds a first-order **in-transit loss** (a diagonal term
 :math:`(I - W^\mathsf{T} + \kappa I)\,L = s` — in-channel precipitation/uptake),
 and ``marine_coupling`` accumulates the delivered coastal flux into a per-species

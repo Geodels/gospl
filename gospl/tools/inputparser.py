@@ -3190,6 +3190,19 @@ class ReadYaml(object):
                 float(s.get("river_decay", 0.0)) for s in species
             ] or [0.0]
             self.gwMarineCoupling = bool(geo.get("marine_coupling", False))
+            # Initial marine reservoir of each species (solute units, default 0):
+            # the ocean's inventory at the start of the run, so that a supply limit
+            # (`carbonate_supply`) does not start from an empty ocean.
+            self.gwGeoMarineInit = [
+                float(s.get("marine_init", 0.0)) for s in species
+            ] or [0.0]
+            if any(v < 0.0 for v in self.gwGeoMarineInit):
+                raise ValueError("groundwater: geochem: marine_init must be >= 0.")
+            if any(v > 0.0 for v in self.gwGeoMarineInit) and not (
+                    self.gwMarineCoupling and self.gwRiverLoad):
+                raise ValueError(
+                    "groundwater: geochem: marine_init needs river_load and "
+                    "marine_coupling (it is the initial marine reservoir).")
 
         except KeyError:
             self.gwOn = False
@@ -3239,6 +3252,7 @@ class ReadYaml(object):
             self.gwRiverLoad = False
             self.gwGeoRiverDecay = [0.0]
             self.gwMarineCoupling = False
+            self.gwGeoMarineInit = [0.0]
 
         return
 

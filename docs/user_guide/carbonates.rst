@@ -567,7 +567,7 @@ the supply from the continents. ``yield`` follows the convention of the
 duricrust ``solid_volume`` (volume of rock per unit of solute), in the
 concentration units of your geochemistry: check the ``carbonate_supply``
 record of ``--summary`` (available, demand, scale, reservoir) to calibrate it.
-The reservoir is saved in the outputs and restored on restart.
+The reservoir starts empty unless the species has a ``marine_init`` (its initial marine inventory, in the units of the geochemistry): give it when the run starts from an ocean that already holds the species (today's ocean, for instance), otherwise the first steps are limited by the river supply of those steps alone. The reservoir is saved in the outputs and restored on restart.
 
 .. _carb_karst:
 

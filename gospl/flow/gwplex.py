@@ -227,10 +227,14 @@ class GWMesh(object):
                     self.riverSoluteSp = np.zeros((self.lpoints, nsp), dtype=np.float64)
                     self.riverSoluteToOceanSp = np.zeros(nsp, dtype=np.float64)
                     self.riverSoluteLost = np.zeros(nsp, dtype=np.float64)  # in-transit
-                    # Marine coupling: cumulative delivered inventory per tracer
-                    # (m³, integrated over time) + per-node coastal input this step.
+                    self.riverSoluteTrapped = np.zeros(nsp, dtype=np.float64)  # closed lakes
+                    # Marine coupling: delivered inventory per tracer (m³,
+                    # integrated over time, from `marine_init`, default 0) +
+                    # per-node coastal input this step. A restart replaces it
+                    # with the saved reservoir (outmesh.readData).
                     if getattr(self, "gwMarineCoupling", False):
-                        self.marineSolute = np.zeros(nsp, dtype=np.float64)
+                        self.marineSolute = np.array(self.gwGeoMarineInit,
+                                                     dtype=np.float64)
                         self.marineSoluteInput = np.zeros(self.lpoints, dtype=np.float64)
 
         return
@@ -1432,19 +1436,27 @@ class GWMesh(object):
         surface drainage network** to the shoreline — the river dissolved load
         (Level-B extension 2, DESIGN_GEOCHEM_EXTENSIONS.md §2), **per species**.
 
-        For each tracer an implicit accumulation solve reuses the **cached
-        flow-accumulation matrix** ``fMati`` (the ``_getSedFlux`` pattern) with
-        that species' per-node seepage export ``gwSoluteFluxSp[:, k]`` (already an
-        extensive m³/yr flux — no area weighting) as the source:
+        For each tracer an implicit accumulation solve with that species'
+        per-node seepage export ``gwSoluteFluxSp[:, k]`` (already an extensive
+        m³/yr flux, no area weighting) as the source, on the routing matrix of
+        the step's final water surface (``_soluteRouting``): a lake that
+        spilled passes its solute on through its spill point, a closed or
+        partly filled lake keeps it. Until 2026-12-10 the solve used ``fMati``
+        (the drainage of the unfilled surface), where every depression is a
+        sink, so every lake kept its solute, spilling or not (70 % of the
+        dissolved load on a 10 km global mesh).
 
-        - **conservative** (``river_decay = 0``): ``(I − Wᵀ) L = s`` — a passive
+        - **conservative** (``river_decay = 0``): ``(I − Wᵀ) L = s``, a passive
           tracer; solute reaching a coast/outlet leaves the continent, solute
-          into a closed basin is trapped (evaporite), both from the filled-topo
-          matrix with no special handling.
+          reaching a lake that does not spill is trapped (evaporite,
+          ``riverSoluteTrapped`` per species).
         - **in-transit loss** (``river_decay = κ > 0``): a first-order removal
-          along the network adds a diagonal sink, ``(I − Wᵀ + κ I) L = s`` (built
-          as ``fMati.shift(κ)``); the lost mass ``κ·Σ L`` is a per-species
+          along the network adds a diagonal sink, ``(I − Wᵀ + κ I) L = s``
+          (built with ``shift(κ)``); the lost mass ``κ·Σ L`` is a per-species
           diagnostic (in-channel precipitation / uptake).
+
+        Per species, ``Σ s = riverSoluteToOcean + riverSoluteTrapped +
+        riverSoluteLost`` to the solve tolerance.
 
         Per-species fields ``riverSoluteSp`` / ``riverSoluteToOceanSp`` /
         ``riverSoluteLost`` are summed into the totals ``riverSolute`` /
@@ -1461,6 +1473,7 @@ class GWMesh(object):
             return
         if getattr(self, "fMati", None) is None:
             return                                    # no flow matrix yet
+        routeM, sink = self._soluteRouting()
         owned = self.inIDs == 1
         exitm = np.zeros(self.lpoints, dtype=bool)    # coast / outlet exits
         exitm[self.seaID] = True
@@ -1480,12 +1493,12 @@ class GWMesh(object):
             self.localToGlobal(self.soluteL, self.tmp)
             kappa = float(self.gwGeoRiverDecay[k])
             if kappa > 0.0:                           # in-transit first-order loss
-                M = self.fMati.copy()
+                M = routeM.copy()
                 M.shift(kappa)                        # (I − Wᵀ) + κ I
                 self._solve_KSP(False, M, self.tmp, self.riverSoluteG, dag=True)
                 M.destroy()
             else:                                     # conservative accumulation
-                self._solve_KSP(False, self.fMati, self.tmp, self.riverSoluteG, dag=True)
+                self._solve_KSP(False, routeM, self.tmp, self.riverSoluteG, dag=True)
             self.dm.globalToLocal(self.riverSoluteG, self.riverSoluteL)
             Lk = np.maximum(self.riverSoluteL.getArray().copy(), 0.0)
             self.riverSoluteSp[:, k] = Lk
@@ -1498,6 +1511,12 @@ class GWMesh(object):
                 COMM.allreduce(float(kappa * Lk[owned].sum()), op=MPI.SUM)
                 if kappa > 0.0 else 0.0
             )
+            # Kept by the lakes that do not spill (terminal land cells).
+            self.riverSoluteTrapped[k] = COMM.allreduce(
+                float(Lk[owned & sink & ~exitm].sum()), op=MPI.SUM
+            )
+        if routeM is not self.fMati:
+            routeM.destroy()
         self.riverSoluteToOcean = float(self.riverSoluteToOceanSp.sum())
 
         # Marine coupling: the delivered coastal flux feeds a per-species marine
@@ -1513,8 +1532,38 @@ class GWMesh(object):
                 for k in range(int(self.gwNspecies))
             )
             print(
-                "[gw] river dissolved load to ocean: %0.4g m3/yr (per tracer: %s)"
-                % (self.riverSoluteToOcean, per),
+                "[gw] river dissolved load to ocean: %0.4g m3/yr (per tracer: %s), "
+                "kept by closed lakes: %0.4g m3/yr"
+                % (self.riverSoluteToOcean, per, float(self.riverSoluteTrapped.sum())),
                 flush=True,
             )
         return
+
+    def _soluteRouting(self):
+        """
+        Routing matrix of the river dissolved load and its terminal cells.
+
+        Built with ``_buildFlowDirection`` on the step's final water surface
+        ``_soluteSurf`` (kept by ``flowAccumulation`` when ``river_load`` is
+        on): the cells of a lake that spilled stand at the fill level and
+        drain to its spill point by the flat router, as the water did in the
+        last cascade pass; a closed or partly filled lake stays a depression,
+        so its bottom is a sink. The receiver arrays, ``lsink`` and ``fMat``
+        the call overwrites are restored (they belong to the flow and
+        sediment cascades). Before the first ``flowAccumulation`` (no
+        surface yet) it returns ``fMati`` and its sinks.
+
+        :return: (matrix, sink mask); the caller destroys the matrix unless it
+            is ``fMati``. Rank-local except for the matrix assembly
+            (collective, reached by every rank).
+        """
+        surf = getattr(self, "_soluteSurf", None)
+        if surf is None or len(surf) != self.lpoints:
+            return self.fMati, np.asarray(self.lsinki, dtype=bool)
+        names = ("donRcvs", "rcvID", "distRcv", "wghtVal", "lsink", "fMat", "seaID")
+        saved = {n: getattr(self, n, None) for n in names}
+        self._buildFlowDirection(surf, down=True)
+        M, sink = self.fMat, self.lsink.copy()
+        for n, v in saved.items():
+            setattr(self, n, v)
+        return M, sink

@@ -201,3 +201,64 @@ def test_carbonate_supply_partition_invariant(tmp_path):
     # (a drawn-down reservoir is the difference of two ~1e15 numbers: atol 1
     # is a few ulps of that inventory)
     assert np.allclose(res[1], res[3], rtol=1e-6, atol=1.0)
+
+
+@pytest.mark.slow
+def test_marine_init_reservoir(tmp_path, monkeypatch):
+    """
+    Protects: `marine_init`, the initial marine reservoir of a species. The
+    reservoir starts at the given value instead of 0, so a supply limit that
+    starves the burial from an empty ocean (tiny yield) no longer limits it
+    when the ocean starts full; the default (0) keeps the empty start. Bad
+    values and a missing marine coupling are refused.
+    """
+    from gospl.model import Model
+    from gospl.sed.carbplex import CarbMesh
+
+    monkeypatch.chdir(tmp_path)
+    block = CARB + "carbonate_supply:\n    species: carbonate\n    yield: 1.0e-6\n\n"
+
+    def run(name, init):
+        yml = _case(tmp_path, name, block)
+        if init is not None:
+            text = (tmp_path / yml).read_text().replace(
+                "{name: carbonate,", "{name: carbonate, marine_init: %r," % init, 1)
+            (tmp_path / yml).write_text(text)
+        m = Model(yml, verbose=False, showlog=False)
+        try:
+            k = m._carbSupplyK
+            start = float(m.marineSolute[k])
+            scales = []
+            orig = CarbMesh.carbSupplyLimit
+
+            def spy(self):
+                orig(self)
+                scales.append(float(self.carbSupplyBudget[2]))
+            with monkeypatch.context() as mp:
+                mp.setattr(CarbMesh, "carbSupplyLimit", spy)
+                m.runProcesses()
+            return start, scales, float(m.marineSolute[k])
+        finally:
+            m.destroy()
+
+    s0, sc0, _ = run("empty", None)
+    assert s0 == 0.0 and sc0 and sc0[0] < 1.0
+    s1, sc1, end1 = run("full", 1.0e20)
+    assert s1 == 1.0e20
+    assert sc1 and all(s == 1.0 for s in sc1)
+    assert end1 < s1 + 1.0e18       # drawn down by the burial, not reset
+
+    for bad, msg in (("marine_init: -1.,", ">= 0"),):
+        yml = _case(tmp_path, "bad", block)
+        text = (tmp_path / yml).read_text().replace(
+            "{name: carbonate,", "{name: carbonate, %s" % bad, 1)
+        (tmp_path / yml).write_text(text)
+        with pytest.raises(ValueError, match=msg):
+            Model(yml, verbose=False, showlog=False)
+    yml = _case(tmp_path, "nocpl", "")
+    text = (tmp_path / yml).read_text().replace(
+        "{name: carbonate,", "{name: carbonate, marine_init: 1.,", 1).replace(
+        "marine_coupling: True", "marine_coupling: False")
+    (tmp_path / yml).write_text(text)
+    with pytest.raises(ValueError, match="marine_coupling"):
+        Model(yml, verbose=False, showlog=False)

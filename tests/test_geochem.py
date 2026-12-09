@@ -473,9 +473,8 @@ def test_geochem_river_load():
     drainage network** as a conservative passive tracer, reusing the flow-
     accumulation matrix ``(I − Wᵀ) L = s``. Verified by rebuilding the flow matrix,
     injecting a known unit source and routing it directly: the load **accumulates
-    downstream** (max ≫ source), and it is **conserved** — by the flow operator's
-    column-sum identity ``Σ s == Σᵢ Lᵢ·(1 − outwᵢ)`` with ``(1 − outw) = (I − W)·1
-    = fMatiᵀ·1`` (using the *actual* matrix weights, incl. outlet/pit overrides).
+    downstream** (max ≫ source), and it is **conserved**: ``Σ s`` equals what
+    reaches the sea plus what closed lakes keep.
     """
     m = _gw_model("minimal_gw_river.yml")
     try:
@@ -492,18 +491,10 @@ def test_geochem_river_load():
         m._routeRiverSolute()
         # Accumulation: the routed load far exceeds the per-node unit source.
         assert m.riverSolute.max() > 1.0 + 1.0e-9, "no downstream accumulation"
-        # Exact conservation via the operator: Σ s == Σᵢ Lᵢ·(1 − outwᵢ). Build s
-        # afresh (global), and (1 − outw) = fMatiᵀ·1 with the real matrix weights.
-        s = m.hGlobal.duplicate()
-        m.soluteL.setArray(m.gwSoluteFluxSp[:, 0])
-        m.dm.localToGlobal(m.soluteL, s)
-        e = m.hGlobal.duplicate()
-        e.set(1.0)
-        y = m.hGlobal.duplicate()
-        m.fMati.multTranspose(e, y)           # y = (I − W)·1  = per-node (1 − outw)
-        lhs = e.dot(s)                        # Σ s  (total injected)
-        rhs = y.dot(m.riverSoluteG)           # Σᵢ Lᵢ·(1 − outwᵢ) == Σ s
-        s.destroy(); e.destroy(); y.destroy()
+        # Conservation: Σ s == delivered to the sea + kept by closed lakes.
+        owned = m.inIDs == 1
+        lhs = float(m.gwSoluteFluxSp[owned, 0].sum())
+        rhs = float(m.riverSoluteToOceanSp[0] + m.riverSoluteTrapped[0])
         assert np.isclose(lhs, rhs, rtol=1.0e-5), "river solute not conserved (%g vs %g)" % (lhs, rhs)
     finally:
         m.destroy()
@@ -516,8 +507,8 @@ def test_geochem_river_species_reactions_marine():
     reactions** (a first-order loss `river_decay = κ`), and **marine coupling**
     (delivered coastal flux → a per-species reservoir). Verified by injecting a
     unit source per species and routing: the per-species loads sum to the total;
-    each species satisfies the mass balance ``Σ s = (delivered + trapped) + lost``
-    where delivered+trapped = ``(fMatiᵀ·1)·L`` and lost = ``riverSoluteLost``
+    each species satisfies the mass balance ``Σ s = delivered + trapped + lost``
+    (``riverSoluteToOceanSp``, ``riverSoluteTrapped``, ``riverSoluteLost``)
     (= 0 for the conservative species, > 0 for the decaying one); and the marine
     reservoir grows by exactly ``riverSoluteToOceanSp · dt``.
     """
@@ -539,22 +530,18 @@ def test_geochem_river_species_reactions_marine():
         before = m.marineSolute.copy()
         m._routeRiverSolute()
 
-        e = m.hGlobal.duplicate(); e.set(1.0)
-        y = m.hGlobal.duplicate(); m.fMati.multTranspose(e, y)   # (I − W)·1
-        sg = m.hGlobal.duplicate(); Lg = m.hGlobal.duplicate()
+        owned = m.inIDs == 1
         for k in range(m.gwNspecies):
-            m.soluteL.setArray(m.gwSoluteFluxSp[:, k]); m.dm.localToGlobal(m.soluteL, sg)
-            m.soluteL.setArray(m.riverSoluteSp[:, k]); m.dm.localToGlobal(m.soluteL, Lg)
-            # Σ s == (delivered + trapped) + in-transit lost   (per species).
-            lhs = e.dot(sg)
-            rhs = y.dot(Lg) + float(m.riverSoluteLost[k])
+            # Σ s == delivered + trapped + in-transit lost   (per species).
+            lhs = float(m.gwSoluteFluxSp[owned, k].sum())
+            rhs = float(m.riverSoluteToOceanSp[k] + m.riverSoluteTrapped[k]
+                        + m.riverSoluteLost[k])
             assert np.isclose(lhs, rhs, rtol=1.0e-4), "species %d not conserved (%g vs %g)" % (k, lhs, rhs)
         # Conservative species loses nothing; the decaying one loses a real amount.
         assert m.riverSoluteLost[0] == 0.0
         assert m.riverSoluteLost[1] > 0.0
         # Marine reservoir grew by exactly the delivered coastal flux × dt.
         assert np.allclose(m.marineSolute - before, m.riverSoluteToOceanSp * m.dt)
-        sg.destroy(); Lg.destroy(); e.destroy(); y.destroy()
     finally:
         m.destroy()
 
@@ -651,5 +638,48 @@ def test_geochem_flat_seafloor(tmp_path, monkeypatch):
             diss, prec, exp = m.gwDissolved[k], m.gwPrecip[k], m.gwOceanFlux[k]
             assert diss > 0.0
             assert abs(diss - (prec + exp)) < 1.0e-6 * diss
+    finally:
+        m.destroy()
+
+
+def test_river_solute_passes_through_spilling_lake():
+    """
+    Protects: the river dissolved load crosses a lake that spills. A shallow
+    pit dug on a main river fills with the step's discharge and spills; the
+    solute reaching it must go on to the sea, as the water does. Until
+    2026-12-10 the solute was routed on ``fMati`` (the unfilled surface), where
+    every depression is a sink, so the pit kept everything that reached it (70 %
+    of the dissolved load of a 10 km global mesh stayed in lakes). Red without
+    the fix: the load delivered to the sea drops by what reaches the pit.
+    """
+    m = _gw_model("minimal_gw_river.yml")
+    try:
+        m.tEnd = m.tNow + m.dt
+        m.runProcesses()
+        m.flowAccumulation()
+        m.gwSoluteFluxSp[:] = 1.0
+        m._routeRiverSolute()
+        ocean0 = float(m.riverSoluteToOceanSp[0])
+
+        # Dig a 0.5 m pit at the largest-discharge land node whose neighbours
+        # are all well above sea level.
+        h = m.hLocal.getArray().copy()
+        FA = m.FAL.getArray().copy()
+        ngb = m.FVmesh_ngbID
+        hn = np.where(ngb >= 0, h[np.maximum(ngb, 0)], np.inf).min(axis=1)
+        cand = (m.inIDs == 1) & (m.pitIDs < 0) & (hn > m.sealevel + 10.0)
+        cand[m.idBorders] = False
+        i = np.where(cand)[0][np.argmax(FA[cand])]
+        h[i] = hn[i] - 0.5
+        m.hLocal.setArray(h)
+        m.dm.localToGlobal(m.hLocal, m.hGlobal)
+        m.flowAccumulation()
+        assert m.pitIDs[i] > -1 and m.waterFilled[i] > 0.4, "the pit did not fill"
+
+        m.gwSoluteFluxSp[:] = 1.0
+        m._routeRiverSolute()
+        assert m.riverSolute[i] > 10.0, "no solute reached the pit"
+        assert np.isclose(m.riverSoluteToOceanSp[0], ocean0, rtol=1.0e-6), \
+            "the spilling lake kept solute (%g vs %g to the sea)" % (m.riverSoluteToOceanSp[0], ocean0)
     finally:
         m.destroy()
