@@ -56,7 +56,11 @@ A degenerate-configuration guard zeroes the ice and returns immediately when
    may vary **in time** through a ``glaciers`` time series (mirroring the
    precipitation ``climate`` block). The mass-balance ramp is then evaluated
    per node with its local ELA / ice-cap altitude, so the same run can grow
-   tropical summit glaciers and polar ice sheets simultaneously. See the
+   tropical summit glaciers and polar ice sheets simultaneously. With a
+   per-vertex terminus the depression fill of the ice routing is anchored at
+   the lowest terminus of the map, and every cell at or below its own
+   terminus is an ice-free outlet. (Before 2026-12-10 a run with any of
+   these maps stopped at its first step.) See the
    :ref:`user guide <surfproc>` for the input syntax.
 
 Ice routing and discharge

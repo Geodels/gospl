@@ -188,6 +188,39 @@ def test_ice_mfd_diagnostic(minimal_ice_model):
     assert famax > 0.0
 
 
+def test_ice_geometry_maps_run(minimal_ice_model):
+    """
+    Protects: the glacial model runs with the glacier geometry given as maps
+    (`elaMesh`/`iceMesh`/`termMesh`, per-vertex arrays, as `hela: [file, key]`
+    makes them, even for a scalar `hterm`). `_iceFlowMFD` took
+    `max(iceT, sealevel)` and raised on an array until 2026-12-10, so any run
+    with an ice map failed at its first step. Maps holding the scalar values
+    reproduce the scalar run exactly; with a terminus map varying in space no
+    ice stands below a cell's own terminus.
+    """
+    from gospl.flow.iceplex import IceMesh
+    m = minimal_ice_model
+    m.tNow = m.tStart
+    m.elaMesh = m.iceMesh = m.termMesh = None
+    IceMesh.iceAccumulation(m)
+    H0 = m.iceHL.getArray().copy()
+    assert H0.max() > 1.0
+
+    n = m.lpoints
+    m.elaMesh = np.full(n, 2000.0)
+    m.iceMesh = np.full(n, 3000.0)
+    m.termMesh = np.full(n, 1500.0)
+    IceMesh.iceAccumulation(m)
+    assert np.array_equal(m.iceHL.getArray(), H0)
+
+    z = m.hLocal.getArray()
+    m.termMesh = np.where(m.lcoords[:, 0] > np.median(m.lcoords[:, 0]), 2200.0, 1500.0)
+    IceMesh.iceAccumulation(m)
+    H = m.iceHL.getArray()
+    assert np.isfinite(H).all() and (H >= 0.0).all()
+    assert not (H[z < m.termMesh] > 0.0).any()
+
+
 def test_ice_mfd_dual_strata_till(minimal_ice_dual_model):
     """
     Protects: the diagnostic ('mfd') glacial driver end-to-end with dual

@@ -145,7 +145,7 @@ class IceMesh(object):
             mdot = np.where(mdot > 0.0, acc, mdot)
         return zbed, mdot
 
-    def _matrixIceFlow(self, dir_ice=1, terminus=None):
+    def _matrixIceFlow(self, dir_ice=1, terminus=None, termNode=None):
         """
         Build the multiple-flow-direction (MFD) routing matrix for ice on the
         bed surface — used by the diagnostic glacial driver to accumulate the
@@ -201,7 +201,10 @@ class IceMesh(object):
 
         # Absorbing outlet: ice-free melt-out region (bed at/below the terminus,
         # matching the downstream `fa[zbed < terminus] = 0` mask) + the borders.
-        sinks = bed <= terminus
+        # With a per-vertex terminus (`termNode`) the fill above is anchored at
+        # its global minimum and every cell at or below its own terminus is a
+        # sink: more absorbing rows keep (I - W^T) well posed.
+        sinks = bed <= (terminus if termNode is None else termNode)
         if self.flatModel:
             sinks[self.idBorders] = True
         sink_ids = np.where(sinks)[0]
@@ -249,7 +252,21 @@ class IceMesh(object):
         No stiffness, no CFL — one routing solve per step.
         """
         zbed, mdot = self._iceMassBalance(elaH, iceH)
-        terminus = max(iceT, self.sealevel)
+        # Terminus floor: a scalar, or a per-vertex array when the glacier
+        # geometry comes from maps (`termMesh`, an array even for a scalar
+        # `hterm` then). The routing fill needs one anchor level, the global
+        # minimum of the floor (a collective reached by every rank: `spatial`
+        # is a configuration flag); the per-vertex floor masks the melt-out
+        # cells. Until 2026-12-10 `max(array, sealevel)` raised here, so a
+        # run with any ice map failed at its first step.
+        terminus = np.maximum(iceT, self.sealevel)
+        if np.ndim(terminus):
+            lmin = float(terminus.min()) if terminus.size else np.inf
+            level = COMM.allreduce(lmin, op=MPI.MIN)
+            self._matrixIceFlow(self.iceDir, level, terminus)
+        else:
+            terminus = float(terminus)
+            self._matrixIceFlow(self.iceDir, terminus)
 
         # (2) Route the NET mass balance into a discharge. The source is a volume
         # rate (m^3/yr) = net balance x cell area: accumulation above the ELA
@@ -259,7 +276,6 @@ class IceMesh(object):
         # is the toe of the glacier, emerging from the mass balance rather than a hard
         # cut-off. `melt` (in _iceMassBalance) scales the ablation, so it directly
         # controls how far/thick the tongue reaches.
-        self._matrixIceFlow(self.iceDir, terminus)
         # Net-balance source for the discharge: accumulation minus the
         # `melt`-scaled ablation. `melt` (ice_meltfac) controls ONLY how much
         # the below-ELA ablation eats the routed discharge -> glacier extent:
