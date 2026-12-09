@@ -554,6 +554,15 @@
     "resolution": "Integrated over time, so independent of dt.",
     "sign": "",
     "file": "restart"
+   },
+   {
+    "name": "restart (HDF5 group)",
+    "unit": "various",
+    "meaning": "State carried from one step to the next that the viewing fields do not hold exactly, written in double precision with the input-mesh index of each row (locIDs) so a restart can use another number of ranks: the composition of the last routed sediment (fineFrac, depoFineFrac, litShare, provFrac, depoProvFrac, _lastDepoProvFrac); the raw ice thickness iceHL and, with flexure, iceFlex (the ice already loaded on the plate, updated at each flexure solve; taken as iceHL from older outputs); volcLoad; the groundwater state (gwZlast, wtDepth, gwLakeFlux, gwLakeInflow, rechargeL, baseflowL); the geochemistry state and budgets (gwSolute, gwSourcePool, gwCrustBySpecies, gwCrustType, gwCrustProv, gwCrustSource, gwDissolved, gwPrecip, gwOceanFlux) and, with river_load, riverSoluteToOcean, riverSoluteToOceanSp, riverSoluteLost and riverSoluteTrapped (the river solute of the last step trapped in closed lakes, per species). Each only with its block.",
+    "range": "As the corresponding model fields.",
+    "resolution": "",
+    "sign": "",
+    "file": "restart"
    }
   ]
  },

@@ -214,10 +214,20 @@ Ice loading and flexure
 -----------------------
 
 When ``flexure`` is enabled, the diagnostic ice thickness is used as the ice load
-in the flexural-isostasy computation: the change in ice thickness between steps is
-converted to an equivalent load (scaled by :math:`\rho_i / \rho_c`) and applied
-through the existing flexure path, so a growing ice sheet drives isostatic
-subsidence and deglaciation drives rebound.
+in the flexural-isostasy computation: the change in ice thickness since the last
+flexure solve is converted to an equivalent load (scaled by :math:`\rho_i / \rho_c`)
+and applied through the existing flexure path, so a growing ice sheet drives
+isostatic subsidence and deglaciation drives rebound.
+
+goSPL keeps the ice already loaded on the plate (``iceFlex``) and updates it only
+when the flexure is solved, so with ``flexure: interval`` > 1 the load is the change
+over the whole interval, and ice that disappears is unloaded (rebound). The ice
+present at the start of a run is taken as already compensated (not loaded): the
+initial topography is assumed in isostatic balance with it. The loaded ice is part of
+the restart state. Before 2026-12-10 the reference was reset every step, so with an
+interval > 1 only the last step's change of the interval was loaded, and a cell
+whose ice vanished kept its depression: runs with ice, flexure and an interval of 1
+are unchanged.
 
 Coupling to the river system (flow and sediment)
 ------------------------------------------------

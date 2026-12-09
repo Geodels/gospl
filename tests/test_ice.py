@@ -775,3 +775,47 @@ def test_ice_discharge_tail_floored(minimal_ice_model):
     tail = (fa > 0.0) & (fa < ICE_DISCHARGE_REL_FLOOR * qmax)
     assert MPI.COMM_WORLD.allreduce(int(tail.sum()), op=MPI.SUM) == 0
     assert np.all(H[fa <= 0.0] == 0.0)
+
+
+@pytest.mark.slow
+def test_ice_load_accumulates_over_flexure_interval(minimal_ice_flex_model):
+    """
+    Protects: the ice load of the flexure is the ice change since the last
+    flexure SOLVE, not since the last step (`applyFlexure` sets
+    ``iceFlex = iceHL`` after loading; fixed 2026-12-10). With `flexure:
+    interval` > 1 the ice was snapshotted at every `iceAccumulation`, so only
+    the last step of an interval loaded the plate. Two ice updates without a
+    flexure solve in between, the first one followed by a change of the ice
+    (as a later step's ice would be): the load must be the final ice minus
+    the ice of the last solve (zero here), not the change of the last step.
+    Red without the fix: the load is minus that change.
+    """
+    from gospl.flow.iceplex import IceMesh
+    from gospl.tools.addprocess import GridProcess
+
+    m = minimal_ice_flex_model
+    m.tNow = m.tStart + m.dt                       # not the seeding first step
+    m.iceFlex.set(0.0)
+    m.hLocal.copy(result=m.hOldFlex)               # no erosion load
+    IceMesh.iceAccumulation(m)
+    X = m.iceHL.getArray().copy()
+    assert X.max() > 1.0, "fixture builds no ice"
+    m.iceHL.setArray(X + 50.0 * (X > 0))           # the ice of an earlier step
+    IceMesh.iceAccumulation(m)                     # this step's ice: X again
+
+    captured = {}
+
+    class _Stop(Exception):
+        pass
+
+    def grab(local):
+        captured["dZ"] = np.asarray(local).copy()
+        raise _Stop()
+
+    m._gatherGlobalOnRoot = grab
+    with pytest.raises(_Stop):
+        GridProcess.applyFlexure(m)
+    want = X * 910.0 / m.flex_rhos
+    assert np.allclose(captured["dZ"], want, atol=1.0e-9), \
+        "ice load is not the change since the last flexure solve"
+    assert np.allclose(m.iceFlex.getArray(), X), "iceFlex not updated by the solve"

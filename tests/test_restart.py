@@ -284,7 +284,7 @@ def test_checkpoint_restart_with_flexure(tmp_path, monkeypatch, interval):
 # 0.8 m off after one step.
 _MODULE_FIELDS = ["hLocal", "cumEDLocal", "Lsoil", "headL", "duriHL", "iceHL", "gwSolute",
                   "gwSourcePool", "gwCrustBySpecies", "gwCrustType", "stratH", "stratHf", "stratP",
-                  "marineSolute", "wtDepth", "gwZlast"]
+                  "marineSolute", "wtDepth", "gwZlast", "iceFlex", "hOldFlex"]
 
 
 def _module_snap(m):
@@ -301,7 +301,7 @@ def _module_snap(m):
 @pytest.mark.parametrize("fixture", ["minimal_gw.yml", "minimal_gw_combo.yml",
                                      "minimal_gw_geochem_prov.yml",
                                      "minimal_gw_river2.yml", "minimal_ice.yml",
-                                     "minimal_ice_flex.yml"])
+                                     "minimal_ice_flex.yml", "minimal_ice_flex.yml:3"])
 def test_checkpoint_restart_module_state(tmp_path, monkeypatch, fixture):
     """Groundwater (water table, duricrust, recharge/baseflow), Level-B
     geochemistry (solutes, pools, crusts, provenance of the crust, river and
@@ -311,16 +311,22 @@ def test_checkpoint_restart_module_state(tmp_path, monkeypatch, fixture):
     `minimal_gw_combo`, 6 mm of fine sediment off after one step before):
     checkpointed after two steps, the restarted model has the continuous
     run's state exactly, and both agree to round-off over the next two
-    steps."""
+    steps. ``minimal_ice_flex.yml:3`` solves the flexure every 3 steps, so
+    the checkpoint falls inside an interval (the ice loaded on the plate,
+    ``iceFlex``, then differs from the current ice)."""
     from gospl.model import Model
 
     monkeypatch.chdir(tmp_path)
+    fixture, _, interval = fixture.partition(":")
     src = FIXTURES_DIR / fixture
     if not src.exists():
         pytest.skip("%s not present" % fixture)
     for f in FIXTURES_DIR.glob("*.npz"):
         os.symlink(f, tmp_path / f.name)
-    (tmp_path / fixture).write_text(re.sub(r"dir: *'[^']*'", "dir: 'out'", src.read_text()))
+    text = re.sub(r"dir: *'[^']*'", "dir: 'out'", src.read_text())
+    if interval:
+        text = text.replace("flexure:\n", "flexure:\n    interval: %s\n" % interval, 1)
+    (tmp_path / fixture).write_text(text)
     a = Model(fixture, verbose=False, showlog=False)
     b = None
     try:

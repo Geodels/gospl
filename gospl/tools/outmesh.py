@@ -1102,7 +1102,9 @@ class WriteMesh(object):
           (provenance); the transport-limited river deposit of the next
           step's erosion is recorded with them (``G > 0``);
         - ice: the raw thickness ``iceHL`` (``iceH`` is written floored and
-          with 1 m on the sea, for viewing);
+          with 1 m on the sea, for viewing) and, with flexure, the ice already
+          loaded on the plate ``iceFlex`` (an older output without it: taken
+          as ``iceHL``, the state of a flexure solved every step);
         - flexure: the volcanic load of the current flexure interval
           ``volcLoad`` (volcanic events);
         - groundwater: the surface of the last groundwater update
@@ -1129,6 +1131,8 @@ class WriteMesh(object):
                     ("_lastDepoProvFrac", "array")]
         if getattr(self, "iceOn", False):
             out.append(("iceHL", "vec"))
+            if getattr(self, "flexOn", False):
+                out.append(("iceFlex", "vec"))
         if getattr(self, "volcLoad", None) is not None:
             out.append(("volcLoad", "array"))
         if getattr(self, "gwOn", False):
@@ -1143,7 +1147,8 @@ class WriteMesh(object):
                     out += [("gwCrustProv", "array"), ("gwCrustSource", "array")]
                 if getattr(self, "gwRiverLoad", False):
                     out += [("riverSoluteToOcean", "scalar"),
-                            ("riverSoluteToOceanSp", "array"), ("riverSoluteLost", "array")]
+                            ("riverSoluteToOceanSp", "array"), ("riverSoluteLost", "array"),
+                            ("riverSoluteTrapped", "array")]
         return [(n, k) for n, k in out if getattr(self, n, None) is not None]
 
     def _writeCarriedState(self, f):
@@ -1167,6 +1172,8 @@ class WriteMesh(object):
         if "restart" not in hf:
             return
         g = hf["restart"]
+        if "iceFlex" not in g and "iceHL" in g and getattr(self, "iceFlex", None) is not None:
+            self.iceFlex.setArray(np.asarray(g["iceHL"][()], dtype=np.float64))
         for name, kind in self._carriedState():
             if name not in g:
                 continue

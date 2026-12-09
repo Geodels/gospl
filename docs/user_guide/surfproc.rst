@@ -312,7 +312,11 @@ Ice sheets and glacial erosion
 
         When flexural isostasy is enabled, the diagnostic ice thickness is
         automatically used as the ice load contribution to the isostatic
-        computation — no extra parameters are needed.
+        computation, with no extra parameters. Each flexure solve loads the
+        change of ice since the previous solve (over the whole ``interval``
+        when the flexure is solved every few steps), so melting ice unloads
+        the plate; the ice present at the start of the run is taken as already
+        compensated (not loaded), and the loaded ice is kept across a restart.
 
         .. tip::
 

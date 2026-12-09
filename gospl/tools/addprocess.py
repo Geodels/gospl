@@ -688,6 +688,9 @@ class GridProcess(object):
         if self.iceOn:
             dIce = self.iceHL.getArray() - self.iceFlex.getArray()
             local_dZ += dIce * 910.0 / self.flex_rhos  # 910 kg/m3 ice density
+            # this ice is now on the plate: the next solve loads the change
+            # since now (a flexure interval of several steps loads them all)
+            self.iceHL.copy(result=self.iceFlex)
 
         # Volcanic material emplaced since the last flexure solve, as an
         # equivalent thickness of `rhoc` material (`Tectonics._volcanicStep`):

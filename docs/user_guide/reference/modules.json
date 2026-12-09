@@ -690,7 +690,7 @@
    "label": "River dissolved load",
    "block": "groundwater: geochem: river_load: True",
    "page": "user_guide/groundwater",
-   "summary": "Routes the exported solutes down the river network to the coast.",
+   "summary": "Routes the exported solutes down the river network to the coast, through the lakes that spill; closed lakes trap them.",
    "group": "Soil and groundwater",
    "requires": [
     {
@@ -736,15 +736,15 @@
    "recommends": [
     {
      "id": "flexure_flat",
-     "why": "The ice load is added to the flexural load when flexure is on (addprocess.py:644-646, iceplex.py:81)."
+     "why": "The ice load (change of ice since the last flexure solve, so over a whole flexure interval) is added to the flexural load when flexure is on (addprocess.py:688-693, iceplex.py:90)."
     },
     {
      "id": "flexure_global",
-     "why": "Same for global flexure (addprocess.py:644-646)."
+     "why": "Same for global flexure (addprocess.py:688-693)."
     },
     {
      "id": "strata",
-     "why": "Till is recorded in the stratigraphy when it is on (iceplex.py:530)."
+     "why": "Till is recorded in the stratigraphy when it is on (iceplex.py:532-537)."
     }
    ],
    "mesh": "both"

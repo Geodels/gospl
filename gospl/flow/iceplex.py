@@ -81,7 +81,14 @@ class IceMesh(object):
             # discharge is not lost downstream. Distinct from iceMeltL.
             self.iceMeltRiverL = self.hLocal.duplicate()
             if self.flexOn:
+                # Ice thickness already loaded on the plate: the flexure loads
+                # iceHL - iceFlex and then sets iceFlex = iceHL
+                # (`applyFlexure`), so a flexure interval of several steps
+                # loads every step's change (until 2026-12-10 it was reset to
+                # the previous step's ice at every step, so only the last
+                # step of an interval loaded). Carried by restarts.
                 self.iceFlex = self.hLocal.duplicate()
+                self.iceFlex.set(0.0)
             # Basal sliding speed (m/yr); the driver for the velocity-based
             # glacial abrasion law. Registered in destroy_DMPlex.
             self.iceUbL = self.hLocal.duplicate()
@@ -339,11 +346,6 @@ class IceMesh(object):
 
         ti = process_time()
 
-        # Snapshot the current ice load for flexure (applyFlexure loads the
-        # increment iceHL - iceFlex), taken BEFORE the thickness is updated.
-        if self.flexOn:
-            self.iceHL.copy(result=self.iceFlex)
-
         # Resolve the glacier-geometry altitudes: per-vertex map where supplied
         # (spatial ELA for global tropical-vs-polar runs), otherwise the uniform
         # time-varying scalar. `spatial` flags that any field is a map.
@@ -370,8 +372,6 @@ class IceMesh(object):
                 self.iceMeltRiverL.set(0.)
                 self.iceFAL.set(0.)
                 self.iceFAG.set(0.)
-                if self.flexOn:
-                    self.iceFlex.set(0.)
                 if MPIrank == 0 and self.verbose:
                     why = ("max elevation %.0f m below ELA %.0f m" % (max_elev, elaH)
                            if max_elev < elaH

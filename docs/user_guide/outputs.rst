@@ -272,6 +272,8 @@ routed sediment, which the next step's transport-limited river deposit
 lithology, ``litShare`` with several lithologies, ``provFrac``,
 ``depoProvFrac`` and ``_lastDepoProvFrac`` with provenance); ``iceHL`` (the ice thickness
 as computed; ``iceH`` is floored and set to 1 m on the sea for viewing);
+``iceFlex`` (with ice and flexure: the ice thickness already loaded on the
+plate, updated at each flexure solve);
 ``volcLoad`` (with flexure and ``volcanic`` tectonic events: the volcanic load
 emplaced since the last flexure solve, m of ``rhoc`` material);
 with groundwater ``gwZlast`` (surface at the last groundwater update),
@@ -282,7 +284,8 @@ step's runoff source with ``conserve_baseflow``); with the geochemistry
 pool), ``gwCrustBySpecies`` and ``gwCrustType`` (crust per tracer and its
 type), ``gwCrustProv`` and ``gwCrustSource`` (with provenance), the budgets
 ``gwDissolved``, ``gwPrecip`` and ``gwOceanFlux``, and with the river load
-``riverSoluteToOcean``, ``riverSoluteToOceanSp`` and ``riverSoluteLost``.
+``riverSoluteToOcean``, ``riverSoluteToOceanSp``, ``riverSoluteLost`` and
+``riverSoluteTrapped``.
 The group also records ``locIDs`` (the input-mesh index of each row of the
 file) and ``owned`` (1 for the rows the processor owns), with which a restart
 reads the files on another number of processors. Outputs written before have

@@ -143,7 +143,8 @@ the same number; it is done once, at the restart.
 What a restart reproduces (``tests/test_restart.py``): the state at the
 restart time exactly, for the modules tested: stratigraphy and dual
 lithology, carbonates and pelagic rain, karst, provenance, soil, groundwater
-and its geochemistry (river and marine solutes included), the glacial model,
+and its geochemistry (river and marine solutes included), the glacial model
+(with its ice load, also within a flexure interval),
 flexure (also within a flexure interval), orography, horizontal motion with
 every scheme, closed and cyclic boundaries. Gravity currents, waves and
 coastal erosion have no restart test yet. The steps after
