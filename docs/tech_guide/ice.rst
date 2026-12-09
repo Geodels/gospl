@@ -138,7 +138,9 @@ rate
 
    E_g = K_g\,|u_b|^{\,l}
 
-(``Kg`` and ``l`` in the ``abrasion`` block). The abrasion is masked to
+(``Kg`` and ``l`` in the ``abrasion`` block; since 2026-12-10 ``Kg`` may be a
+per-vertex map, so cold-based ice, frozen to its bed, can abrade less than
+temperate ice at the same sliding speed). The abrasion is masked to
 subaerial, ice-covered cells (no marine abrasion; :math:`u_b` is already zero
 where there is no ice).
 

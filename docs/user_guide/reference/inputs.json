@@ -748,7 +748,7 @@
     "key": "Kg",
     "unit": "m^(1-l) yr^(l-1) (dimensionless for l = 1)",
     "default": "0.0 (off)",
-    "meaning": "Vertical abrasion coefficient.",
+    "meaning": "Vertical abrasion coefficient: a number, or a per-vertex map ['file', 'key'] (values >= 0, e.g. lower under cold-based ice-sheet interiors).",
     "range": "1e-5 to 1e-4 with l = 1 (Humphrey and Raymond 1994 about 1e-4; example 3e-5)",
     "resolution": "Stability: the abrasion per step Kg |u_b|^l dt must stay small against the relief (Kg = 3e-5 stable, 1e-4 unstable with dt = 5 kyr in the example); reduce Kg with longer dt.",
     "notes": "Unit inferred (E in m/yr, u_b in m/yr): dimensionless for l = 1."

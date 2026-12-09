@@ -71,6 +71,19 @@ class IceMesh(object):
         """
 
         if self.iceOn:
+            # Abrasion coefficient as a map (`abrasion: Kg: [file, key]`): the
+            # local slice; abrasion is on when the map has any positive value
+            # (`_iceKgMax`, from the whole map, so the same on every rank: it
+            # gates collectives).
+            self._iceKgMax = None
+            if getattr(self, "ice_KgMap", None) is not None:
+                kg = self._loadIceMap(self.ice_KgMap, "ice abrasion Kg")
+                if not np.isfinite(kg).all() or (kg < 0.0).any():
+                    raise ValueError("ice abrasion Kg map %s: values must be finite and >= 0"
+                                     % str(self.ice_KgMap))
+                self._iceKgMax = float(kg.max())
+                self.ice_Kg = kg[self.locIDs].copy()
+                del kg
             # Diagnostic ice thickness (Bahr width-area scaling of the discharge).
             self.iceHL = self.hLocal.duplicate()
             # Precip-scaled ablation pattern used as the till melt-out / moraine
@@ -144,6 +157,18 @@ class IceMesh(object):
                 acc = np.minimum(acc, self.ice_accum_max)
             mdot = np.where(mdot > 0.0, acc, mdot)
         return zbed, mdot
+
+    def _iceKgActive(self):
+        """
+        True when glacial abrasion is on: a positive scalar ``Kg``, or a
+        ``Kg`` map with a positive value somewhere (``_iceKgMax``, from the
+        whole map, the same on every rank, so it may gate collectives).
+        """
+        kg = self.ice_Kg
+        if isinstance(kg, np.ndarray):
+            m = getattr(self, "_iceKgMax", None)
+            return bool(m > 0.0) if m is not None else True
+        return kg > 0.0
 
     def _matrixIceFlow(self, dir_ice=1, terminus=None, termNode=None):
         """
@@ -504,7 +529,7 @@ class IceMesh(object):
         unchanged.
         """
         if not (self.iceOn and self.ice_till_on) or (
-            self.ice_Kg <= 0.0 and self.ice_Kl <= 0.0
+            not self._iceKgActive() and self.ice_Kl <= 0.0
         ):
             return
 

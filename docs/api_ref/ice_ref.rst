@@ -25,6 +25,7 @@ Class IceMesh
    .. autosummary::
 
       ~IceMesh._iceMassBalance
+      ~IceMesh._iceKgActive
       ~IceMesh._matrixIceFlow
       ~IceMesh._iceFlowMFD
       ~IceMesh._glacialLateralErosion
@@ -43,6 +44,7 @@ Private functions
 ---------------------
 
 .. automethod:: flow.iceplex.IceMesh._iceMassBalance
+.. automethod:: flow.iceplex.IceMesh._iceKgActive
 .. automethod:: flow.iceplex.IceMesh._matrixIceFlow
 .. automethod:: flow.iceplex.IceMesh._iceFlowMFD
 .. automethod:: flow.iceplex.IceMesh._glacialLateralErosion

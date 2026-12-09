@@ -221,6 +221,51 @@ def test_ice_geometry_maps_run(minimal_ice_model):
     assert not (H[z < m.termMesh] > 0.0).any()
 
 
+def test_ice_abrasion_kg_map(tmp_path, monkeypatch):
+    """
+    Protects: `ice: abrasion: Kg: [file, key]` (2026-12-10). The map is read
+    at init, cut to the local nodes, and multiplies the sliding speed per
+    node: a map holding the scalar value gives the scalar run's abrasion
+    bitwise, zero in the map gives zero abrasion there, and a map that is zero
+    everywhere switches the abrasion off on every rank (`_iceKgActive`, from
+    the whole map). A negative value is rejected.
+    """
+    import re
+    from conftest import FIXTURES_DIR
+    from gospl.model import Model
+    from gospl.flow.iceplex import IceMesh
+
+    monkeypatch.chdir(tmp_path)
+    for f in FIXTURES_DIR.glob("*.npz"):
+        os.symlink(f, tmp_path / f.name)
+    nmesh = np.load(tmp_path / "mesh.npz")["v"].shape[0]
+    text = re.sub(r"dir: *'[^']*'", "dir: 'out'", (FIXTURES_DIR / "minimal_ice_till.yml").read_text())
+
+    def run(kg_text, values=None):
+        if values is not None:
+            np.savez(tmp_path / "kgmap.npz", kg=values)
+        (tmp_path / "ice.yml").write_text(text.replace("Kg: 1.0e-4", kg_text))
+        m = Model("ice.yml", verbose=False, showlog=False)
+        try:
+            m.tNow = m.tStart
+            IceMesh.iceAccumulation(m)
+            return m.locIDs.copy(), m.iceAbrL.getArray().copy(), m._iceKgActive()
+        finally:
+            m.destroy()
+
+    ids, a0, on0 = run("Kg: 1.0e-4")
+    assert on0 and a0.max() > 0.0
+    _, a1, on1 = run("Kg: ['kgmap', 'kg']", np.full(nmesh, 1.0e-4))
+    assert on1 and np.array_equal(a1, a0)
+    half = np.where(np.arange(nmesh) % 2 == 0, 1.0e-4, 0.0)
+    _, a2, _ = run("Kg: ['kgmap', 'kg']", half)
+    assert np.array_equal(a2, np.where(half[ids] > 0.0, a0, 0.0))
+    _, _, on3 = run("Kg: ['kgmap', 'kg']", np.zeros(nmesh))
+    assert not on3
+    with pytest.raises(ValueError):
+        run("Kg: ['kgmap', 'kg']", np.full(nmesh, -1.0e-4))
+
+
 def test_ice_mfd_dual_strata_till(minimal_ice_dual_model):
     """
     Protects: the diagnostic ('mfd') glacial driver end-to-end with dual

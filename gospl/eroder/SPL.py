@@ -612,7 +612,7 @@ class SPL(object):
         # moraine in the ablation zone) by iceplex.glacialTill instead of
         # straight into the fluvial sediment system — mutually exclusive here.
         if not self.iceOn or self.ice_till_on or (
-            self.ice_Kg <= 0.0 and self.ice_Kl <= 0.0
+            not self._iceKgActive() and self.ice_Kl <= 0.0
         ):
             return
         ub = self.iceUbL.getArray()

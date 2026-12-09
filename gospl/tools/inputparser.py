@@ -2877,7 +2877,16 @@ class ReadYaml(object):
             self.ice_accum_max = None if am is None else float(am)
 
             abrDict = iceDict.get("abrasion", {})
-            self.ice_Kg = abrDict.get("Kg", 0.0)             # abrasion coeff (0 = off)
+            # Abrasion coefficient (0 = off): a scalar, or a per-vertex map
+            # `[file, key]` (e.g. lower under cold-based ice-sheet interiors),
+            # loaded and cut to the local nodes in IceMesh.__init__.
+            kg = abrDict.get("Kg", 0.0)
+            self.ice_KgMap = None
+            if isinstance(kg, (list, tuple)):
+                self.ice_KgMap = list(kg)
+                self._checkMap(self.ice_KgMap, "ice abrasion Kg")
+                kg = 0.0
+            self.ice_Kg = kg
             self.ice_abr_l = abrDict.get("l", 1.0)           # sliding-velocity exponent
             # Lateral (valley-wall) glacial erosion — widens glaciated valleys
             # toward a U-profile. Off by default (Kl = 0). `lat_l` defaults to the
@@ -2934,6 +2943,7 @@ class ReadYaml(object):
             self.ice_accum_factor = 1.0
             self.ice_accum_max = None
             self.ice_Kg = 0.0
+            self.ice_KgMap = None
             self.ice_abr_l = 1.0
             self.ice_Kl = 0.0
             self.ice_lat_l = 1.0

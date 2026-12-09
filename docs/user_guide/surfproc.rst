@@ -281,7 +281,7 @@ Ice sheets and glacial erosion
         The ``abrasion`` sub-block enables velocity-based glacial erosion
         :math:`E_g = K_g\,|u_b|^{l}` (off by default, ``Kg: 0``):
 
-        i. ``Kg`` is the (vertical) abrasion coefficient (default ``0.0`` — set it to enable glacial erosion),
+        i. ``Kg`` is the (vertical) abrasion coefficient (default ``0.0``, set it to enable glacial erosion). It is a number or a per-vertex map ``['file', 'key']`` (npz, values >= 0; e.g. a lower ``Kg`` where the ice is frozen to its bed, as under the cold interiors of the ice sheets, and the temperate value elsewhere); abrasion is on when the map is positive somewhere,
         j. ``l`` is the basal-sliding-velocity exponent (default ``1.0``),
         k. ``Kl`` is the **lateral** (valley-wall) erosion coefficient (default ``0.0`` = off). Vertical abrasion only deepens the trough; ``Kl > 0`` adds erosion of the *walls* flanking fast ice — each wall cell (little ice of its own) is abraded at ``Kl·u_b,neighbour^{lat\_l}``, tapered by how much of the wall is in contact with the neighbouring ice column — which **widens glaciated valleys toward a U-profile**. The eroded wall rock joins the same conserved till → moraine budget. ``lat_l`` (default = ``l``) is its velocity exponent.
 
