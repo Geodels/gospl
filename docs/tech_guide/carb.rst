@@ -78,7 +78,21 @@ The shares are the composition of what arrived, inside its group:
   each cell's fine and coarse volumes, and the routed mix is balanced by
   iterative proportional fitting so that each cell keeps its group volume and
   each lithology deposits its share of the group input (what leaves through
-  open edges carries the same mix);
+  open edges carries the same mix).
+
+  *Known limitation (December 2026).* The fine volume of each cell follows
+  the water depth over the whole domain (``_marineFineFraction``), not the
+  fine sediment the cell receives. Shallow platforms therefore keep little of
+  the carbonate mud they make, and the balancing places the rest wherever the
+  depth rule leaves fine room, which is mostly in deep basins fed by rivers:
+  on the 10 km Earth mesh about 90 % of the carbonate mud goes away from where
+  it was carried, and deep sinks far from any platform hold 5 to 30 %
+  ``carb_mud`` (Hokitika 7 %, Middle America trench 34 %, Sepik 18 % in one
+  step). The volumes per lithology are right; their places are not. Spreading
+  the excess over the surrounding sea before the balancing (50 to 400 km)
+  was tried and changed these shares by a few percent at a third of the step
+  cost: there is little fine room near platforms to fill. The fix is a fine
+  fraction that follows the carried composition (``docs/DESIGN_MARINE_FINE_FRACTION.md``);
 - *gravity currents*: each lithology rides its group's route;
 - *hillslope creep and channel supply*: the donors' eroded lithologies,
   weighted by their creep flux into the cell and their group volume.
