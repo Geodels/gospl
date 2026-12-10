@@ -383,6 +383,38 @@
    "mesh": "both"
   },
   {
+   "id": "fine_carried",
+   "label": "Marine fine fraction from the carried lithologies",
+   "block": "strata: fine_fraction: carried",
+   "page": "user_guide/carbonates",
+   "summary": "Each fine lithology settles where the marine routing carried it, biased to deep water by depth^depth_bias, instead of the fine part of every deposit following the water depth alone: platform lime mud stays near the platforms.",
+   "group": "Stratigraphy",
+   "requires": [
+    {
+     "id": "dual",
+     "why": "The key is read at the end of _readLithologies, after the dual-lithology test (inputparser.py:1881, 1937); without dual lithology it is ignored.",
+     "enforced": "silently off"
+    }
+   ],
+   "requires_any": [
+    {
+     "id": "carbonate",
+     "why": "fine_fraction: carried needs several lithologies, else it raises (inputparser.py:1962): the carbonate block adds carb_mud ..."
+    },
+    {
+     "id": "pelagic",
+     "why": "... a pelagic event adds carb_mud ..."
+    },
+    {
+     "id": "lithologies",
+     "why": "... or strata: lithologies entries."
+    }
+   ],
+   "excludes": [],
+   "recommends": [],
+   "mesh": "both"
+  },
+  {
    "id": "provenance",
    "label": "Provenance tracers",
    "block": "provenance:",
@@ -478,6 +510,10 @@
     {
      "id": "gravity",
      "why": "Carbonate on the slope can fail and be carried by the gravity currents (docs marine.rst)."
+    },
+    {
+     "id": "fine_carried",
+     "why": "With the default depth rule most platform carb_mud is placed in deep basins fed by rivers (tech_guide/carb.rst, known limitation); fine_fraction: carried keeps it near where it was carried."
     }
    ],
    "mesh": "both"
@@ -511,6 +547,10 @@
     {
      "id": "sst",
      "why": "An event `temperature` table raises without an sst: block (inputparser.py:2304)."
+    },
+    {
+     "id": "fine_carried",
+     "why": "With the default depth rule most platform carb_mud is placed in deep basins fed by rivers (tech_guide/carb.rst, known limitation); fine_fraction: carried keeps it near where it was carried."
     }
    ],
    "mesh": "both"

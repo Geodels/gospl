@@ -313,3 +313,61 @@ def test_model_code_uses_the_gospl_communicator():
             if any(re.search(p, code) for p in pats):
                 bad.append("%s:%d: %s" % (f.relative_to(root.parent), k, line.strip()))
     assert not bad, "use `from gospl import COMM, PCOMM`:\n" + "\n".join(bad)
+
+
+def test_messages_printed_once():
+    """
+    Protects: a message is printed once, not once per rank. Every rank parses
+    the input and runs the model, so a bare ``print`` appeared 96 times on
+    96 ranks (the stratal-interval notice, 2026-12-10). Each ``print`` in the
+    model must be under a rank-0 test, in a function that returns early off
+    rank 0, or go through ``inputparser._say``. Exempt: the post-processing
+    tools (``gospl/analyse``), the stand-alone ELA script, per-rank
+    diagnostics that name their rank, and the rank-0-only global flexure
+    (``_buildDHGrid``, ``_cmptFlexGlobal``, called under ``MPIrank == 0``).
+    """
+    import ast
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1] / "gospl"
+    rank0_funcs = {"_buildDHGrid", "_cmptFlexGlobal"}
+
+    def rank0_test(t):
+        src = ast.unparse(t).lower()
+        return "rank" in src and "== 0" in src
+
+    def early_return(fn, line):
+        for st in ast.walk(fn):
+            if isinstance(st, ast.If) and st.lineno < line:
+                src = ast.unparse(st.test).lower()
+                if "rank" in src and ("!= 0" in src) and any(
+                        isinstance(b, ast.Return) for b in st.body):
+                    return True
+        return False
+
+    bad = []
+    for f in sorted(root.rglob("*.py")):
+        if "analyse" in f.parts or f.name == "ela_from_temperature.py":
+            continue
+        tree = ast.parse(f.read_text())
+
+        def visit(node, ifs, fns):
+            for field, val in ast.iter_fields(node):
+                for ch in (val if isinstance(val, list) else [val]):
+                    if not isinstance(ch, ast.AST):
+                        continue
+                    i2 = ifs + [node] if isinstance(node, ast.If) and field == "body" else ifs
+                    f2 = fns + [ch] if isinstance(ch, (ast.FunctionDef, ast.AsyncFunctionDef)) else fns
+                    if isinstance(ch, ast.Call) and getattr(ch.func, "id", None) == "print":
+                        text = ast.unparse(ch)
+                        ok = (any(rank0_test(n.test) for n in i2)
+                              or any(early_return(fn, ch.lineno) for fn in fns)
+                              or any(fn.name in rank0_funcs | {"_say"} for fn in fns)
+                              or "on rank %d" in text or "readthedocs" in text)
+                        if not ok:
+                            bad.append("%s:%d" % (f.relative_to(root.parent), ch.lineno))
+                    visit(ch, i2, f2)
+
+        visit(tree, [], [])
+    assert not bad, "print on every rank (guard with MPIrank == 0 or use _say):\n" + "\n".join(bad)
+

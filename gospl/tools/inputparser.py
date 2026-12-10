@@ -14,6 +14,13 @@ if "READTHEDOCS" not in os.environ:
 
 MPIrank = PCOMM.Get_rank()
 
+
+def _say(*args, **kwargs):
+    """``print`` on rank 0 only: every rank parses the input, so a message
+    printed by all of them appeared once per rank (96 times on 96 ranks)."""
+    if MPIrank == 0:
+        print(*args, **kwargs)
+
 # Sentinel for an unprescribed glacier terminus altitude (``ice.hterm``): the
 # effective terminus floor is then the sea-level position (see
 # iceplex._iceFlowMFD). Any value safely below the lowest plausible sea
@@ -45,7 +52,7 @@ class ReadYaml(object):
             with open(filename) as finput:
                 pass
         except IOError:
-            print("Unable to open file: ", filename, flush=True)
+            _say("Unable to open file: ", filename, flush=True)
             raise IOError("The input file is not found...")
 
         # Open YAML file
@@ -54,7 +61,7 @@ class ReadYaml(object):
             self.input = yaml.load(finput)
 
         if MPIrank == 0 and "name" in self.input.keys() and self.verbose:
-            print(
+            _say(
                 "The following model will be run:     {}".format(self.input["name"]),
                 flush=True,
             )
@@ -176,7 +183,7 @@ class ReadYaml(object):
         try:
             domainDict = self.input["domain"]
         except KeyError:
-            print(
+            _say(
                 "Key 'domain' is required and is missing in the input file!", flush=True
             )
             raise KeyError("Key domain is required in the input file!")
@@ -249,7 +256,7 @@ class ReadYaml(object):
         try:
             meshInfo = domainDict["npdata"]
         except KeyError:
-            print(
+            _say(
                 "Key 'npdata' is required and is missing in the 'domain' declaration!",
                 flush=True,
             )
@@ -265,7 +272,7 @@ class ReadYaml(object):
                 meshfile.close()
 
         except IOError:
-            print("Unable to open numpy dataset: {}".format(self.meshFile), flush=True)
+            _say("Unable to open numpy dataset: {}".format(self.meshFile), flush=True)
             raise IOError("The numpy dataset is not found...")
 
         self.fast = domainDict.get("fast", False)
@@ -366,7 +373,7 @@ class ReadYaml(object):
         try:
             timeDict = self.input["time"]
         except KeyError:
-            print(
+            _say(
                 "Key 'time' is required and is missing in the input file!", flush=True
             )
             raise KeyError("Key time is required in the input file!")
@@ -375,7 +382,7 @@ class ReadYaml(object):
         try:
             self.tStart = timeDict["start"]
         except KeyError:
-            print(
+            _say(
                 "Key 'start' is required and is missing in the 'time' declaration!",
                 flush=True,
             )
@@ -385,7 +392,7 @@ class ReadYaml(object):
         try:
             self.tEnd = timeDict["end"]
         except KeyError:
-            print(
+            _say(
                 "Key 'end' is required and is missing in the 'time' declaration!",
                 flush=True,
             )
@@ -398,7 +405,7 @@ class ReadYaml(object):
         try:
             self.dt = timeDict["dt"]
         except KeyError:
-            print(
+            _say(
                 "Key 'dt' is required and is missing in the 'time' declaration!",
                 flush=True,
             )
@@ -409,7 +416,7 @@ class ReadYaml(object):
             self.tout = timeDict["tout"]
         except KeyError:
             self.tout = self.tEnd - self.tStart
-            print(
+            _say(
                 "Output time interval 'tout' has been set to {} years".format(
                     self.tout
                 ),
@@ -430,7 +437,7 @@ class ReadYaml(object):
         if self.tStart + self.tout > self.tEnd:
             self.tout = self.tEnd - self.tStart
             if MPIrank == 0:
-                print(
+                _say(
                     "Output time interval was changed to {} years to match the end time".format(
                         self.tout
                     ),
@@ -440,7 +447,7 @@ class ReadYaml(object):
         if self.tout < self.dt:
             self.tout = self.dt
             if MPIrank == 0:
-                print(
+                _say(
                     "Output time interval was changed to {} years to match the time step dt".format(
                         self.dt
                     ),
@@ -451,15 +458,16 @@ class ReadYaml(object):
 
         if self.tout < self.strat:
             self.strat = self.tout
-            print(
-                "Output time interval and stratal time step \
-                 have been adjusted to match each others.",
-                flush=True,
-            )
+            if MPIrank == 0:
+                _say(
+                    "Stratal time step changed to {} years to match the output "
+                    "time interval".format(self.tout),
+                    flush=True,
+                )
 
         if self.strat > 0:
-            if self.tout % self.strat != 0:
-                print(
+            if self.tout % self.strat != 0 and MPIrank == 0:
+                _say(
                     "When declaring stratal time interval, the value should be divisible by the output time interval.",
                     flush=True,
                 )
@@ -482,7 +490,7 @@ class ReadYaml(object):
             try:
                 self.K = splDict["K"]
             except KeyError:
-                print(
+                _say(
                     "When using the Surface Process Model definition of coefficient K is required.",
                     flush=True,
                 )
@@ -535,7 +543,7 @@ class ReadYaml(object):
             try:
                 self.Cda = hillDict["hillslopeKa"]
             except KeyError:
-                print(
+                _say(
                     "When declaring diffusion processes, the coefficient hillslopeKa is required.",
                     flush=True,
                 )
@@ -546,7 +554,7 @@ class ReadYaml(object):
             try:
                 self.Cdm = hillDict["hillslopeKm"]
             except KeyError:
-                print(
+                _say(
                     "When declaring diffusion processes, the coefficient hillslopeKm is required.",
                     flush=True,
                 )
@@ -686,7 +694,7 @@ class ReadYaml(object):
             try:
                 self.Ksoil = soilDict["soilK"]
             except KeyError:
-                print(
+                _say(
                     "When declaring soil production, the erodibility soilK is required.",
                     flush=True,
                 )
@@ -741,7 +749,7 @@ class ReadYaml(object):
                     with open(self.soilFile) as sinfo:
                         sinfo.close()
                 except IOError:
-                    print("Unable to open numpy dataset: {}".format(self.soilFile), flush=True)
+                    _say("Unable to open numpy dataset: {}".format(self.soilFile), flush=True)
                     raise IOError("The numpy dataset is not found...")
             
             if tempfile is not None:
@@ -751,7 +759,7 @@ class ReadYaml(object):
                     with open(self.tempFile) as tinfo:
                         tinfo.close()
                 except IOError:
-                    print("Unable to open numpy dataset: {}".format(self.tempFile), flush=True)
+                    _say("Unable to open numpy dataset: {}".format(self.tempFile), flush=True)
                     raise IOError("The numpy dataset is not found...")
             # Activation energy (J/mol)
             self.energyAct = soilDict.get("activation", 40.e3)
@@ -902,13 +910,13 @@ class ReadYaml(object):
                             )
 
                         except ValueError:
-                            print(
+                            _say(
                                 "The sea-level file is not well formed: it should be comma or tab separated",
                                 flush=True,
                             )
                             raise ValueError("Wrong formating of sea-level file.")
             except IOError:
-                print("Unable to open file: ", seafile)
+                _say("Unable to open file: ", seafile)
                 raise IOError("The sealevel file is not found...")
 
             seadata[1] += sealevel
@@ -938,7 +946,7 @@ class ReadYaml(object):
                 with open(dmap[0] + ".npz") as file:
                     file.close()
             except IOError:
-                print(
+                _say(
                     "Unable to open file: {}.npz".format(dmap[0]),
                     flush=True,
                 )
@@ -955,7 +963,7 @@ class ReadYaml(object):
                 if vkey is not None:
                     pass
             except KeyError:
-                print(
+                _say(
                     "Field name {} is missing from file {}.npz".format(
                         dmap[1], dmap[0]
                     ),
@@ -1029,14 +1037,14 @@ class ReadYaml(object):
         try:
             tecStart = tecSort[k]["start"]
         except KeyError:
-            print("For each tectonic event a start time is required.", flush=True)
+            _say("For each tectonic event a start time is required.", flush=True)
             raise ValueError("Tectonic event {} has no parameter start".format(k))
 
         # TODO-REFACTOR: complex except, needs manual review (tecEnd is required)
         try:
             tecEnd = tecSort[k]["end"]
         except KeyError:
-            print("For each tectonic event an end time is required.", flush=True)
+            _say("For each tectonic event an end time is required.", flush=True)
             raise ValueError("Tectonic event {} has no parameter end".format(k))
 
         tMap = tecSort[k].get("upsub")
@@ -1184,7 +1192,7 @@ class ReadYaml(object):
         """
 
         if sMap is None and sUniform is None:
-            print(
+            _say(
                 "For each erodibility factor map a factor value (uniform) or a factor \
                 grid (map) is required.",
                 flush=True,
@@ -1238,7 +1246,7 @@ class ReadYaml(object):
                 try:
                     sStart = sedSort[k]["start"]
                 except KeyError:
-                    print(
+                    _say(
                         "For each sediment factor a start time is required.", flush=True
                     )
                     raise ValueError(
@@ -1253,7 +1261,7 @@ class ReadYaml(object):
                             sedfacfile.close()
 
                     except IOError:
-                        print(
+                        _say(
                             "Unable to open sediment factor file: {}.npz".format(sMap[0]),
                             flush=True,
                         )
@@ -1271,17 +1279,17 @@ class ReadYaml(object):
                         if sedKey is not None:
                             pass
                     except KeyError:
-                        print(
+                        _say(
                             "Field name {} is missing from sediment factor file {}.npz".format(
                                 sMap[1], sMap[0]
                             ),
                             flush=True,
                         )
-                        print(
+                        _say(
                             "The following fields are available: {}".format(sedfacSet),
                             flush=True,
                         )
-                        print("Check your sediment factor file fields definition...", flush=True)
+                        _say("Check your sediment factor file fields definition...", flush=True)
                         raise KeyError(
                             "Field name for sediment factor is not defined correctly or does not exist!"
                         )
@@ -1317,7 +1325,7 @@ class ReadYaml(object):
         """
 
         if tMap is None and tUniform is None:
-            print(
+            _say(
                 "For each elastic map a thickness value (uniform) or a elastic \
                 grid (map) is required.",
                 flush=True,
@@ -1371,7 +1379,7 @@ class ReadYaml(object):
                 try:
                     rStart = teSort[k]["start"]
                 except KeyError:
-                    print(
+                    _say(
                         "For each elastic map event a start time is required.", flush=True
                     )
                     raise ValueError(
@@ -1387,7 +1395,7 @@ class ReadYaml(object):
                                 rainfile.close()
 
                         except IOError:
-                            print(
+                            _say(
                                 "Unable to open elastic file: {}.npz".format(rMap[0]),
                                 flush=True,
                             )
@@ -1407,17 +1415,17 @@ class ReadYaml(object):
                         if rainKey is not None:
                             pass
                     except KeyError:
-                        print(
+                        _say(
                             "Field name {} is missing from elastic file {}.npz".format(
                                 rMap[1], rMap[0]
                             ),
                             flush=True,
                         )
-                        print(
+                        _say(
                             "The following fields are available: {}".format(teSet),
                             flush=True,
                         )
-                        print("Check your elastic file fields definition...", flush=True)
+                        _say("Check your elastic file fields definition...", flush=True)
                         raise KeyError(
                             "Field name for elastic is not defined correctly or does not exist!"
                         )
@@ -1457,7 +1465,7 @@ class ReadYaml(object):
         """
 
         if rMap is None and rUniform is None and rZscale is None:
-            print(
+            _say(
                 "For each climate event a rainfall value (uniform), a rainfall "
                 "grid (map), or an elevation-scaling pair (zscale: [A, B]) is required.",
                 flush=True,
@@ -1570,7 +1578,7 @@ class ReadYaml(object):
                 try:
                     rStart = rainSort[k]["start"]
                 except KeyError:
-                    print(
+                    _say(
                         "For each climate event a start time is required.", flush=True
                     )
                     raise ValueError(
@@ -1594,7 +1602,7 @@ class ReadYaml(object):
                                 rainfile.close()
 
                         except IOError:
-                            print(
+                            _say(
                                 "Unable to open rain file: {}.npz".format(rMap[0]),
                                 flush=True,
                             )
@@ -1614,17 +1622,17 @@ class ReadYaml(object):
                         if rainKey is not None:
                             pass
                     except KeyError:
-                        print(
+                        _say(
                             "Field name {} is missing from rain file {}.npz".format(
                                 rMap[1], rMap[0]
                             ),
                             flush=True,
                         )
-                        print(
+                        _say(
                             "The following fields are available: {}".format(rainSet),
                             flush=True,
                         )
-                        print("Check your rain file fields definition...", flush=True)
+                        _say("Check your rain file fields definition...", flush=True)
                         raise KeyError(
                             "Field name for rainfall is not defined correctly or does not exist!"
                         )
@@ -1635,7 +1643,7 @@ class ReadYaml(object):
                             with open(eMap[0] + ".npz") as evapfile:
                                 evapfile.close()
                         except IOError:
-                            print(
+                            _say(
                                 "Unable to open evaporation file: {}.npz".format(eMap[0]),
                                 flush=True,
                             )
@@ -1650,17 +1658,17 @@ class ReadYaml(object):
                         edata = np.load(self.meshFile)
                         evapSet = edata.files
                     if eMap[1] not in evapSet:
-                        print(
+                        _say(
                             "Field name {} is missing from evaporation file {}.npz".format(
                                 eMap[1], eMap[0]
                             ),
                             flush=True,
                         )
-                        print(
+                        _say(
                             "The following fields are available: {}".format(evapSet),
                             flush=True,
                         )
-                        print("Check your evaporation file fields definition...", flush=True)
+                        _say("Check your evaporation file fields definition...", flush=True)
                         raise KeyError(
                             "Field name for evaporation is not defined correctly or does not exist!"
                         )
@@ -1799,7 +1807,7 @@ class ReadYaml(object):
                 # Planned per-fraction marine deposition efficiency (see
                 # DESIGN_DUAL_LITHOLOGY.md); never implemented, so the key was
                 # read and then ignored. Say so instead of ignoring it silently.
-                print("[strata] fine_efficiency is not implemented and is ignored.", flush=True)
+                _say("[strata] fine_efficiency is not implemented and is ignored.", flush=True)
             self.bedrock_sentinel = bool(
                 strataDict.get("bedrock_sentinel", self.bedrock_sentinel)
             )
@@ -1821,7 +1829,7 @@ class ReadYaml(object):
         # Dual lithology only makes sense when stratigraphy recording is on.
         if self.stratLith and self.stratNb == 0:
             if MPIrank == 0:
-                print(
+                _say(
                     "Dual-lithology (strata: dual) requires stratigraphy to be "
                     "enabled (set a positive `strat` interval in the time block); "
                     "falling back to single-fraction sediment.",
@@ -2586,7 +2594,7 @@ class ReadYaml(object):
         self.provOn = self.provNb > 0
         if self.provOn and self.stratNb == 0:
             if MPIrank == 0:
-                print(
+                _say(
                     "Provenance tracers (provenance:) require stratigraphy to be "
                     "enabled (set a positive `strat` interval in the time block); "
                     "disabling provenance.",
@@ -2748,7 +2756,7 @@ class ReadYaml(object):
             self.flexMethodSet = "method" in flexDict
 
             if self.flex_method not in ('global', 'fem'):
-                print(
+                _say(
                     "Method {} is not in the list of possible methods".format(
                         self.flex_method), flush=True,
                 )
@@ -2969,7 +2977,7 @@ class ReadYaml(object):
             useSeries = glaciers is not None or topIsMap
             if useSeries and icefile is not None:
                 if MPIrank == 0:
-                    print(
+                    _say(
                         "Ice: an `evol` time series and per-vertex / `glaciers` "
                         "geometry were both given; using `evol` (the maps are "
                         "ignored).",
@@ -3090,13 +3098,13 @@ class ReadYaml(object):
                             )
 
                         except ValueError:
-                            print(
+                            _say(
                                 "The ice evolution file is not well formed: it should be comma or tab separated",
                                 flush=True,
                             )
                             raise ValueError("Wrong formating of ice evolution file.")
             except IOError:
-                print("Unable to open file: ", icefile)
+                _say("Unable to open file: ", icefile)
                 raise IOError("The ice evolution file is not found...")
 
             if icedata[0].min() > self.tStart:
@@ -3331,11 +3339,11 @@ class ReadYaml(object):
             with open(fname + ".npz") as f:
                 f.close()
         except IOError:
-            print("Unable to open %s map file: %s.npz" % (name, fname), flush=True)
+            _say("Unable to open %s map file: %s.npz" % (name, fname), flush=True)
             raise IOError("The %s map file is not found." % name)
         mdata = np.load(fname + ".npz")
         if key not in mdata:
-            print(
+            _say(
                 "Field '%s' is missing from %s map file %s.npz" % (key, name, fname),
                 flush=True,
             )
