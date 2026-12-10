@@ -429,21 +429,23 @@ class ReadYaml(object):
 
         if self.tStart + self.tout > self.tEnd:
             self.tout = self.tEnd - self.tStart
-            print(
-                "Output time interval was changed to {} years to match the end time".format(
-                    self.tout
-                ),
-                flush=True,
-            )
+            if MPIrank == 0:
+                print(
+                    "Output time interval was changed to {} years to match the end time".format(
+                        self.tout
+                    ),
+                    flush=True,
+                )
 
         if self.tout < self.dt:
             self.tout = self.dt
-            print(
-                "Output time interval was changed to {} years to match the time step dt".format(
-                    self.dt
-                ),
-                flush=True,
-            )
+            if MPIrank == 0:
+                print(
+                    "Output time interval was changed to {} years to match the time step dt".format(
+                        self.dt
+                    ),
+                    flush=True,
+                )
 
         self.strat = timeDict.get("strat", 0)
 
