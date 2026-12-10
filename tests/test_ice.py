@@ -906,6 +906,50 @@ def test_ice_discharge_tail_floored(minimal_ice_model):
     assert np.all(H[fa <= 0.0] == 0.0)
 
 
+def test_ice_velocity_downhill_edges_only(minimal_ice_model):
+    """
+    Protects: fortran ice_velocity counts DOWNHILL edges only (2026-12). It took
+    the largest |u| over all edges, so a cell at the bottom of a hole slid at the
+    speed of the steep slope UP to its neighbours' ice (u ~ s^3), abraded
+    fastest where it was deepest and dug itself down without bound: the 10 km
+    global showcase reached 28 km/yr of sliding and -22 km of elevation on the
+    Tibetan Plateau within 100 kyr, then blew up. Here an icy cell is lowered
+    1 km below its neighbours: it has no downhill edge, so no sliding; and on
+    the unchanged surface every sliding cell must have a downhill edge.
+    """
+    from mpi4py import MPI
+    from gospl._fortran import ice_velocity
+    from gospl.flow.iceplex import IceMesh
+
+    m = minimal_ice_model
+    m.tNow = m.tStart
+    IceMesh.iceAccumulation(m)
+    H = m.iceHL.getArray().copy()
+    zbed = m.hLocal.getArray().copy()
+    ngb = m.FVmesh_ngbID
+    full = ((ngb >= 0).sum(axis=1) >= 4) & (H > 1.0)
+    full[m.ghostIDs] = False
+    full[m.idBorders] = False
+    has = MPI.COMM_WORLD.allreduce(bool(full.any()), op=MPI.LOR)
+    assert has, "fixture formed no ice"
+
+    def downhill(z, h):
+        zs = z + h
+        n = np.where(ngb >= 0, ngb, 0)
+        return np.any((ngb >= 0) & (zs[n] < zs[:, None]), axis=1)
+
+    ub = ice_velocity(m.lpoints, H, zbed, m.ice_slide, m.ice_glen)
+    assert np.all(ub[~downhill(zbed, H)] == 0.0)
+
+    if full.any():
+        k = int(np.flatnonzero(full)[0])
+        nb = ngb[k][ngb[k] >= 0]
+        zpit = zbed.copy()
+        zpit[k] = (zbed[nb] + H[nb]).min() - H[k] - 1000.0
+        ub = ice_velocity(m.lpoints, H, zpit, m.ice_slide, m.ice_glen)
+        assert ub[k] == 0.0, "a cell with no downhill edge slides at %g m/yr" % ub[k]
+
+
 @pytest.mark.slow
 def test_ice_load_accumulates_over_flexure_interval(minimal_ice_flex_model):
     """

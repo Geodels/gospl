@@ -846,6 +846,13 @@ subroutine ice_velocity(nb, hice, zbed, as, glen, vel)
 ! velocity is essentially along the steepest-descent direction; we return the
 ! magnitude of the largest down-edge sliding velocity at each cell. This is the
 ! driver for the velocity-based glacial abrasion law E = Kg*|u_b|^l.
+!
+! Only DOWNHILL edges (ice surface lower at the neighbour, s > 0) count. Until
+! 2026-12 the largest |u| over all edges was taken, so a cell at the bottom of
+! a hole slid at the speed set by the steep slope UP to its neighbours' ice
+! (~s^3), abraded fastest where it was already deepest and dug itself down
+! without bound (a 10 km global run: 28 km/yr of sliding, -22 km after 100 kyr
+! on the Tibetan Plateau). A cell with no downhill edge has no sliding.
 
     use meshparams
     implicit none
@@ -871,9 +878,11 @@ subroutine ice_velocity(nb, hice, zbed, as, glen, vel)
             midh = 0.5*(hice(k)+hice(i))
             nhs = zbed(i) + hice(i)
             s = (hs-nhs)/FVeLgt(k,p)
-            ! Sliding speed magnitude along this edge (same form as ice_flux).
+            ! Downhill edges only (see the header).
+            if(s <= 0.) cycle
+            ! Sliding speed along this edge (same form as ice_flux).
             us = as*midh**(glen-1.)*abs(s)**(glen-1.)*s
-            if(abs(us) > vel(k)) vel(k) = abs(us)
+            if(us > vel(k)) vel(k) = us
           endif
         enddo
       endif

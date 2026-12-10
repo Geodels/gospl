@@ -128,6 +128,16 @@ balance velocity :math:`Q/(HW)` that grows with the catchment size; across steps
 still grow if the abrasion steepens the bed (see *Numerical stability* below). It is
 written to the output as ``iceUb`` and drives glacial abrasion.
 
+On the mesh, :math:`u_b` of a cell is the largest sliding speed along its **downhill**
+edges, those to a neighbour with a lower ice surface :math:`s`; a cell with no
+downhill edge (the bottom of a hole in the ice surface) does not slide. Until
+2026-12 the largest speed over all edges was taken, uphill ones included, so a cell
+at the bottom of a hole slid at the speed of the steep slope up to its neighbours'
+ice, abraded fastest where it was already deepest, and dug itself down without
+bound (in a 10 km global run, 28 km/yr of sliding and a hole 22 km deep on the
+Tibetan Plateau within 100 kyr). Runs with abrasion made before that change differ
+wherever the steepest edge of an icy cell was an uphill one.
+
 Glacial abrasion (vertical and lateral)
 ---------------------------------------
 
@@ -325,9 +335,10 @@ order, each checked on the first outputs of a short run:
    cells, and keep the stability condition below in mind.
 
 The ``glacial_erosion`` example of goSPL-examples uses ``slide: 0.3`` and
-``Kg = Kl = 3e-5`` with ``l = 1`` and ``dt = 5`` kyr: the ice slides at a few m/yr
-over most of the glaciers and up to about 60 m/yr in the steep outlet valleys, with
-abrasion of up to about 2 mm/yr.
+``Kg = Kl = 3e-5`` with ``l = 1`` and ``dt = 5`` kyr: after 100 kyr the ice slides at
+about 1 m/yr over most of the glaciers (median 0.8 m/yr, 99 % below 15 m/yr) and up to
+about 80 m/yr in the steep outlet valleys, with abrasion of up to about 2 mm/yr
+(with the downhill-edge velocity of 2026-12; the median was 1.7 m/yr before).
 
 Numerical stability
 -------------------
@@ -336,20 +347,27 @@ The glacial state is diagnosed at each step, so it does not need short steps its
 The **abrasion**, however, is applied explicitly, as :math:`E_g\,\Delta t` per step,
 and the sliding velocity grows with the cube of the surface slope (for ``glen = 3``).
 A step that erodes a lot compared with the local relief therefore steepens the bed,
-which accelerates the ice, which erodes more at the next step: a **runaway**. In the
-``glacial_erosion`` example with ``dt = 5`` kyr, ``Kg = 3e-5`` (peak abrasion of
-about 15 m per step) is stable over 100 kyr, while ``Kg = 1e-4`` (about 55 m per step
-at the start) runs away within 50 kyr.
+which accelerates the ice, which erodes more at the next step: a **runaway**.
+
+Until 2026-12 the sliding speed also counted uphill edges (see *Basal sliding
+velocity* above), and that was the main source of runaways: a cell deepened by the
+abrasion took its speed from the slope up to its neighbours and deepened faster. In
+the ``glacial_erosion`` example with ``dt = 5`` kyr, ``Kg = 1e-4`` then ran away
+within 50 kyr (maximum ``iceUb`` 110 m/yr at 10 kyr, 550 m/yr at 30 kyr, 77 km/yr at
+50 kyr); with downhill edges only it is stable over 100 kyr (maximum ``iceUb`` 63 m/yr
+at 10 kyr, 120 to 132 m/yr from 40 kyr on; peak abrasion about 65 m per step), and so
+is ``Kg = 3e-5``. A runaway is still possible when one step removes more than the
+local relief.
 
 **How to recognise it.** The maximum of ``iceUb`` and ``iceAbr`` grows from one
-output to the next by large factors instead of settling (in the run above:
-110 m/yr at 10 kyr, 550 m/yr at 30 kyr, 77 km/yr at 50 kyr), followed in the log by
+output to the next by large factors instead of settling (e.g. hundreds of m/yr, then
+km/yr), followed in the log by
 ``Non-linear hillslope SNES failed to converge``, a switch of the marine diffusion to
 the Picard solver, and finally an abort of the flow solve with
 ``DIVERGED_NANORINF`` (the elevation has become non-finite).
 
 **What to do.** Keep the peak abrasion per step, ``max(iceAbr) * dt``, small compared
-with the relief of the glaciated valleys (in the example, up to about 15 m per step
+with the relief of the glaciated valleys (in the example, up to about 65 m per step
 was stable). In practice:
 
 - reduce ``Kg`` (and ``Kl``), to which the abrasion is proportional;
