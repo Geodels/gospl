@@ -237,7 +237,9 @@ Ice sheets and glacial erosion
                     # Kl: 0.0          # lateral (valley-wall) erosion coeff -> U-shaping
                     # lat_l: 1.0        # lateral velocity exponent (defaults to l)
                 till:
-                    on: True          # default True (set False -> abrasion goes straight to rivers)
+                    on: True          # default True (set False -> abrasion goes straight to rivers);
+                                      # a cell keeps at most min(ice thickness, room below its highest
+                                      # neighbour) of moraine a step, the rest goes to the rivers
                     route: True       # default True (catchment-routed; False = global melt-spread)
 
         Each goSPL step the model routes the ELA **net mass balance**

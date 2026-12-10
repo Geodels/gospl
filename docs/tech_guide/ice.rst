@@ -194,6 +194,24 @@ spread across the whole ablation zone weighted by the local meltwater rate —
 cheaper (no extra solve) but it decouples erosion and deposition across separate
 ice masses. Both options conserve mass and are protected by dedicated tests.
 
+**Moraine cap and outwash.** A cell keeps at most
+
+.. math::
+   c_i = \min\left(H_i,\ \max\left(0,\ \max_{j \in N(i)} z_j - z_i\right)\right)
+
+of moraine in a step (on the bed after the step's abrasion): the till cannot
+stand above the ice that carries it, and a moraine does not rise above the
+highest neighbour, so no tower grows step after step. What the routing (or the
+melt spreading) brings beyond :math:`c_i` is **outwash**: it joins the river
+sediment load of that cell in the same step (the source of the sediment
+routing, with the abraded composition under dual lithology, several
+lithologies and provenance), so abraded rock = moraine + outwash. Since
+2026-12-10; before, the whole till of a catchment was laid on its margin cell
+(4 km in one 5 kyr step at the St Elias coast of a 10 km Earth mesh, a spike
+that later made the whole ocean a lake through the depression fill). Earlier
+runs with till have moraine towers at the margins of large glaciers; runs whose
+moraines stay below the cap are unchanged.
+
 Meltwater re-injection into the river network
 ---------------------------------------------
 

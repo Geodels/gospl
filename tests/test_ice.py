@@ -279,7 +279,7 @@ def test_ice_mfd_dual_strata_till(minimal_ice_dual_model):
     assert m.iceOn and m.ice_till_on and m.ice_Kg > 0.0
     assert m.stratLith and m.stratNb > 0
 
-    te0, td0 = m._tillEroded, m._tillDeposited
+    te0, td0, to0 = m._tillEroded, m._tillDeposited, m._tillOutwash
     stratH0 = m.stratH.copy()
 
     m.runProcesses()                  # mfd ice -> abrasion -> till -> dual strata
@@ -296,7 +296,7 @@ def test_ice_mfd_dual_strata_till(minimal_ice_dual_model):
     dte = MPI.COMM_WORLD.allreduce(m._tillEroded - te0, op=MPI.SUM)
     dtd = MPI.COMM_WORLD.allreduce(m._tillDeposited - td0, op=MPI.SUM)
     assert dte > 0.0, "no till produced under the mfd driver"
-    assert np.isclose(dte, dtd, rtol=1.0e-9), "till solid eroded != deposited"
+    assert np.isclose(dte, dtd + m._tillOutwash - to0, rtol=1.0e-9), "till solid eroded != deposited + outwash"
 
     # (C) Stratigraphy updated by the glacial run.
     dH = (m.stratH - stratH0).sum(axis=1)
@@ -308,13 +308,13 @@ def test_ice_mfd_dual_strata_till(minimal_ice_dual_model):
     zbed = m.hLocal.getArray().copy()
     m.iceUbL.setArray(np.where(zbed > 2500.0, 0.1, 0.0))
     m.iceMeltL.setArray(np.where((zbed > 1500.0) & (zbed < 2000.0), 1.0, 0.0))
-    fe0, fd0 = m._fineEroded, m._fineDeposited
+    fe0, fd0, fo0 = m._fineEroded, m._fineDeposited, m._tillOutwashFine
     stratHf0 = m.stratHf.copy()
     m.glacialTill()
     dfe = MPI.COMM_WORLD.allreduce(m._fineEroded - fe0, op=MPI.SUM)
     dfd = MPI.COMM_WORLD.allreduce(m._fineDeposited - fd0, op=MPI.SUM)
     assert dfe > 0.0, "no fine abraded; dual-lithology coupling inactive"
-    assert np.isclose(dfe, dfd, rtol=1.0e-6), "fine eroded != fine deposited"
+    assert np.isclose(dfe, dfd + m._tillOutwashFine - fo0, rtol=1.0e-6), "fine eroded != fine deposited + outwash"
     dHf = (m.stratHf - stratHf0).sum(axis=1)
     abl = (zbed > 1500.0) & (zbed < 2000.0)
     assert float(dHf[abl].max()) > 0.0, "moraine carries no fine fraction"
@@ -333,7 +333,7 @@ def test_ice_soil_combined(minimal_ice_soil_model):
     m = minimal_ice_soil_model
     assert m.cptSoil and m.iceOn
     assert m.ice_till_on and m.ice_Kg > 0.0
-    te0, td0 = m._tillEroded, m._tillDeposited
+    te0, td0, to0 = m._tillEroded, m._tillDeposited, m._tillOutwash
     m.runProcesses()                  # soilSPL erosion + mfd glacial abrasion + till
 
     g = lambda a, op=MPI.MAX: MPI.COMM_WORLD.allreduce(float(a), op=op)
@@ -347,7 +347,7 @@ def test_ice_soil_combined(minimal_ice_soil_model):
     dte = MPI.COMM_WORLD.allreduce(m._tillEroded - te0, op=MPI.SUM)
     dtd = MPI.COMM_WORLD.allreduce(m._tillDeposited - td0, op=MPI.SUM)
     assert dte > 0.0, "no till produced under soilSPL"
-    assert np.isclose(dte, dtd, rtol=1.0e-9), "till solid eroded != deposited"
+    assert np.isclose(dte, dtd + m._tillOutwash - to0, rtol=1.0e-9), "till solid eroded != deposited + outwash"
 
 
 def test_ice_lateral_erosion(minimal_ice_dual_model):
@@ -378,12 +378,12 @@ def test_ice_lateral_erosion(minimal_ice_dual_model):
     assert (H[elat > 0] <= 1.0 + 1.0e-9).all(), "lateral erosion hit thick-ice cells"
 
     z0 = m.hLocal.getArray().copy()
-    te0, td0 = m._tillEroded, m._tillDeposited
+    te0, td0, to0 = m._tillEroded, m._tillDeposited, m._tillOutwash
     m.glacialTill()
     dz = m.hLocal.getArray() - z0
     dte = MPI.COMM_WORLD.allreduce(m._tillEroded - te0, op=MPI.SUM)
     dtd = MPI.COMM_WORLD.allreduce(m._tillDeposited - td0, op=MPI.SUM)
-    assert dte > 0.0 and np.isclose(dte, dtd, rtol=1.0e-9), "till not conserved with lateral erosion"
+    assert dte > 0.0 and np.isclose(dte, dtd + m._tillOutwash - to0, rtol=1.0e-9), "till not conserved with lateral erosion"
     # At least some wall cells were lowered (valley widening).
     assert A((dz[elat > 0] < -1.0e-9).sum()) > 0, "no wall cells lowered"
 
@@ -584,6 +584,7 @@ def test_ice_glacial_till_conserves(minimal_ice_till_model):
     cum0 = m.cumEDLocal.getArray().copy()
     m._tillEroded = 0.0
     m._tillDeposited = 0.0
+    m._tillOutwash = 0.0
     m.glacialTill()
     dcum = m.cumEDLocal.getArray() - cum0
 
@@ -598,9 +599,10 @@ def test_ice_glacial_till_conserves(minimal_ice_till_model):
 
     assert ero > 0.0, "no till was produced; test is vacuous"
     # Rock is conserved: eroded volume == deposited volume.
-    assert np.isclose(ero, dep, rtol=1.0e-9), "till eroded != till deposited"
-    # Net bed-volume change is zero relative to the rock moved.
-    assert abs(netvol) / activity < 1.0e-6, (
+    out = m._tillOutwash
+    assert np.isclose(ero, dep + out, rtol=1.0e-9), "till eroded != till deposited + outwash"
+    # The bed loses only the outwash (handed to the rivers).
+    assert abs(netvol + out) / activity < 1.0e-6, (
         f"glacial till not volume-conserving: net={netvol:.3e} activity={activity:.3e}"
     )
     # Bed lowered under fast ice, raised in the ablation zone.
@@ -694,12 +696,13 @@ def test_ice_till_routing_conserves(minimal_ice_model):
     cum0 = m.cumEDLocal.getArray().copy()
     m._tillEroded = 0.0
     m._tillDeposited = 0.0
+    m._tillOutwash = 0.0
     m.glacialTill()
 
     ero = MPI.COMM_WORLD.allreduce(m._tillEroded, op=MPI.SUM)
     dep = MPI.COMM_WORLD.allreduce(m._tillDeposited, op=MPI.SUM)
     assert ero > 0.0, "no till produced; test is vacuous"
-    assert np.isclose(ero, dep, rtol=1.0e-9), "routed till eroded != deposited"
+    assert np.isclose(ero, dep + m._tillOutwash, rtol=1.0e-9), "routed till eroded != deposited + outwash"
 
     # Net bed-volume change is negligible relative to the till volume moved
     # (erosion balanced by deposition). Measured against `ero` rather than the
@@ -707,9 +710,57 @@ def test_ice_till_routing_conserves(minimal_ice_model):
     # cell is its own outlet (till deposited where it was eroded).
     dcum = m.cumEDLocal.getArray() - cum0
     netvol = MPI.COMM_WORLD.allreduce(float(np.sum((dcum * larea)[owned])), op=MPI.SUM)
-    assert abs(netvol) < 1.0e-6 * ero, (
+    assert abs(netvol + m._tillOutwash) < 1.0e-6 * ero, (
         f"routed till not volume-conserving: net={netvol:.3e} eroded={ero:.3e}"
     )
+
+
+def test_till_moraine_capped_outwash_to_rivers(minimal_ice_till_model):
+    """
+    Protects: the moraine cap of the glacial till (``IceMesh._tillCap``). The
+    till routed down the ice was all laid on the margin cell, so the abrasion
+    of a whole catchment made one cell 4 km higher in a single 5 kyr step on
+    a 10 km Earth mesh (St Elias coast, 2026-12-10), which then turned into a
+    hole that flooded the whole ocean as a lake. A cell now keeps at most
+    ``min(H, max(0, max_nb z - z))`` of moraine (on the bed after abrasion)
+    and the rest is outwash: it joins this step's river sediment source
+    (``Eb``, erosion-positive after the sign flip in ``_getSedFlux``). Rock is
+    conserved: abraded = moraine + outwash.
+    """
+    from mpi4py import MPI
+    m = minimal_ice_till_model
+    m.ice_till_route = True
+    m.ice_Kg = 1.0e-1                 # heavy abrasion: the cap must bind
+    m.ice_abr_l = 1.0
+    owned = m.inIDs == 1
+    zbed = m.hLocal.getArray().copy()
+    if not (zbed > 2500.0).any():
+        pytest.skip("test mesh lacks the relief to exercise till routing")
+    H = np.clip(zbed - 1500.0, 0.0, 800.0)
+    m.iceHL.setArray(H)
+    ub = np.where(zbed > 2500.0, 0.1, 0.0)
+    m.iceUbL.setArray(ub)
+    m.iceMeltL.setArray(np.zeros(m.lpoints))
+    dz_ero = -m.ice_Kg * ub * m.dt
+    dz_ero[m.seaID] = 0.0
+    z = zbed + dz_ero
+    ngb = m.FVmesh_ngbID[:, : m.maxnb]
+    zn = np.where(ngb >= 0, z[np.maximum(ngb, 0)], -np.inf)
+    cap = np.minimum(H, np.maximum(zn.max(axis=1) - z, 0.0))
+
+    cum0 = m.cumEDLocal.getArray().copy()
+    eb0 = m.Eb.getArray().copy()
+    m._tillEroded = m._tillDeposited = m._tillOutwash = 0.0
+    m.glacialTill()
+    dep = (m.cumEDLocal.getArray() - cum0) - dz_ero          # moraine (m)
+    S = lambda a: MPI.COMM_WORLD.allreduce(float(a), op=MPI.SUM)
+    assert m._tillEroded > 0.0, "no till produced; test is vacuous"
+    assert m._tillOutwash > 0.0, "the cap never bound; test is vacuous"
+    assert S((dep - cap)[owned].max(initial=0.0) > 1.0e-9) == 0, "moraine above the cap"
+    assert np.isclose(m._tillEroded, m._tillDeposited + m._tillOutwash, rtol=1.0e-9)
+    dEb = m.Eb.getArray() - eb0                                # owned entries
+    src = S(-np.sum(dEb * m.larea[m.glIDs]) * m.dt)
+    assert np.isclose(src, m._tillOutwash, rtol=1.0e-9), "outwash not in the river source"
 
 
 @pytest.mark.slow
@@ -739,8 +790,8 @@ def test_ice_glacial_till_dual_lithology(minimal_ice_dual_model):
 
     stratH0 = m.stratH.copy()
     stratHf0 = m.stratHf.copy()
-    fe0, fd0 = m._fineEroded, m._fineDeposited
-    te0, td0 = m._tillEroded, m._tillDeposited
+    fe0, fd0, fo0 = m._fineEroded, m._fineDeposited, m._tillOutwashFine
+    te0, td0, to0 = m._tillEroded, m._tillDeposited, m._tillOutwash
 
     m.glacialTill()
 
@@ -748,14 +799,14 @@ def test_ice_glacial_till_dual_lithology(minimal_ice_dual_model):
     dte = MPI.COMM_WORLD.allreduce(m._tillEroded - te0, op=MPI.SUM)
     dtd = MPI.COMM_WORLD.allreduce(m._tillDeposited - td0, op=MPI.SUM)
     assert dte > 0.0, "no till produced; test is vacuous"
-    assert np.isclose(dte, dtd, rtol=1.0e-9), "till solid eroded != deposited"
+    assert np.isclose(dte, dtd + m._tillOutwash - to0, rtol=1.0e-9), "till solid eroded != deposited + outwash"
 
     # Dual-lithology fine budget stays balanced: the fine removed from the pile
     # by abrasion equals the fine laid back down in the moraine.
     dfe = MPI.COMM_WORLD.allreduce(m._fineEroded - fe0, op=MPI.SUM)
     dfd = MPI.COMM_WORLD.allreduce(m._fineDeposited - fd0, op=MPI.SUM)
     assert dfe > 0.0, "no fine abraded; dual-lithology coupling inactive"
-    assert np.isclose(dfe, dfd, rtol=1.0e-6), (
+    assert np.isclose(dfe, dfd + m._tillOutwashFine - fo0, rtol=1.0e-6), (
         f"till fine eroded ({dfe:.4e}) != fine deposited ({dfd:.4e})"
     )
 

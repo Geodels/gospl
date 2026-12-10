@@ -791,7 +791,7 @@
     "key": "on",
     "unit": "bool",
     "default": "True",
-    "meaning": "Carry abraded rock as till and deposit it as moraine (False: send it to the rivers).",
+    "meaning": "Carry abraded rock as till and deposit it as moraine, at most min(ice thickness, room below the highest neighbour) per cell and step, the rest going to the rivers as outwash (False: send it all to the rivers).",
     "range": "True",
     "resolution": "none",
     "notes": "Inert while Kg = 0."

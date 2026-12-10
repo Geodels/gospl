@@ -124,6 +124,9 @@ class IceMesh(object):
             # totals reduced by the till-conservation test).
             self._tillEroded = 0.0
             self._tillDeposited = 0.0
+            # till above the moraine cap, handed to the rivers (m^3)
+            self._tillOutwash = 0.0
+            self._tillOutwashFine = 0.0     # its fine part (dual lithology)
 
         return
 
@@ -569,17 +572,20 @@ class IceMesh(object):
             return
 
         dz_ero = -Eg * self.dt                            # bed lowering (m, ≤0)
+        cap = self._tillCap(dz_ero)
 
         if self.stratNb > 0:
             # Stratigraphy on: route the till through the stratigraphic pile so
             # the abraded material leaves the layers it came from and the
             # moraine is recorded as a fresh deposit (split coarse/fine under
             # dual lithology). See _glacialTillStrata.
-            self._glacialTillStrata(dz_ero, dep_w, owned)
+            self._glacialTillStrata(dz_ero, dep_w, owned, cap)
         else:
             # Bulk bed transport: erode at abrasion cells, deposit the till per
             # the deposition weight. Σ(dz·area) == 0 (rock moved, not created).
-            dz_dep = (Vtot * dep_w) / self.larea
+            dz_all = (Vtot * dep_w) / self.larea
+            dz_dep = np.minimum(dz_all, cap)
+            out = (dz_all - dz_dep) * self.larea          # outwash (m^3)
             dz = dz_ero + dz_dep
             self.tmpL.setArray(dz)
             self.localToGlobal(self.tmpL, self.tmp)
@@ -591,6 +597,13 @@ class IceMesh(object):
             self._tillDeposited += COMM.allreduce(
                 float(np.sum((dz_dep * self.larea)[owned])), op=MPI.SUM
             )
+            # the till above the cap leaves as river load: an erosion-positive
+            # source of this step's sediment routing, without lowering the bed
+            # (the rock was abraded above)
+            self._tillOutwash += COMM.allreduce(float(np.sum(out[owned])), op=MPI.SUM)
+            self.tmpL.setArray(-out / (self.larea * self.dt))
+            self.localToGlobal(self.tmpL, self.tmp)
+            self.Eb.axpy(1.0, self.tmp)
 
         if MPIrank == 0 and self.verbose:
             print(
@@ -600,7 +613,7 @@ class IceMesh(object):
 
         return
 
-    def _glacialTillStrata(self, dz_ero, dep_w, owned):
+    def _glacialTillStrata(self, dz_ero, dep_w, owned, cap=None):
         r"""
         Stratigraphic / dual-lithology coupling for glacial till.
 
@@ -633,6 +646,9 @@ class IceMesh(object):
             else None
         )
         saved_depoFineFrac = self.depoFineFrac.copy()
+        # provenance: erodeStrat below overwrites the river step's provEro
+        provOn = getattr(self, "provOn", False)
+        saved_provEro = self.provEro.copy() if provOn and hasattr(self, "provEro") else None
         lit = getattr(self, "_litMulti", False)
         if lit:
             saved_thL = list(self.thL) if getattr(self, "thL", None) is not None else None
@@ -667,6 +683,8 @@ class IceMesh(object):
             if lit:
                 self.thL = saved_thL
                 self.litShare = saved_share
+            if saved_provEro is not None:
+                self.provEro = saved_provEro
             self.dm.globalToLocal(self.cumED, self.cumEDLocal)
             self.dm.globalToLocal(self.hGlobal, self.hLocal)
             self._tillEroded += 0.0
@@ -675,8 +693,23 @@ class IceMesh(object):
         # Ice-mixed till composition (single fine fraction for the moraine).
         ffrac = fineV / Vsolid if self.stratLith else 0.0
 
-        # --- Deposition: lay the till down per the deposition weight. ---
-        dz_dep = (Vsolid * dep_w) / self.larea            # bulk till thickness (m)
+        # --- Deposition: lay the till down per the deposition weight, up to
+        # the moraine cap; the rest is outwash (river load, below). ---
+        dz_all = (Vsolid * dep_w) / self.larea            # bulk till thickness (m)
+        dz_dep = dz_all if cap is None else np.minimum(dz_all, cap)
+        out = (dz_all - dz_dep) * self.larea              # outwash solid (m^3)
+        provV = None
+        if saved_provEro is not None:
+            # the moraine and the outwash carry the abraded provenance mix
+            provV = np.array([
+                COMM.allreduce(float(np.sum((self.provEro[:, c] * self.dt * self.larea)[owned])),
+                               op=MPI.SUM)
+                for c in range(self.provNb)
+            ])
+            pv = provV.sum()
+            if pv > 0.0:
+                self.depoProvFrac = np.zeros((self.lpoints, self.provNb))
+                self.depoProvFrac[:] = provV / pv
         self.depoFineFrac = np.zeros(self.lpoints, dtype=np.float64)
         self.depoFineFrac[dz_dep > 0.0] = ffrac
         if lit:
@@ -723,6 +756,26 @@ class IceMesh(object):
         if lit:
             self.thL = saved_thL
             self.litShare = saved_share
+        if saved_provEro is not None:
+            self.provEro = saved_provEro
+
+        # Outwash: the till above the moraine cap joins this step's river
+        # sediment source at its cell (erosion-positive solid rate, like the
+        # river step's thCoarse / thFine / thL / provEro), with the abraded
+        # composition; the bed is not lowered again.
+        outTot = COMM.allreduce(float(np.sum(out[owned])), op=MPI.SUM)
+        if outTot > 0.0:
+            self._tillOutwash += outTot
+            rate = out / (self.larea * self.dt)
+            self.thCoarse = self.thCoarse + rate * (coarseV / Vsolid)
+            if self.stratLith:
+                self.thFine = self.thFine + rate * (fineV / Vsolid)
+                self._tillOutwashFine += outTot * (fineV / Vsolid)
+            if lit:
+                self.thL = [self.thL[l] + rate * (litV[l] / Vsolid)
+                            for l in range(self.litNb)]
+            if provV is not None and provV.sum() > 0.0:
+                self.provEro = self.provEro + rate[:, None] * (provV / provV.sum())[None, :]
 
         return
 
@@ -811,6 +864,32 @@ class IceMesh(object):
         if Mtot > 0.0:
             melt *= Atot / Mtot
         return melt
+
+    def _tillCap(self, dz_ero):
+        r"""
+        Largest moraine a cell may receive in one step (m): the ice thickness
+        :math:`H` (the till cannot stand above the ice that carries it), and
+        no more than brings the cell to its highest neighbour (no moraine
+        towers built step after step):
+
+        .. math::
+            c_i = \min\left(H_i,\ \max\left(0,\ \max_{j \in N(i)} z_j - z_i\right)\right)
+
+        on the bed after this step's abrasion. The till routed to a cell
+        beyond :math:`c_i` is outwash: it joins the river load of the cell
+        (``glacialTill``). Without the cap, the till of a whole catchment was
+        laid on its margin cell (4 km in one 5 kyr step at the St Elias coast
+        of a 10 km Earth mesh, 2026-12-10). Rank-local; right on owned nodes.
+
+        :arg dz_ero: bed lowering of the abrasion this step (m, local)
+        :return: cap per node (m, local)
+        """
+        z = self.hLocal.getArray() + dz_ero
+        ngb = self.FVmesh_ngbID[:, : self.maxnb]
+        zn = np.where(ngb >= 0, z[np.maximum(ngb, 0)], -np.inf)
+        room = np.maximum(zn.max(axis=1) - z, 0.0)
+        H = np.maximum(self.iceHL.getArray(), 0.0)
+        return np.minimum(H, room)
 
     def _routeTill(self, Vero, Vtot, owned):
         r"""

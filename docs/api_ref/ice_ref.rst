@@ -32,6 +32,7 @@ Class IceMesh
       ~IceMesh._glacialTillStrata
       ~IceMesh._glacialMeltwater
       ~IceMesh._routeTill
+      ~IceMesh._tillCap
 
 Public functions
 ---------------------
@@ -51,3 +52,4 @@ Private functions
 .. automethod:: flow.iceplex.IceMesh._glacialTillStrata
 .. automethod:: flow.iceplex.IceMesh._glacialMeltwater
 .. automethod:: flow.iceplex.IceMesh._routeTill
+.. automethod:: flow.iceplex.IceMesh._tillCap
