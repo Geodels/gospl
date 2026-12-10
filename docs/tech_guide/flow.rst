@@ -233,9 +233,14 @@ steps.
 
 With ``sea: connected: True`` (December 2026) the sea is the water connected to the open ocean:
 
-* the depression fill starts only from the deepest cell of a global mesh, or from the open boundary
-  cells of a flat mesh, whatever ``oFill``; a basin below sea level closed by land above it is then a
-  depression like any other;
+* the depression fill starts only from the open ocean of a global mesh, every cell deeper than
+  ``sea: seed_depth`` (default -3000 m) below sea level (the deepest cell when none is), or from the
+  open boundary cells of a flat mesh, whatever ``oFill``; a basin below sea level closed by land above
+  it is then a depression like any other. Until 2026-12-10 the deepest cell was the only seed of a
+  global mesh, so a single hole deeper than the deepest trench (a glacial-till spike that collapsed to
+  -13.7 km on a continent's edge) seeded the fill from land and the whole ocean, behind a sill above sea
+  level, became a lake; runs without such a hole are unchanged on land, and the deep-sea depressions
+  below ``seed_depth`` are no longer filled in this (river) fill;
 * its depth is measured from its true bottom, so its closed lake level, set by the evaporation balance
   above, can lie below sea level (the volume between the bottom and sea level is counted as already full,
   as before, so the spill test is unchanged, and the level the step's inflow fills is at least sea level);

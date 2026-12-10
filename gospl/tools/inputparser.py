@@ -864,6 +864,13 @@ class ReadYaml(object):
         # ocean (deep fill seeds, or the open edges of a flat model); basins
         # below sea level behind a higher sill are lakes (PITFill._landlocked).
         self.seaConnected = bool(self._get_param("sea", "connected", default=False))
+        # Global mesh with `sea: connected`: every cell deeper than
+        # `seed_depth` below sea level seeds the depression fill (the open
+        # ocean), not only the lowest point, so one deep hole made by any
+        # process cannot decide where the ocean is (PITFill._fillLevel).
+        self.seaSeedDepth = float(self._get_param("sea", "seed_depth", default=-3000.0))
+        if self.seaSeedDepth >= 0.0:
+            raise ValueError("sea: seed_depth must be negative (m below sea level)")
 
         if seafile is not None:
             try:

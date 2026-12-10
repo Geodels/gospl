@@ -2753,6 +2753,15 @@
     "range": "True for global or regional models with landlocked basins below sea level (Caspian, Dead Sea)",
     "resolution": "none",
     "notes": "The depression fill no longer starts from sea level + oFill, so oFill only sets the marine and gravity-current routing surfaces."
+   },
+   {
+    "key": "seed_depth",
+    "unit": "m",
+    "default": "-3000",
+    "meaning": "Global mesh with connected: every cell deeper than this below sea level is open ocean and seeds the depression fill (the deepest cell when none is), so a single deep hole on land cannot turn the ocean into a lake.",
+    "range": "-1500 to -4000: below the floor of every landlocked basin (Caspian about -1000 m), above the abyssal plains",
+    "resolution": "none",
+    "notes": "Only read with connected: True on a global mesh. Before 2026-12-10 the deepest cell was the only seed."
    }
   ]
  },

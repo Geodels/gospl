@@ -960,12 +960,18 @@ class PITFill(object):
         first call (the outlet count is reduced once and cached).
 
         With ``sea: connected`` (``seaConnected``) the seeds are only the
-        true outlets: the lowest point of a global mesh, from which the fill
-        floods the whole ocean, or the open edges of a flat model. ``oFill``
-        then no longer applies to this fill (it still sets the marine routing
-        fill), so a basin below sea level behind a sill is never a seed
-        whatever its depth: its filled surface stands at its sill, above sea
-        level, which is what makes it a lake (``_landlocked``).
+        true outlets: on a global mesh the open ocean, every cell deeper than
+        ``sea: seed_depth`` (default -3000 m) below sea level, from which the
+        fill floods the whole ocean (the lowest point when no cell is that
+        deep); the open edges of a flat model. ``oFill`` then no longer
+        applies to this fill (it still sets the marine routing fill), so a
+        basin below sea level behind a sill shallower than ``seed_depth`` is
+        never a seed: its filled surface stands at its sill, above sea level,
+        which is what makes it a lake (``_landlocked``). Until 2026-12-10 the
+        lowest point was the only seed of a global mesh: a single hole
+        deeper than the deepest trench (a glacial-till spike that collapsed
+        to -13.7 km) seeded the fill from land, and the whole ocean, behind a
+        sill above sea level, became a lake.
 
         :arg minh: global minimum elevation (with the global-mesh nudge)
         :return: the fill level
@@ -973,7 +979,7 @@ class PITFill(object):
         level = self.sealevel + self.oFill
         if getattr(self, "seaConnected", False):
             if not self.flatModel:
-                return minh
+                return max(minh, self.sealevel + getattr(self, "seaSeedDepth", -3000.0))
             if getattr(self, "_nOutletsGlobal", None) is None:
                 outl = getattr(self, "outletIDs", None)
                 n = 0 if outl is None else len(outl)

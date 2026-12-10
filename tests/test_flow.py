@@ -1715,6 +1715,80 @@ def _at(m, x0, y0):
     return get, i, MPI.COMM_WORLD.rank == best[1]
 
 
+def test_connected_sea_survives_a_deep_hole(tmp_path, monkeypatch):
+    """
+    Protects: the seeds of the depression fill of a global mesh with
+    ``sea: connected`` (``PITFill._fillLevel``, ``sea: seed_depth``). The
+    lowest point used to be the only seed: a single hole deeper than the
+    deepest trench (a glacial-till spike that collapsed to -13.7 km on a
+    continent's edge, 2026-12-10) seeded the fill from land, the ocean behind
+    a sill above sea level became a lake, and the pelagic rain, carbonate and
+    gravity currents stopped. Every cell deeper than ``seed_depth`` (-3000 m)
+    now seeds the fill. A sphere: ocean at -4000 m, a continent at +500 m with
+    a -12 km hole and a basin 500 m below sea level behind its rim; the ocean
+    must stay sea and the basin a lake.
+    """
+    from scipy.spatial import ConvexHull
+    from gospl.model import Model
+
+    n, R = 3000, 6378137.0
+    k = np.arange(n) + 0.5
+    phi = np.arccos(1 - 2 * k / n)
+    th = np.pi * (1 + 5 ** 0.5) * k
+    u = np.c_[np.cos(th) * np.sin(phi), np.sin(th) * np.sin(phi), np.cos(phi)]
+    v = R * u
+    cells = ConvexHull(v).simplices.astype(np.int32)
+    ang = lambda c: np.degrees(np.arccos(np.clip(u @ np.asarray(c, float), -1, 1)))
+    z = np.full(n, -4000.0)
+    z[ang([0, 0, 1]) < 40.0] = 500.0                       # continent
+    basin = ang([np.sin(np.radians(15)), 0, np.cos(np.radians(15))]) < 8.0
+    z[basin] = -500.0                                      # landlocked basin
+    hole = int(np.argmin(ang([-np.sin(np.radians(20)), 0, np.cos(np.radians(20))])))
+    z[hole] = -12000.0                                     # the deepest point, on land
+    np.savez(tmp_path / "sph.npz", v=v, c=cells, z=z)
+    (tmp_path / "sph.yml").write_text("""name: deep hole
+domain:
+    npdata: ['sph','v','c','z']
+    flowdir: 5
+time:
+    start: 0.
+    end: 2500.
+    tout: 2500.
+    dt: 2500.
+spl:
+    K: 1.e-12
+    d: 0.
+    m: 0.5
+sea:
+    position: 0.
+    connected: True
+climate:
+  - start: 0.
+    uniform: 1.
+output:
+    dir: 'out'
+""")
+    monkeypatch.chdir(tmp_path)
+    m = Model("sph.yml", verbose=False, showlog=False)
+    try:
+        m.applyForces()
+        m.flowAccumulation()
+        from mpi4py import MPI
+        h = m.hLocal.getArray()
+        own = m.inIDs == 1
+        ll = m._landlocked(h)
+        ocean = own & (h < -3500.0)
+        lake = own & (h > -600.0) & (h < -400.0)
+        S = lambda b: MPI.COMM_WORLD.allreduce(int(b.sum()), op=MPI.SUM)
+        nocean, nll_ocean = S(ocean), S(ocean & ll)
+        nlake, nll_lake = S(lake), S(lake & ll)
+    finally:
+        m.destroy()
+    assert nocean > 1000 and nlake > 0
+    assert nll_ocean == 0, "the ocean became a lake (%d of %d cells)" % (nll_ocean, nocean)
+    assert nll_lake == nlake, "the basin behind its rim is not a lake"
+
+
 @pytest.mark.parametrize("connected", [False, True])
 def test_landlocked_basin_is_a_lake(connected, tmp_path, monkeypatch):
     """
