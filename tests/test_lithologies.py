@@ -40,6 +40,9 @@ COARSE2 = ("    lithologies:\n      - {name: coarse2, size: coarse, phi0: 0.49, 
            "z0: 3700.0, k_factor: 1.0, diff_factor: 1.0, bedrock_frac: 0.3}\n")
 
 
+TOL_CARRY = 1.0e-3   # columns vs deposit, relative to the 30 m input
+
+
 def _case(tmp_path, name, split=None, extra=""):
     """minimal_dual.yml in tmp_path, optionally with a lithology split
     (``fine``: fine + identical fine2, the fine bedrock share halved;
@@ -290,6 +293,65 @@ def test_marine_columns_read_as_composition(tmp_path):
             sh = np.asarray(m.litShare)[1]
             assert np.all(np.isfinite(sh)) and sh.min() >= 0.0 and sh.max() <= 1.0
             assert sh[a].max() < 0.3 and sh[~a].min() > 0.7
+        finally:
+            m.destroy()
+    finally:
+        os.chdir(cwd)
+
+
+def test_marine_columns_follow_the_deposit(tmp_path):
+    """
+    Protects: ``hillSLP._carryColumns``. The marine diffusion moves the
+    deposit by the slope of the whole seafloor; the tracer columns must move
+    with it, so after the diffusion each node's columns add up to its
+    diffused deposit and each column keeps its volume. Before 2026-12-10 the
+    columns were diffused separately by their own thickness gradients: a
+    deposit sliding down a slope left them behind (trenches of the 10 km
+    Earth mesh filled with 100 m a step and held almost no column, and the
+    lithology balance then labelled them carbonate mud); here they were up
+    to 300 times the deposit.
+    """
+    from mpi4py import MPI
+    from gospl.model import Model
+
+    cwd = os.getcwd()
+    os.chdir(tmp_path)
+    try:
+        m = Model(_case(tmp_path, "carry", split="fine"), verbose=False, showlog=False)
+        try:
+            assert m.marineSolver == "picard"
+            m.tEnd = m.tNow + 0.5 * m.dt
+            m.runProcesses()                     # one step: sea mask, operators
+            h = m.hLocal.getArray()
+            sea = np.zeros(m.lpoints, dtype=bool)
+            sea[m.seaID] = True
+            assert sea.sum() > 20
+            # 30 m on the shallow half of the sea, two columns by node parity
+            depth = m.sealevel - h
+            dh = np.where(sea & (depth < np.median(depth[sea])), 30.0, 0.0)
+            a = (np.arange(m.lpoints) % 2 == 0).astype(float)
+            cols = np.column_stack([dh * a, dh * (1.0 - a)])
+            # a diffusion number of order one on the fixture's 100 km cells
+            m.nlK, m.dt = 1.0e6, 1.0e4
+            m._diffuseOcean(dh, provThick=cols)
+            m.dm.globalToLocal(m.tmp, m.tmpL)
+            nd = m.tmpL.getArray().copy()
+            q = m._marDiffProv
+            own = m.inIDs == 1
+            comm = MPI.COMM_WORLD
+            moved = comm.allreduce(float((np.abs(nd - dh) * m.larea)[own].sum()))
+            assert moved > 0.05 * comm.allreduce(float((dh * m.larea)[own].sum()))
+            # each node's columns are its deposit (to the solver tolerance)
+            err = np.abs(q.sum(axis=1) - nd)[own]
+            assert err.max() < TOL_CARRY * 30.0, err.max()
+            # the deposit spread onto bare cells carries both columns
+            gained = own & (dh == 0.0) & (nd > 0.1)
+            gq = comm.allreduce(q[gained].sum(axis=0))
+            assert np.all(gq > 0.0)
+            for c in range(2):
+                vin = comm.allreduce(float((cols[own, c] * m.larea[own]).sum()))
+                vout = comm.allreduce(float((q[own, c] * m.larea[own]).sum()))
+                np.testing.assert_allclose(vout, vin, rtol=1.0e-6)
         finally:
             m.destroy()
     finally:

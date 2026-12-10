@@ -66,6 +66,14 @@ The shares are the composition of what arrived, inside its group:
   Earth mesh, it was zero and the coarse group was all carbonate sand. Earlier
   marine stratigraphy of multi-lithology runs overstates the carbonate sand
   there; the deposited volumes and the budgets per lithology were right.)
+  Since 2026-12-10 the columns are moved by the face fluxes of the marine
+  diffusion itself, each face carrying the composition of the cell it leaves
+  (implicit upwind, one drainage-order solve per column and sub-step), so they
+  add up to the deposit and follow it down the seafloor slope. Before, they
+  were diffused by their own thickness gradients: material sliding into a
+  trench left them behind, and the balance below gave the trench the surplus
+  carbonate mud (103 m of ``carb_mud``, 99.8 %, in one step of the Middle
+  America trench on the 10 km Earth mesh, where the river mud should be).
   The depth-biased fine fraction then fixes
   each cell's fine and coarse volumes, and the routed mix is balanced by
   iterative proportional fitting so that each cell keeps its group volume and
@@ -97,9 +105,17 @@ slope, the clastic deposition rate of the previous step, the turbid plume of
 the river fine load, the open-water index and the sea-surface temperature.
 
 *Turbid plume* (``turbidity`` response). The plume is
-:math:`(I - L^2 \nabla^2)\, c = q` with land as identity rows (:math:`c = 0`
-there), the operator of the clay decay and of the solute plume, and the
-response factor is read at :math:`c`. Its source :math:`q` (m/yr) is either
+:math:`(I - L^2 \nabla^2)\, c = q` in the sea with no flux across the coast
+(the faces between sea and land cells are removed from the sea rows; the land
+cells are identity rows with :math:`c = 0`), shared with the solute plume, and
+the response factor is read at :math:`c`. The plume keeps the volume of its
+source, :math:`\sum c A = \sum q A` (except what reaches the open edges of a
+flat mesh). Until 2026-12-10 the land held :math:`c = 0` as a boundary value,
+as in the clay decay: a source next to the coast (every river mouth) lost most
+of its volume to the land (98.6 % of the river mud of the 10 km Earth mesh,
+plume values 1e-9 to 1e-7 m/yr next to the largest mouths), so the response
+hardly acted near rivers; thresholds calibrated on earlier runs are too low
+for the corrected plume. Its source :math:`q` (m/yr) is either
 
 - ``source: transport`` (default): the river mud carried through each marine
   cell by the clinoform routing of the previous step, per unit area and
@@ -307,8 +323,10 @@ Link to the geochemistry
 
 *Coastal plume* (``solute`` response). With :math:`q_k` the river dissolved
 load of species :math:`k` delivered at the coastal exits per unit area, the
-plume is :math:`(I - L^2 \nabla^2)\, c_k = q_k` with land as identity rows
-(the operator of the clay decay); the response factor is read at :math:`c_k`.
+plume is :math:`(I - L^2 \nabla^2)\, c_k = q_k` with no flux across the coast,
+as the turbid plume (land as identity rows, no boundary value; until
+2026-12-10 the land held :math:`c_k = 0` and absorbed most of the plume); the
+response factor is read at :math:`c_k`.
 
 *Supply-limited burial* (``carbonate_supply``). With :math:`R_k` the marine
 reservoir of the species (accumulated from the rivers by the geochemistry) and

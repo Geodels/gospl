@@ -195,6 +195,49 @@ def test_carbonate_turbidity(tmp_path, monkeypatch):
               verbose=False, showlog=False)
 
 
+def test_turbidity_plume_keeps_a_river_mouth_load(tmp_path, monkeypatch):
+    """A river mouth is next to land: the plume of its load must keep the
+    whole delivered volume (the coast is a no-flux wall), and it must stay
+    above the response thresholds next to the source. Until 2026-12-10 the
+    land rows held c = 0, so a source on the coast lost most of its volume
+    to the land (98.6 % of the river mud of the 10 km Earth mesh) and the
+    turbidity response never acted near the large rivers."""
+    from gospl.model import Model
+
+    monkeypatch.chdir(tmp_path)
+    L = 1.0e5
+    block = ("carbonate:\n    factories:\n      - {name: a, growth: 500., response: "
+             "[{control: turbidity, length: %g, source: mouths, x: [0., 1.e-4], "
+             "f: [1., 0.]}]}\n\n" % L)
+    m = Model(_case(tmp_path, "tm", block), verbose=False, showlog=False)
+    try:
+        h = m.hLocal.getArray()
+        land = h >= m.sealevel
+        sea = (~land) & (m.lFill <= m.sealevel)
+        nb = m.FVmesh_ngbID[:, : m.maxnb]
+        coast = sea & np.array([np.any(land[n[n >= 0]]) for n in nb])
+        assert coast.any() and land.any()
+        far = np.ones(m.lpoints, dtype=bool)
+        if m.flatModel and len(m.outletIDs):
+            # away from the open edges, which absorb the plume
+            xyz = m.lcoords
+            d = np.min(np.linalg.norm(xyz[:, None, :2] - xyz[m.outletIDs][None, ::4, :2],
+                                      axis=2), axis=1)
+            far = d > 8 * L
+        cand = np.where(coast & far)[0]
+        assert len(cand)
+        i = cand[0]
+        v = np.zeros(m.lpoints)
+        v[i] = 1.0e9                                     # m3/yr of fine load
+        m.vSedFLocal.setArray(v)
+        c = m._carbTurbidity(L, "mouths")
+        assert np.all(c >= 0.0) and np.all(c[land] == 0.0)
+        np.testing.assert_allclose((c * m.larea).sum(), 1.0e9, rtol=1.0e-6)
+        assert np.argmax(c) == i
+    finally:
+        m.destroy()
+
+
 def test_carbonate_turbidity_transport(tmp_path, monkeypatch):
     """`source: transport` (default): the marine routing records the river
     mud carried through each cell; every deposited part of it passed through

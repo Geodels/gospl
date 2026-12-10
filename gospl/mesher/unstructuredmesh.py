@@ -1488,7 +1488,7 @@ class UnstMesh(object):
             # geochemistry plume of the carbonate factories (carbplex)
             "_plumeMat", "_ksp_plume",
             "_soluteMat", "_ksp_solute", "_ksp_solute_lu",
-            "dMat1", "_colG", "_colL",
+            "dMat1", "_colG", "_colL", "_colB", "_colX",
         ):
             obj = getattr(self, name, None)
             if obj is not None:

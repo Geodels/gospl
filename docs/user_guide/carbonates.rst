@@ -292,7 +292,10 @@ Parameters
        needs the mud to settle where the factory is. ``{control: turbidity,
        length: 1.e4, x: [0., 1.e-4], f: [1., 0.]}`` stops production where the
        plume carries 0.1 mm/yr of mud; the values depend on the source
-       (the throughflow counts the mud at every cell it crosses).
+       (the throughflow counts the mud at every cell it crosses). The plume
+       keeps the volume of its source (the coast is a no-flux wall, since
+       2026-12-10: before, the land absorbed most of the plume of a river
+       mouth, and thresholds chosen on such runs are too low).
    * - ``temperature``
      - °C
      - Sea-surface temperature from the ``sst`` block (below). For reef

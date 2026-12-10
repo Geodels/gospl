@@ -335,8 +335,12 @@ How it works:
   spatially-resolved source mix:
 
   - **Marine** — the per-class sediment delivered to the sea is routed through
-    the clinoform cascade *and* diffused in lockstep with the total deposit
-    (``_distOcean`` + ``_diffuseProvTracers``), so each offshore cell carries the
+    the clinoform cascade *and* carried by the face fluxes of the marine
+    diffusion (``_distOcean`` + ``_carryColumns``; implicit upwind, each face
+    takes the composition of the cell it leaves; before 2026-12-10 the classes
+    were diffused separately with ``_diffuseProvTracers``, which left them
+    behind where the seafloor slope moved the deposit, and which the ``ts``
+    marine solver still uses), so each offshore cell carries the
     source that actually drained to it rather than an ocean-wide average
     (``_marineProvFraction``).
   - **Continental pit / lake** — each depression keeps its cascade-retained mix,

@@ -37,6 +37,7 @@ Class CarbMesh
       ~CarbMesh._carbPlume
       ~CarbMesh._carbTurbidity
       ~CarbMesh._screenedOp
+      ~CarbMesh._wallDiffMat
       ~CarbMesh._carbPlumeSolve
       ~CarbMesh._carbDrawdown
       ~CarbMesh._initSST
@@ -89,5 +90,6 @@ Private functions
 .. automethod:: sed.carbplex.CarbMesh._carbPlume
 .. automethod:: sed.carbplex.CarbMesh._carbTurbidity
 .. automethod:: sed.carbplex.CarbMesh._screenedOp
+.. automethod:: sed.carbplex.CarbMesh._wallDiffMat
 .. automethod:: sed.carbplex.CarbMesh._carbPlumeSolve
 .. automethod:: sed.carbplex.CarbMesh._carbDrawdown

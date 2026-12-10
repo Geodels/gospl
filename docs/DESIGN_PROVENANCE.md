@@ -245,6 +245,15 @@ and no depositional sorting, so there is no `_surfaceLithoK/D` or
   `stratH`, relerr ~9e-25), validated np=1-vs-np=2 (deadlock-free; clean
   per-region separation, frac0 ≈ 1.0 in source-0 territory vs ≈ 2e-8 in source-1).
 
+  **Flux carry (2026-12-10, supersedes the diffusion lockstep below for the
+  Picard solver):** `hillslope._carryColumns` moves the classes with the face
+  fluxes of each Picard sub-step, implicit upwind (`(D_i + O_i) g_i - sum_n
+  I_ni g_n = V_i` per class, solved in drainage order), so the columns add up
+  to the deposit and follow it wherever the seafloor slope moves it. The
+  lockstep below diffused them by their own thickness gradients and left them
+  behind on slopes (trenches of the 10 km Earth mesh held almost no column).
+  `GOSPL_MARINE_COLFLUX=0` and the `ts` solver keep the lockstep.
+
   **Diffusion lockstep** (`hillslope._diffuseProvTracers`): `_distOcean` only
   deposits at the proximal, clinoform-capacity-limited marine nodes (~10-15 %),
   then the non-linear marine diffusion `_diffuseOcean` (`∂h/∂t = ∇·(Cd∇h)`,

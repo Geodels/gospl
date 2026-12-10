@@ -259,8 +259,23 @@ Marine and lake deposition
    * - marine flow-direction smoothing (``marsmooth_``)
      - KSP Richardson + ``bjacobi``, cached
      - ``marsmooth_`` options.
-   * - lithology and provenance columns in the marine diffusion
-       (``provdiff_``)
+   * - lithology and provenance columns in the marine diffusion,
+       Picard solver (default, since 2026-12-10)
+     - carried by the face fluxes of each Picard sub-step
+       (``_carryColumns``): per column, the implicit upwind system
+       :math:`(D_i + O_i) g_i - \sum_n I_{ni} g_n = V_i` (deposit, outflow,
+       inflows) solved in drainage order like the flow routing
+       (``_solve_KSP`` with ``dag``; the fluxes go downhill, so the system is
+       acyclic)
+     - ``GOSPL_MARINE_COLFLUX=0`` restores the separate column diffusion
+       below. Cost (December 2026, 10 km Earth mesh, 6.1 M nodes, 4 ranks,
+       one step with 4 lithologies and coarse clastic, 20 sub-steps): 33 s
+       a step against 30 s for the separate diffusion; the whole marine
+       diffusion 67 s against 66 s (the system assembled in one CSR pass on
+       the owned rows and ordered once per sub-step for all columns; with a
+       generic sparse assembly and one ordering per column it was 74 s)
+   * - lithology and provenance columns in the marine diffusion, ``ts``
+       solver or ``GOSPL_MARINE_COLFLUX=0`` (``provdiff_``)
      - the operator of the bulk diffusion, the same number of backward-Euler
        sub-steps, Richardson + ``bjacobi`` (ILU(0)); since November 2026 all
        columns are iterated together (the same iteration and stopping test,

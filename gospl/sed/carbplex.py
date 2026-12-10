@@ -1,3 +1,4 @@
+import os
 import numpy as np
 import petsc4py
 from mpi4py import MPI
@@ -6,6 +7,9 @@ from gospl import COMM, PCOMM
 from time import process_time
 
 from gospl.tools.constants import CARB_SUBSTEP_GROWTH, DEPOSIT_FLOOR, ICE_COVER_MIN
+
+if "READTHEDOCS" not in os.environ:
+    from gospl._fortran import sethillslopecoeff
 
 MPIrank = PCOMM.Get_rank()
 
@@ -130,8 +134,8 @@ class CarbMesh(object):
         Coastal plume of a geochemistry species (``solute`` response, phase
         C6): the river dissolved load of the species delivered at the coast
         this step (``riverSoluteSp`` at the coastal exits, per unit area)
-        spread offshore by ``(I - L^2 lap) c = q``, land as identity rows
-        (holding their own input). Units: solute per m2 per yr. The operator is
+        spread offshore by ``(I - L^2 lap) c = q``, no flux across the coast
+        (``_carbPlumeSolve``). Units: solute per m2 per yr. The operator is
         cached until the coast moves (``_screenedOp``); cached solver ``_ksp_plume``.
         Collective. Scratch: ``tmp``, ``tmpL``, ``tmp1``.
         """
@@ -148,7 +152,8 @@ class CarbMesh(object):
     def _carbTurbidity(self, L, source="transport"):
         """
         Turbid plume of the river mud (``turbidity`` response), spread along
-        and off the coast by ``(I - L^2 lap) c = q``, land as identity rows.
+        and off the coast by ``(I - L^2 lap) c = q``, no flux across the coast
+        (``_carbPlumeSolve``).
         ``c`` is in m/yr of mud per unit area and decays as ``exp(-d / L)``
         away from its source ``q``:
 
@@ -172,7 +177,7 @@ class CarbMesh(object):
             q = np.zeros(self.lpoints) if r is None else np.where(sea, r, 0.0)
         return self._carbPlumeSolve(q, L)
 
-    def _screenedOp(self, name, L, land):
+    def _screenedOp(self, name, L, land, wall=False):
         """
         Cached screened-diffusion operator ``I - L^2 nabla^2`` with the land
         cells fixed (``_buildDiffMat``) for the plume (``name='plume'``) or
@@ -180,6 +185,14 @@ class CarbMesh(object):
         the land mask changes. The decision is reduced across ranks (the
         assembly is collective); a rebuilt operator equals the cached one when
         nothing changed. Returns (matrix, rebuilt). Collective.
+
+        With ``wall`` the coast is a no-flux boundary: the faces between a sea
+        cell and a land cell are removed from the sea row (their coefficient
+        taken off the diagonal), so the land rows, still identity, no longer
+        set the sea value. The plume then keeps the whole volume of its
+        source, ``sum(c A) = sum(q A)`` (the open edges of a flat mesh stay
+        absorbing). Without it the land acts as ``c = 0`` next to the river
+        mouths (the clay decay's ``c = 1`` is the wanted boundary value).
         """
         mat = getattr(self, "_%sMat" % name)
         key = getattr(self, "_%sKey" % name, None)
@@ -189,21 +202,48 @@ class CarbMesh(object):
             if mat is not None:
                 mat.destroy()
             kd = np.full(self.lpoints, L * L, dtype=np.float64)
-            mat = self._buildDiffMat(kd, fixed=land)
+            if wall:
+                mat = self._wallDiffMat(kd, land)
+            else:
+                mat = self._buildDiffMat(kd, fixed=land)
             setattr(self, "_%sMat" % name, mat)
             setattr(self, "_%sKey" % name, (L, land.copy()))
         return mat, changed
 
+    def _wallDiffMat(self, kd, land):
+        """
+        ``I - lap(kd)`` with the land cells as identity rows and no flux
+        across the coast: in each sea row the coefficients of the land
+        neighbours are moved to the diagonal (``_screenedOp`` with ``wall``).
+        The face coefficients are those of ``_buildDiffMat`` (rank-local
+        arrays, assembled like it).
+        """
+        coeffs = sethillslopecoeff(self.lpoints, kd)
+        if self.flatModel:
+            coeffs[self.outletIDs, 1:] = 0.0
+            coeffs[self.outletIDs, 0] = 1.0
+        nb = self.FVmesh_ngbID[:, : self.maxnb]
+        data = coeffs[:, 1 : 1 + self.maxnb]
+        cut = (data != 0.0) & (nb >= 0) & land[np.maximum(nb, 0)] & ~land[:, None]
+        coeffs[:, 0] += np.where(cut, data, 0.0).sum(axis=1)
+        data[cut] = 0.0
+        coeffs[land, 1:] = 0.0
+        coeffs[land, 0] = 1.0
+        return self._assembleDiffMat(coeffs)
+
     def _carbPlumeSolve(self, q, L):
-        """Solve ``(I - L^2 lap) c = q`` with land as identity rows (the
-        operator rebuilt each call, the coast moves; cached solver
-        ``_ksp_plume``) and return the local ``max(c, 0)``. Shared by the
+        """Solve ``(I - L^2 lap) c = q`` with land as identity rows and no
+        flux across the coast (``_screenedOp`` with ``wall``: the plume keeps
+        the whole volume of its source; until 2026-12-10 the land held
+        ``c = 0`` and absorbed 98.6 % of the river mud of the 10 km Earth
+        mesh); operator cached until the coast moves, cached solver
+        ``_ksp_plume``. Returns the local ``max(c, 0)``. Shared by the
         ``solute`` and ``turbidity`` plumes. Collective. Scratch: ``tmp``,
         ``tmpL``, ``tmp1``."""
         land = self.hLocal.getArray() >= self.sealevel
         if getattr(self, "seaConnected", False):
             land |= self._landlocked(self.hLocal.getArray())
-        mat, rebuilt = self._screenedOp("plume", L, land)
+        mat, rebuilt = self._screenedOp("plume", L, land, wall=True)
         if self._ksp_plume is None:
             # The same stiff screened operator as the clay decay: algebraic
             # multigrid where PETSc has hypre (block Jacobi needed hundreds of

@@ -530,6 +530,10 @@ def test_marine_tracer_columns_batched(minimal_prov_multi_model):
     import gospl.sed.hillslope as hs
 
     model = minimal_prov_multi_model
+    # the separate column diffusion (the `ts` solver and
+    # GOSPL_MARINE_COLFLUX=0); the Picard default carries the columns with
+    # its fluxes (`_carryColumns`)
+    model._colFluxOn = False
     orig = hs.hillSLP._diffuseProvTracers
     origC = hs.hillSLP._diffuseColumns
     rec, used = [], []

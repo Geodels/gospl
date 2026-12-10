@@ -90,6 +90,13 @@ class hillSLP(object):
         # Tracer columns of the marine diffusion solved together
         # (`_diffuseColumns`); GOSPL_COLUMN_BATCH=0 keeps one KSP per column.
         self._colBatchOn = os.environ.get("GOSPL_COLUMN_BATCH", "1") != "0"
+        # Tracer columns carried by the face fluxes of the Picard marine
+        # diffusion (`_carryColumns`, 2026-12-10); GOSPL_MARINE_COLFLUX=0 keeps
+        # the separate column diffusion (`_diffuseProvTracers`).
+        self._colFluxOn = os.environ.get("GOSPL_MARINE_COLFLUX", "1") != "0"
+        self._colCarry = None
+        self._colB = None
+        self._colX = None
         self._colG = None
         self._colL = None
 
@@ -1349,9 +1356,19 @@ class hillSLP(object):
         """
 
         t0 = process_time()
+        # With the Picard solver the columns ride the solve's own face fluxes
+        # (`_carryColumns`): `_colCarry` holds their volumes and is advanced
+        # in each sub-step. The TS solver leaves it untouched (then the
+        # separate column diffusion of `_diffuseProvTracers` is used).
+        carry = (provThick is not None and self._colFluxOn
+                 and getattr(self, "marineSolver", "ts") in ("picard", "linear"))
+        self._colCarry = provThick * self.larea[:, None] if carry else None
+        self._colCarried = False
         ndepo = self._diffuseImplicit(
             dh, self.seaID, self.nlK, label="marine"
         )
+        carried = self._colCarry if self._colCarried else None
+        self._colCarry = None
 
         # Mass conservation. `_diffuseImplicit` solves the diffusion on the
         # ABSOLUTE seafloor (`bed + dh`) and clamps its result to >= 0 (a fresh
@@ -1399,7 +1416,13 @@ class hillSLP(object):
         self.tmpL.setArray(ndepo)
         self.localToGlobal(self.tmpL, self.tmp)
 
-        if provThick is not None:
+        if carried is not None:
+            q = carried / self.larea[:, None]
+            q[q < 0.0] = 0.0
+            if vout > 0.0:
+                q *= scale
+            self._marDiffProv = q
+        elif provThick is not None:
             self._diffuseProvTracers(ndepo, provThick)
 
         if MPIrank == 0 and self.verbose:
@@ -1514,6 +1537,151 @@ class hillSLP(object):
                 if np.all(zn <= ttol):
                     break
         return X
+
+    def _carryColumns(self, nlC, h, zb, dt_sub):
+        r"""
+        Move the tracer columns of the marine diffusion (provenance classes,
+        lithologies, coarse clastic) with the face fluxes of one Picard
+        sub-step, each face carrying the composition of the cell it leaves.
+
+        The sub-step solved :math:`(I + \Delta t\, L) h^{k+1} = h^k` with
+        ``L`` = ``nlC`` (``_donorDiffCoeffs``: row ``i``, face to neighbour
+        ``n``, ``nlC[i, 1+p] = -v_{in}``), so the volume crossing the face is
+        :math:`F_{in} = \Delta t\, A_i v_{in} (h_i^{k+1} - h_n^{k+1})` (out of
+        ``i`` when positive; the finite-volume faces are symmetric, so row
+        ``n`` sees the same volume). With :math:`D_i` the deposit volume at
+        the end of the sub-step, :math:`O_i` its outflow and :math:`I_{ni}` the
+        inflow from ``n``, the total obeys :math:`D_i + O_i - \sum_n I_{ni} =
+        V_i` (the deposit at the start). Each column ``c`` takes the same
+        balance with the outflow at the cell's END-of-sub-step composition
+        :math:`g_{c,i}` (implicit upwind: material passing through a cell in
+        the sub-step leaves with the mix it arrived with):
+
+        .. math::
+            (D_i + O_i)\, g_{c,i} - \sum_n I_{ni}\, g_{c,n} = V_{c,i},
+
+        a downhill (acyclic) transport system like the flow routing, solved
+        per column in drainage order (``_solve_KSP`` with ``dag``). Its
+        solution is non-negative, conserves each column exactly (to the
+        solve tolerance), and its columns add up to the deposit
+        (:math:`\sum_c g_c = 1` where :math:`D > 0`): the material keeps its
+        label wherever the seafloor slope moves it, and a deposit sliding into
+        a trench takes the composition of the slope it came from. An explicit
+        update with the start composition over-drained cells that receive and
+        pass on material in the same sub-step (export above the start volume).
+
+        The separate column diffusion it replaces (``_diffuseProvTracers``,
+        kept for the ``ts`` solver and ``GOSPL_MARINE_COLFLUX=0``) spreads a
+        column by its own thickness gradient, not by the seafloor slope: on the
+        10 km Earth mesh trenches filled with 100 m a step held almost no
+        column, and the lithology balance of ``SEAMesh._marineLitShare`` then
+        put the surplus carbonate mud there (99.8 % ``carb_mud`` in the Middle
+        America trench, 2026-12-10).
+
+        Advances ``self._colCarry`` (volumes, ``(lpoints, nC)``) in place;
+        owned rows assembled, ghosts synced. Collective. Scratch: none (its own
+        ``_colG``/``_colL``/``_colB``/``_colX``).
+
+        :arg nlC: the sub-step's operator ``L`` (lpoints, 1 + K)
+        :arg h: the sub-step's solution, local and halo-synced
+        :arg zb: the bed under the deposit (local)
+        :arg dt_sub: sub-step (yr)
+        """
+        V = self._colCarry
+        own = self.glIDs
+        if self._colG is None:
+            self._colG = self.hGlobal.duplicate()
+            self._colL = self.hLocal.duplicate()
+        if getattr(self, "_colB", None) is None:
+            self._colB = self.hGlobal.duplicate()
+            self._colX = self.hGlobal.duplicate()
+
+        K = nlC.shape[1] - 1
+        ngb = self.FVmesh_ngbID[:, :K]
+        valid = ngb >= 0
+        nn = np.where(valid, ngb, 0)
+        v = np.where(valid, -nlC[:, 1:], 0.0)
+        # volume through each face (local rows; only the owned rows are used)
+        F = dt_sub * self.larea[:, None] * v * (h[:, None] - h[nn])
+        outF = np.where(F > 0.0, F, 0.0).sum(axis=1)
+        inF = np.where(F < 0.0, -F, 0.0)
+        D = np.maximum(h - zb, 0.0) * self.larea
+        den = D + outF
+        ok = den > 0.0
+        w = np.divide(inF, den[:, None], out=np.zeros_like(inF), where=ok[:, None])
+        M = self._carryMatrix(ngb, valid, w)
+        rden = np.divide(1.0, den, out=np.zeros_like(den), where=ok)
+        # One drainage order for all the columns (the matrix is the same):
+        # the first column goes through the exact drainage-order solve
+        # (`_solveIDAExact`, which orders the blocks and sets up its KSP), the
+        # others reuse that KSP and order. A block with a cycle (not expected:
+        # the fluxes go downhill) falls back to `_solve_KSP` per column.
+        fast = False
+        for c in range(V.shape[1]):
+            self._colB.setArray((V[:, c] * rden)[own])
+            self._colX.set(0.0)
+            if c == 0:
+                r = self._solveIDAExact(M, self._colB, self._colX, "colcarry",
+                                        dag_only=True)
+                fast = r is not None and r >= 0
+                if r is not None and r < 0:
+                    self._colX.set(0.0)
+                if not fast:
+                    self._solve_KSP(False, M, self._colB, self._colX, route=False,
+                                    dag=True)
+            elif fast:
+                self._ksp_dag.solve(self._colB, self._colX)
+                if self._ksp_dag.getConvergedReason() < 0:
+                    self._colX.set(0.0)
+                    self._solve_KSP(False, M, self._colB, self._colX, route=False,
+                                    dag=True)
+            else:
+                self._solve_KSP(False, M, self._colB, self._colX, route=False, dag=True)
+            self.dm.globalToLocal(self._colX, self._colL)
+            g = np.maximum(self._colL.getArray(), 0.0)
+            V[:, c] = g * D
+        M.destroy()
+        self._colCarried = True
+        return
+
+    def _carryMatrix(self, ngb, valid, w):
+        """
+        ``I - W`` of ``_carryColumns`` (``W[i, n] = w[i, p]`` for the
+        neighbour ``n`` of face ``p``) assembled in one CSR pass on the OWNED
+        rows only (ghost rows empty: their values come from a truncated
+        neighbourhood), like ``_assembleDiffMatCSR``: a fixed 1 + K entries a
+        row, zero entries on the diagonal column (``ADD_VALUES`` adds 0).
+
+        :arg ngb: local neighbour ids (lpoints, K)
+        :arg valid: ``ngb >= 0``
+        :arg w: weights (lpoints, K)
+        :return: the assembled PETSc matrix (caller destroys it)
+        """
+        own = self.glIDs
+        K = ngb.shape[1]
+        nnz = 1 + K
+        IT = petsc4py.PETSc.IntType
+        cnt = np.zeros(self.lpoints, dtype=IT)
+        cnt[own] = nnz
+        indptr = np.zeros(self.lpoints + 1, dtype=IT)
+        np.cumsum(cnt, out=indptr[1:])
+        rows = own.astype(IT)
+        vals = -w[own]
+        cols = np.where(valid[own] & (vals != 0.0), ngb[own], rows[:, None]).astype(IT)
+        # rows in local order: the owned rows sorted by local id
+        order = np.argsort(rows, kind="stable")
+        C = np.empty((len(own), nnz), dtype=IT)
+        A = np.empty((len(own), nnz), dtype=np.float64)
+        C[:, 0] = rows
+        C[:, 1:] = cols
+        A[:, 0] = 1.0
+        A[:, 1:] = vals
+        M = self._matrix_build(nnz=(nnz, nnz))
+        M.assemblyBegin()
+        M.setValuesLocalCSR(indptr, C[order].ravel(), A[order].ravel(),
+                            addv=petsc4py.PETSc.InsertMode.ADD_VALUES)
+        M.assemblyEnd()
+        return M
 
     def _diffuseProvTracers(self, ndepo, provThick):
         r"""
@@ -1948,6 +2116,9 @@ class hillSLP(object):
                     ksp.solve(self.tmp1, self.h)
                     M.destroy()
                 nsolve += 1
+            if self._colCarry is not None:
+                self.dm.globalToLocal(self.h, self.hl)
+                self._carryColumns(nlC, self.hl.getArray(), zb, dt_sub)
 
         # Deposit thickness relative to the pre-deposition elevation.
         self.dh.waxpy(-1.0, self.hGlobal, self.h)
