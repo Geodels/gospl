@@ -56,7 +56,17 @@ The shares are the composition of what arrived, inside its group:
 - *marine*: each lithology is carried through the marine cascade and
   diffusion with the total (the same machinery as the provenance classes), so
   carbonate from a platform stays on its margin instead of being averaged with
-  a delta's mud across the ocean. The depth-biased fine fraction then fixes
+  a delta's mud across the ocean. Coarse clastic sediment is carried as a
+  column of its own, and a cell's mix is each column over the sum of all
+  columns, applied to the cell's deposit: the columns diffuse with the linear
+  operator of the converged diffusivity and the deposit with the non-linear
+  solve, so the columns are a composition, not volumes of the deposit. (Until
+  2026-12-10 coarse clastic was the deposit minus the lithology columns; where
+  the diffused columns exceeded the deposit, at the thick nodes of the 10 km
+  Earth mesh, it was zero and the coarse group was all carbonate sand. Earlier
+  marine stratigraphy of multi-lithology runs overstates the carbonate sand
+  there; the deposited volumes and the budgets per lithology were right.)
+  The depth-biased fine fraction then fixes
   each cell's fine and coarse volumes, and the routed mix is balanced by
   iterative proportional fitting so that each cell keeps its group volume and
   each lithology deposits its share of the group input (what leaves through

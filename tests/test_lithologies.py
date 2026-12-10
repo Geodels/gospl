@@ -251,6 +251,51 @@ def test_marine_balancing_degenerate_priors(tmp_path):
         os.chdir(cwd)
 
 
+def test_marine_columns_read_as_composition(tmp_path):
+    """
+    Protects: the coarse-clastic column of the marine lithology split
+    (``_marineLitShare``). The lithology columns diffuse with the linear
+    operator of ``_diffuseProvTracers`` and the deposit with the non-linear
+    solve, so a node's columns are not volumes of its deposit: on the 10 km
+    Earth mesh they summed to 6 to 660 times the deposit at thick nodes, the
+    coarse clastic (then the deposit minus the columns) was zero there and
+    the coarse group was labelled carbonate sand (2026-12-10). The columns,
+    coarse clastic included (``_marDiffRest``), are a composition: here half
+    the nodes carry coarse2:clastic 1:9 and half 9:1, with columns twenty
+    times the deposit, and each node must keep its own mix.
+    """
+    from gospl.model import Model
+
+    cwd = os.getcwd()
+    os.chdir(tmp_path)
+    try:
+        m = Model(_case(tmp_path, "comp", split="coarse"), verbose=False, showlog=False)
+        try:
+            n = m.lpoints
+            assert m.litNb == 2 and not m.litFine[1]
+            mdep = np.full(n, 0.5)
+            m.depoFineFrac[:] = 0.0
+            vol = mdep * m.larea
+            a = np.arange(n) % 2 == 0
+            prior = np.zeros((n, m.litNb))
+            rest = np.zeros(n)
+            prior[a, 1], rest[a] = 2.0 * vol[a], 18.0 * vol[a]
+            prior[~a, 1], rest[~a] = 18.0 * vol[~a], 2.0 * vol[~a]
+            m._marDiffLit = prior
+            m._marDiffRest = rest
+            casIn = np.zeros((n, m.litNb))
+            casIn[:, 1] = 1.0
+            sed = np.full(n, 2.0)                # coarse2 and clastic 50/50
+            m._marineLitShare(mdep, casIn, sed, np.zeros(n))
+            sh = np.asarray(m.litShare)[1]
+            assert np.all(np.isfinite(sh)) and sh.min() >= 0.0 and sh.max() <= 1.0
+            assert sh[a].max() < 0.3 and sh[~a].min() > 0.7
+        finally:
+            m.destroy()
+    finally:
+        os.chdir(cwd)
+
+
 @pytest.mark.parametrize("split", ["fine", "coarse"])
 def test_continental_sweep_carries_lithologies(tmp_path, split):
     """Protects: ``sedplex._distributeSedimentSweep`` with several

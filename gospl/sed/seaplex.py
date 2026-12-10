@@ -1673,9 +1673,11 @@ class SEAMesh(object):
         The deposit's fine-group fraction is ``depoFineFrac`` (depth-biased by
         ``_marineFineFraction``), so each node's fine and coarse volumes are
         fixed. Inside each group the lithologies start from where the marine
-        routing and diffusion carried them (``_marDiffLit``, else
-        ``_marDepLit``: the lockstep columns), coarse clastic being the rest
-        of the routed total. The mix is then balanced (iterative proportional
+        routing and diffusion carried them (``_marDiffLit`` and
+        ``_marDiffRest``, else ``_marDepLit`` and ``_marDepRest``: the
+        lockstep columns, coarse clastic carried as a column of its own), read
+        as a composition (each column over the sum of all columns) applied to
+        the node's deposit. The mix is then balanced (iterative proportional
         fitting) so each node keeps its group volume and each lithology's
         deposited volume is its share of the group input (``casIn``, the
         cascade input per lithology) times the group volume deposited:
@@ -1690,11 +1692,24 @@ class SEAMesh(object):
         """
         comm = COMM
         owned = self.inIDs == 1
-        prior = getattr(self, "_marDiffLit", None)
-        if prior is None:
-            prior = self._marDepLit / np.where(self.larea > 0, self.larea, 1.0)[:, None]
-        prior = np.maximum(prior, 0.0) * self.larea[:, None]           # volumes
         vol = np.maximum(mdep, 0.0) * self.larea
+        # The carried columns are a composition: each lithology's column and
+        # the coarse-clastic rest over their sum, applied to the node's
+        # deposit. The diffused columns are not volumes of the diffused
+        # deposit (linear operator vs the non-linear total solve).
+        prior = getattr(self, "_marDiffLit", None)
+        rest = getattr(self, "_marDiffRest", None)
+        if prior is None:
+            prior = self._marDepLit
+            rest = getattr(self, "_marDepRest", None)
+        if rest is None:
+            rest = np.zeros(self.lpoints)
+        prior = np.where(np.isfinite(prior), np.maximum(prior, 0.0), 0.0)
+        rest = np.where(np.isfinite(rest), np.maximum(rest, 0.0), 0.0)
+        csum = prior.sum(axis=1) + rest
+        scl = np.divide(vol, csum, out=np.zeros_like(vol), where=csum > 0.0)
+        prior = prior * scl[:, None]                                    # volumes
+        clasP = rest * scl
         ff = np.clip(self.depoFineFrac, 0.0, 1.0)
         fine = np.array(self.litFine)
         inTot = comm.allreduce(casIn[owned].sum(axis=0), op=MPI.SUM)
@@ -1710,9 +1725,8 @@ class SEAMesh(object):
             P = prior[:, idx]
             T = inTot[idx].astype(float)
             if not isFine:
-                # coarse clastic: the routed total not taken by a lithology
-                clas = np.maximum(vol - prior.sum(axis=1), 0.0)
-                P = np.column_stack([P, clas])
+                # coarse clastic: its carried column
+                P = np.column_stack([P, clasP])
                 T = np.append(T, clasIn)
             Tsum = T.sum()
             Rsum = comm.allreduce(float(np.sum(rows[owned])), op=MPI.SUM)
@@ -2477,6 +2491,20 @@ class SEAMesh(object):
         provThick = None
         if tracers:
             comp = self._tracerComp(self._marDepProv, marDep)
+            if lit:
+                # Several lithologies: coarse clastic (the routed total no
+                # lithology column holds) rides the diffusion as a column of
+                # its own, so the diffused lithology columns are read as a
+                # composition (column over the sum of all columns), not as
+                # volumes. The columns diffuse with a linear operator and the
+                # total with the non-linear solve, so their sum is not the
+                # diffused deposit: read as volumes they exceeded it at
+                # thick nodes and the coarse group became all carbonate sand
+                # (2026-12-10).
+                npc0 = self.provNb if provOn else 0
+                rest = np.where(marDep > 0.0,
+                                np.maximum(1.0 - comp[:, npc0:].sum(axis=1), 0.0), 0.0)
+                comp = np.column_stack([comp, rest])
             provThick = comp * dh[:, None]
 
         # Resuspended pelagic rain (carbplex.pelagicRain, `resuspend`): joins
@@ -2529,12 +2557,16 @@ class SEAMesh(object):
             npc = self.provNb if provOn else 0
             self._marDepLit = self._marDepProv[:, npc:]
             self._marDepProv = self._marDepProv[:, :npc]
+            # the routed coarse clastic: the routed total no column holds
+            self._marDepRest = np.maximum(marDep - self._marDepLit.sum(axis=1), 0.0)
             mdl = getattr(self, "_marDiffProv", None)
-            if mdl is not None and mdl.shape[1] == npc + self.litNb:
-                self._marDiffLit = mdl[:, npc:]
+            if mdl is not None and mdl.shape[1] == npc + self.litNb + 1:
+                self._marDiffLit = mdl[:, npc : npc + self.litNb]
+                self._marDiffRest = mdl[:, npc + self.litNb]
                 self._marDiffProv = mdl[:, :npc]
             else:
                 self._marDiffLit = None
+                self._marDiffRest = None
 
         if gravOn:
             # Add the gravity deposit (not diffused this step) to the marine
