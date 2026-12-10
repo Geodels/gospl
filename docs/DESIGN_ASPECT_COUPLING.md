@@ -413,12 +413,16 @@ libraries`. It differs from ASPECT's `landlab` plugin (ASPECT `4f97e03`) in:
 
 One patch to ASPECT itself is recommended for long runs with the stabilized
 free surface (`contrib/aspect/patches/aspect-bicgstab-fallback.patch`,
-2026-12-09): the stabilization makes the velocity block non-symmetric, so
-ASPECT solves it with BiCGStab, which broke down once in the global study
-(5th coupled step) and stopped the run; the patch stops a diverging
-BiCGStab early (residual above 1e4 times its initial value), retries with
-FGMRES and keeps FGMRES for the rest of that Stokes solve, and is a no-op
-otherwise.
+version 4, 2026-12-09): the stabilization makes the velocity block
+non-symmetric, so ASPECT solves it with BiCGStab, which broke down in the
+global study (5th coupled step) and stopped the run; the patch stops a
+diverging BiCGStab early (residual above 1e8 times its initial value), redoes
+only that solve with FGMRES (basis 100, at most 300 iterations, iterate kept
+when it stops short of the tolerance) and tries BiCGStab again at the next
+solve; it is a no-op when BiCGStab converges. Tested on Gadi in the global
+study (2026-12-10): it caught the breakdown of the 5th coupled step (633
+BiCGStab iterations, then 300 of FGMRES) and the production run went on.
+Build step: `contrib/aspect/README.md`, user guide (coupling, ASPECT).
 
 Worth reporting to ASPECT's developers (the first two affect `landlab` itself):
 the strain-rate hang and the one-rank limit; the draft patch for `landlab`
@@ -429,6 +433,12 @@ large goSPL meshes; deposit composition as boundary composition (a hook in
 `boundary_composition`, A5).
 
 ## 7. Open questions (for the maintainer)
+
+Answered (December 2026): Gadi, deal.II without PETSc (goSPL's petsc4py from
+Gadi's `petsc/3.21.3` module); box and sphere both (`rift_2d`, `shell_3d`);
+goSPL on several ranks through goSPL's own plugin (no ASPECT pull request);
+ASPECT's strain rate sets goSPL's erodibility in `shell_3d` (`fields_hook`).
+The original questions:
 
 1. Target machine and ASPECT build: Gadi or local; deal.II with or without
    PETSc (section 4)?

@@ -32,7 +32,10 @@ Written against ASPECT `main` at `4f97e0375d` (2026-11-27). Compiled and
 run on NCI Gadi in December 2026 with ASPECT 3.2.0-pre (`fb0a70cde`) and
 deal.II 9.8.0: `examples/rift_2d` on 4 ranks (goSPL on 1) ran its 1 Myr in
 43 s; `examples/shell_3d` on 96 ranks (goSPL on 4) ran its 2 Myr in 241 s
-(goSPL 11 % of the wall time). Each example's `plot_results.py` draws its
+(goSPL 11 % of the wall time). A global coupled study (present-day Earth,
+ASPECT on 96 ranks, goSPL on 48 with a 10 km mesh, 5 kyr steps) has run on
+Gadi since December 2026 with the patch of *Build*, step 1, version 4, which
+caught the BiCGStab breakdown that had stopped it twice. Each example's `plot_results.py` draws its
 results (figures in the user guide, *Coupling with ASPECT*). The
 goSPL side (`gospl.coupling.aspect`) is also tested through
 `gospl.coupling.mock_aspect`, which makes ASPECT's calls
@@ -302,6 +305,9 @@ Everything goes in `$HOME/coupling`; `<project>` is your NCI project code.
 
        cd $HOME/coupling
        git clone https://github.com/geodynamics/aspect.git && cd aspect
+       git checkout fb0a70cde                                   # the tested commit (optional)
+       git apply <gospl source>/contrib/aspect/patches/aspect-bicgstab-fallback.patch   # see Build, step 1
+       git diff --stat                                          # block_stokes_preconditioner.h changed
        mkdir build && cd build
        rm -rf CMakeCache.txt CMakeFiles                         # when reconfiguring
        cmake -D DEAL_II_DIR=$HOME/coupling/dealii-candi/deal.II-v9.8.0 \

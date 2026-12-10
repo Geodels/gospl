@@ -64,8 +64,9 @@ Two way: goSPL moves ASPECT's surface
 goSPL's ASPECT plugin, the mesh deformation model ``gospl``
 (``contrib/aspect`` in the goSPL repository: ``gospl.h``, ``gospl.cc``,
 ``CMakeLists.txt``, ``README.md``), is compiled against an ASPECT configured
-with ``ASPECT_WITH_PYTHON`` and loaded by ASPECT as a shared library: nothing
-in ASPECT changes. At every ASPECT step it calls goSPL's Python module
+with ``ASPECT_WITH_PYTHON`` and loaded by ASPECT as a shared library: it
+needs no change to ASPECT (one small patch to ASPECT's Stokes solver is
+recommended for long runs, see *Build*). At every ASPECT step it calls goSPL's Python module
 ``gospl.coupling.aspect``: ASPECT gives goSPL the velocity of its top surface
 at goSPL's nodes (with the other solution fields), goSPL uses it as uplift and
 horizontal motion, runs its processes and returns the change of the
@@ -78,7 +79,10 @@ erosion and deposition.
     compiled and run on NCI Gadi in December 2026 with ASPECT 3.2.0-pre and
     deal.II 9.8.0: both examples, the 2-D rift and the 3-D spherical shell
     (:ref:`results <aspect_rift_gadi>`). The goSPL side is also tested without
-    ASPECT (see *Testing without ASPECT*).
+    ASPECT (see *Testing without ASPECT*). A global coupled study (present-day
+    Earth, ASPECT on 96 ranks with goSPL on 48 of them and a 10 km goSPL mesh,
+    5 kyr steps) has run on Gadi since December 2026 with the patch of
+    *Build*, step 1.
 
 Build
 ^^^^^
@@ -88,6 +92,32 @@ Build
 
        cmake -D ASPECT_WITH_PYTHON=ON -D Python3_EXECUTABLE=$(which python3) <aspect source>
        make
+
+   For long runs, apply goSPL's patch to the ASPECT source first (checked
+   against ASPECT ``fb0a70cde``)::
+
+       cd <aspect source>
+       git apply <gospl source>/contrib/aspect/patches/aspect-bicgstab-fallback.patch
+
+   then ``make`` in the build directory. The surface stabilization the plugin
+   asks for (see *Surface stabilization* below) makes ASPECT's velocity block
+   non-symmetric, so its expensive Stokes steps solve that block with
+   BiCGStab, which can break down on one right-hand side and stop the run
+   (``The iterative (top left) solver in BlockSchurPreconditioner::vmult did
+   not converge``). The patch stops a diverging BiCGStab (residual above 1e8
+   times its initial value) and redoes only that solve with FGMRES (basis
+   100, at most 300 iterations, its iterate kept: the outer solver checks the
+   true residual); the next solve tries BiCGStab again, and results are
+   unchanged when BiCGStab converges. It prints ``A block: BiCGStab failed
+   ...`` and ``A block: FGMRES converged|stopped after N iterations`` to the
+   job's standard output. In the global coupled study it caught a breakdown
+   at the 5th coupled step, which had stopped the run twice without it (633
+   BiCGStab iterations, then 300 of FGMRES; that Stokes solve took 85 outer
+   iterations, the processes-off control 72), and none occurred from 205 to
+   290 kyr. Details and the history of its tolerances: ``contrib/aspect/README.md``.
+   To replace an earlier version of the patch: ``git checkout
+   include/aspect/simulator/solver/block_stokes_preconditioner.h``, then
+   ``git apply`` and ``make``.
 
    If deal.II was built with PETSc, petsc4py must use that same PETSc library
    (one PETSc per process).
@@ -468,7 +498,9 @@ plugin prints a warning otherwise):
     end
 
 or keep ``Maximum time step`` below the relaxation time of the topography. If
-the surface still oscillates, lower ``Maximum time step``.
+the surface still oscillates, lower ``Maximum time step``. With the
+stabilization the velocity block is solved by BiCGStab, which can break down;
+build ASPECT with goSPL's patch for long runs (*Build*, step 1).
 
 Restart
 ^^^^^^^
@@ -492,6 +524,12 @@ coupled run's own checkpoints save that spin-up with goSPL's state
 (``aspect_adapter.json``), so later restarts keep goSPL's clock. This needs
 the plugin built from goSPL of 2026-12-08 or later; an older plugin stops
 with "no data seems to have been written".
+
+A resumed run reads ``End time`` from the parameter file it is given, not from
+the checkpoint: a coupled run started from a spin-up's parameter file stops at
+the spin-up's ``End time`` (the global study's production run stopped at
+200 kyr this way, exit status 0, so its job chain went on with nothing to
+do). Set ``End time`` to the end of the coupled run before resuming.
 
 Examples
 ^^^^^^^^
@@ -624,6 +662,9 @@ goes in ``$HOME/coupling``; ``<project>`` is your NCI project code.
 
        cd $HOME/coupling
        git clone https://github.com/geodynamics/aspect.git && cd aspect
+       git checkout fb0a70cde                                   # the tested commit (optional)
+       git apply <gospl source>/contrib/aspect/patches/aspect-bicgstab-fallback.patch
+       git diff --stat                                          # block_stokes_preconditioner.h changed
        mkdir build && cd build
        rm -rf CMakeCache.txt CMakeFiles                         # when reconfiguring
        cmake -D DEAL_II_DIR=$HOME/coupling/dealii-candi/deal.II-v9.8.0 \
