@@ -58,6 +58,7 @@ Class ReadYaml
       ~ReadYaml._readGroundwater
       ~ReadYaml._readOut
       ~ReadYaml._readLithologies
+      ~ReadYaml._readFineFraction
       ~ReadYaml._readWaves
       ~ReadYaml._readCoastalErosion
       ~ReadYaml._readCarbSupply
@@ -113,6 +114,7 @@ Private functions
 .. automethod:: tools.inputparser.ReadYaml._readGroundwater
 .. automethod:: tools.inputparser.ReadYaml._readOut
 .. automethod:: tools.inputparser.ReadYaml._readLithologies
+.. automethod:: tools.inputparser.ReadYaml._readFineFraction
 .. automethod:: tools.inputparser.ReadYaml._readCarbonate
 .. automethod:: tools.inputparser.ReadYaml._readPelagic
 .. automethod:: tools.inputparser.ReadYaml._readSST

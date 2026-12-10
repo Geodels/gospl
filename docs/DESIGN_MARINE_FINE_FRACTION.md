@@ -1,6 +1,8 @@
 # Marine fine fraction that follows the carried sediment (design, December 2026)
 
-Status: design only, not implemented. Branch `feat/gravity-carbonates-karst`.
+Status: phase 1 implemented (2026-12-10) as the opt-in `strata: fine_fraction:
+carried` with `depth_bias` per fine lithology (maintainer's choice: a switch, the
+default `depth` keeps dual runs bitwise identical). Branch `feat/gravity-carbonates-karst`.
 Fixes the known limitation "platform carbonate mud placed in distant deep
 sinks" (root `AGENTS.md`, `docs/tech_guide/carb.rst`).
 
@@ -117,3 +119,22 @@ fine volume); its lithologies are split by their carried columns as now.
 2. Globe probe and cost; choose `depth_bias` defaults (`fine` 1, `carb_mud`
    from the probe against mapped periplatform and lagoon muds).
 3. Decide the default (switch or one rule) with the maintainer; docs, examples.
+
+## 7. Phase 1 results (2026-12-10)
+
+One step of the 10 km Earth mesh (`carbwave3` input, 4 ranks, lithology
+probe of the calibration repository), `depth_bias: {carb_mud: 0.2}`, river
+mud 1. `carb_mud` share of the fine group:
+
+| site | carried | depth rule | carried rule |
+|---|---|---|---|
+| Middle America trench | 5 % | 34 % | 1.7 % |
+| Hokitika | 0.7 % | 7 % | 0.6 % |
+| Sepik | 2 % | 18 % | 1.4 % |
+
+Elevations are the same (the rule moves only the composition). The fine
+fraction costs 3.9 s instead of 0.4 s (slowest rank), within the target of
+5 s, for a step of about 240 s. Phase 2 (default `depth_bias` of `carb_mud`
+against mapped periplatform and lagoon muds) and phase 3 (default rule) are
+open.
+

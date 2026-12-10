@@ -50,6 +50,8 @@ Class SEAMesh
       ~SEAMesh._gravProvFraction
       ~SEAMesh._tracerComp
       ~SEAMesh._marineLitShare
+      ~SEAMesh._litCarried
+      ~SEAMesh._carriedFineFraction
       ~SEAMesh._gravLitShare
       ~SEAMesh._gravRelease
       ~SEAMesh._gravSync
@@ -94,6 +96,8 @@ Private functions
 .. automethod:: sed.seaplex.SEAMesh._gravProvFraction
 .. automethod:: sed.seaplex.SEAMesh._tracerComp
 .. automethod:: sed.seaplex.SEAMesh._marineLitShare
+.. automethod:: sed.seaplex.SEAMesh._litCarried
+.. automethod:: sed.seaplex.SEAMesh._carriedFineFraction
 .. automethod:: sed.seaplex.SEAMesh._gravLitShare
 .. automethod:: sed.seaplex.SEAMesh._gravRelease
 .. automethod:: sed.seaplex.SEAMesh._gravSync

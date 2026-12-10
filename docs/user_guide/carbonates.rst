@@ -350,6 +350,34 @@ boundstone), to adapt to your system::
         lithologies:
             reef: {phi0: 0.1, k_factor: 0.05}
 
+**Where the carbonate mud settles** (``strata: fine_fraction``, opt-in,
+December 2026). By default the fine part of each marine deposit is set by the
+water depth alone (deep water takes the fine), and the fine lithologies share
+that room. A shallow platform then keeps little of the mud it makes, and most
+of its ``carb_mud`` is placed in deep basins fed by rivers (see the limitation
+in :doc:`../tech_guide/carb`). With ``fine_fraction: carried`` each fine
+lithology gets its own room from where the marine routing and diffusion
+carried it, biased towards deep water by ``depth^depth_bias``::
+
+    strata:
+        dual: True
+        fine_fraction: carried     # depth (default) or carried
+        depth_bias: {carb_mud: 0.2}   # per fine lithology, default 1
+
+- ``fine_fraction``: ``depth`` (default, every run before December 2026) or
+  ``carried``. ``carried`` needs several lithologies (a ``carbonate`` or
+  ``pelagic`` block, or ``strata: lithologies``); a dual run has a single fine
+  lithology and keeps the depth rule.
+- ``depth_bias`` (dimensionless, >= 0, default 1 for each fine lithology): how
+  strongly a fine lithology's room leans to deep water. 1 is the depth rule
+  applied to what the cell received; 0 puts each lithology where it was
+  carried, whatever the depth. Lime mud settles in lagoons and around the
+  platforms: a small value (0.2) keeps it there; river mud keeps 1.
+
+The volume of each lithology is conserved exactly with both rules; only the
+places change. The elevation is the same to the compaction of the different
+lithologies.
+
 
 .. _carb_waves:
 

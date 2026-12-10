@@ -23,6 +23,8 @@ from vtk.util import numpy_support  # type: ignore
 from gospl.tools.constants import (
     BOUNDARY_FLOW_SENTINEL,
     DEPOSIT_FLOOR,
+    FINE_ROOM_MAXIT,
+    FINE_ROOM_TOL,
     LITH_PRIOR_REL_FLOOR,
     GRAVITY_EROSION_MAX_CELL,
     MISSING_DATA_SENTINEL,
@@ -59,6 +61,8 @@ class SEAMesh(object):
         """
 
         self.coastDist = None
+        # fine rooms of `fine_fraction: carried` (_carriedFineFraction)
+        self._fineRoom = None
         self.zMat = self._matrix_build_diag(np.zeros(self.lpoints))
         # halo-exchange Vecs of the parallel eps-fill (`_epsfillParallel`)
         self._efL = None
@@ -1627,7 +1631,7 @@ class SEAMesh(object):
         :arg fineFlux: fine part of ``sedFlux`` (m^3)
         """
         casc, gC, gF = self._gravThick
-        self._marineFineFraction(hl, sedFlux, fineFlux, mdep=casc)
+        self._marineFineFraction(hl, sedFlux, fineFlux, mdep=casc, litArgs=litArgs)
         if litArgs is not None:
             self._marineLitShare(casc, *litArgs)
             self._gravLitShare(np.where(casc > 0.0, self.depoFineFrac, 0.0))
@@ -1665,14 +1669,43 @@ class SEAMesh(object):
             comp[:, npc:] = c
         return comp
 
+    def _litCarried(self, vol):
+        """
+        Volumes of each lithology and of the coarse clastic rest carried to
+        each node by the marine routing and diffusion (``_marDiffLit`` and
+        ``_marDiffRest``, else ``_marDepLit`` and ``_marDepRest``), read as a
+        composition (each column over the sum of all columns) applied to the
+        node's deposit ``vol``: the diffused columns are not volumes of the
+        diffused deposit (linear operator vs the non-linear total solve).
+        Rank-local.
+
+        :arg vol: deposited volume per node (m^3)
+        :return: (lpoints, litNb) lithology volumes and the (lpoints,)
+            coarse clastic volume
+        """
+        prior = getattr(self, "_marDiffLit", None)
+        rest = getattr(self, "_marDiffRest", None)
+        if prior is None:
+            prior = self._marDepLit
+            rest = getattr(self, "_marDepRest", None)
+        if rest is None:
+            rest = np.zeros(self.lpoints)
+        prior = np.where(np.isfinite(prior), np.maximum(prior, 0.0), 0.0)
+        rest = np.where(np.isfinite(rest), np.maximum(rest, 0.0), 0.0)
+        csum = prior.sum(axis=1) + rest
+        scl = np.divide(vol, csum, out=np.zeros_like(vol), where=csum > 0.0)
+        return prior * scl[:, None], rest * scl
+
     def _marineLitShare(self, mdep, casIn, sedCas, fineCas):
         """
         Several lithologies: share of each lithology in its size group for the
         marine (cascade + diffusion) deposit ``mdep`` (thickness, local).
 
         The deposit's fine-group fraction is ``depoFineFrac`` (depth-biased by
-        ``_marineFineFraction``), so each node's fine and coarse volumes are
-        fixed. Inside each group the lithologies start from where the marine
+        ``_marineFineFraction``, or set by the carried fine lithologies with
+        ``strata: fine_fraction: carried``), so each node's fine and coarse
+        volumes are fixed. With ``carried`` the fine group starts from the
+        rooms of ``_carriedFineFraction`` instead of the carried composition. Inside each group the lithologies start from where the marine
         routing and diffusion carried them (``_marDiffLit`` and
         ``_marDiffRest``, else ``_marDepLit`` and ``_marDepRest``: the
         lockstep columns, coarse clastic carried as a column of its own), read
@@ -1693,23 +1726,8 @@ class SEAMesh(object):
         comm = COMM
         owned = self.inIDs == 1
         vol = np.maximum(mdep, 0.0) * self.larea
-        # The carried columns are a composition: each lithology's column and
-        # the coarse-clastic rest over their sum, applied to the node's
-        # deposit. The diffused columns are not volumes of the diffused
-        # deposit (linear operator vs the non-linear total solve).
-        prior = getattr(self, "_marDiffLit", None)
-        rest = getattr(self, "_marDiffRest", None)
-        if prior is None:
-            prior = self._marDepLit
-            rest = getattr(self, "_marDepRest", None)
-        if rest is None:
-            rest = np.zeros(self.lpoints)
-        prior = np.where(np.isfinite(prior), np.maximum(prior, 0.0), 0.0)
-        rest = np.where(np.isfinite(rest), np.maximum(rest, 0.0), 0.0)
-        csum = prior.sum(axis=1) + rest
-        scl = np.divide(vol, csum, out=np.zeros_like(vol), where=csum > 0.0)
-        prior = prior * scl[:, None]                                    # volumes
-        clasP = rest * scl
+        prior, clasP = self._litCarried(vol)
+        room = self._fineRoom if getattr(self, "fineCarried", False) else None
         ff = np.clip(self.depoFineFrac, 0.0, 1.0)
         fine = np.array(self.litFine)
         inTot = comm.allreduce(casIn[owned].sum(axis=0), op=MPI.SUM)
@@ -1722,7 +1740,9 @@ class SEAMesh(object):
             if not idx:
                 continue
             rows = vol * (ff if isFine else 1.0 - ff)
-            P = prior[:, idx]
+            # fine_fraction: carried, the fine group starts from the rooms of
+            # _carriedFineFraction (already near the targets)
+            P = room if (isFine and room is not None) else prior[:, idx]
             T = inTot[idx].astype(float)
             if not isFine:
                 # coarse clastic: its carried column
@@ -1949,7 +1969,7 @@ class SEAMesh(object):
                      note="(%d terminal sink cells)" % int(self.is_sink_local.sum()))
         return vdep
 
-    def _marineFineFraction(self, hl, sedFlux, fineFlux, mdep=None):
+    def _marineFineFraction(self, hl, sedFlux, fineFlux, mdep=None, litArgs=None):
         """
         Dual-lithology (3c): set the per-node fine fraction of the marine
         deposit so fine concentrates in deep / distal water and coarse stays
@@ -1979,7 +1999,12 @@ class SEAMesh(object):
         :arg mdep: marine deposit thickness to use (local array); default the
             deposit held in ``self.tmp`` (the gravity-current path passes the
             cascade part only)
+        :arg litArgs: several lithologies, the arguments of
+            ``_marineLitShare`` after ``mdep``; with ``strata: fine_fraction:
+            carried`` the fine fraction then follows the carried fine
+            lithologies (``_carriedFineFraction``)
         """
+        self._fineRoom = None
         if mdep is None:
             self.dm.globalToLocal(self.tmp, self.tmpL)
             mdep = self.tmpL.getArray().copy()
@@ -2001,11 +2026,77 @@ class SEAMesh(object):
 
         if depthbar > 0.0:
             marine = mdep > 0.0
+            w = depth / max(depthbar, 1.0e-30)
+            if getattr(self, "fineCarried", False) and litArgs is not None:
+                w = self._carriedFineFraction(mvol, w, ff_mar, dw, litArgs[0])
             self.depoFineFrac[marine] = self._conservingFineFraction(
-                ff_mar, depth / max(depthbar, 1.0e-30), mvol, owned, dw
+                ff_mar, w, mvol, owned, dw
             )[marine]
 
         return
+
+    def _carriedFineFraction(self, mvol, w, ff_mar, dw, casIn):
+        """
+        ``strata: fine_fraction: carried`` (docs/DESIGN_MARINE_FINE_FRACTION.md):
+        fine room of each fine lithology ``l`` at each node,
+
+            room_{l,i} = s_l * C_{l,i} * w_i^beta_l,
+
+        with ``C`` the volume of ``l`` carried there (``_litCarried``), ``w``
+        the depth over the deposit-weighted mean depth and ``beta_l`` the
+        lithology's ``depth_bias``. A node's fine volume is
+        ``min(sum_l room, deposit)``; the factors ``s_l`` are balanced so each
+        fine lithology's deposited volume is its share of the fine volume that
+        reached the sea (iterative proportional fitting, as in
+        ``_marineLitShare``). Platform mud then stays near the platforms
+        instead of filling the fine room the depth rule puts in the deep
+        basins. A millionth of the domain mix is added to ``C`` so every
+        depositing node can take some of each lithology. Sets
+        ``self._fineRoom`` (the rooms, the fine-group prior of
+        ``_marineLitShare``). Collective (a bounded number of reductions with
+        a stop on reduced values).
+
+        :arg mvol: deposited volume per node (m^3)
+        :arg w: depth weight ``depth / depth_bar``
+        :arg ff_mar: domain fine fraction of the marine input
+        :arg dw: ``sum mvol`` over the owned nodes of all ranks
+        :arg casIn: cascade input per lithology, (lpoints, litNb) volumes
+        :return: per-node fine fraction of the rooms (the weight handed to
+            ``_conservingFineFraction``, which makes the fine total exact)
+        """
+        comm = COMM
+        owned = self.inIDs == 1
+        idx = [l for l in range(self.litNb) if self.litFine[l]]
+        inTot = comm.allreduce(np.asarray(casIn, dtype=np.float64)[owned].sum(axis=0),
+                               op=MPI.SUM)
+        T = inTot[idx].astype(np.float64)
+        target = ff_mar * dw
+        if T.sum() <= 0.0 or target <= 0.0:
+            return w
+        T = T * (target / T.sum())
+        prior, _ = self._litCarried(mvol)
+        C = prior[:, idx] + 1.0e-6 * mvol[:, None] * (T / T.sum())[None, :]
+        beta = np.array([self.litBias[l] for l in idx], dtype=np.float64)
+        G = C * np.power(np.maximum(w, 0.0)[:, None], beta[None, :])
+        gs = comm.allreduce(G[owned].sum(axis=0), op=MPI.SUM)
+        s = np.divide(T, gs, out=np.zeros_like(T), where=gs > 0.0)
+        for _ in range(FINE_ROOM_MAXIT):
+            room = G * s[None, :]
+            rs = room.sum(axis=1)
+            F = np.minimum(rs, mvol)
+            k = np.divide(F, rs, out=np.zeros_like(rs), where=rs > 0.0)
+            D = comm.allreduce((room[owned] * k[owned, None]).sum(axis=0), op=MPI.SUM)
+            sn = s * np.divide(T, D, out=np.ones_like(T), where=D > 0.0)
+            sn = np.where(np.isfinite(sn), sn, s)
+            # s comes from reduced sums: the same on every rank
+            done = np.all(np.abs(sn - s) <= FINE_ROOM_TOL * np.maximum(np.abs(sn), 1e-300))
+            s = sn
+            if done:
+                break
+        room = G * s[None, :]
+        self._fineRoom = room
+        F = np.minimum(room.sum(axis=1), mvol)
+        return np.divide(F, mvol, out=np.zeros_like(F), where=mvol > 0.0)
 
     def _conservingFineFraction(self, ff_mar, w, mvol, owned, dw):
         """
@@ -2692,7 +2783,7 @@ class SEAMesh(object):
                     self._gravFineFraction(hl, sedIn, fineFlux - gravFine,
                                            litArgs=litArgs)
                 else:
-                    self._marineFineFraction(hl, sedIn, fineFlux)
+                    self._marineFineFraction(hl, sedIn, fineFlux, litArgs=litArgs)
                     if lit:
                         self.dm.globalToLocal(self.tmp, self.tmpL)
                         self._marineLitShare(self.tmpL.getArray().copy(), *litArgs)

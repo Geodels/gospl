@@ -91,8 +91,29 @@ The shares are the composition of what arrived, inside its group:
   step). The volumes per lithology are right; their places are not. Spreading
   the excess over the surrounding sea before the balancing (50 to 400 km)
   was tried and changed these shares by a few percent at a third of the step
-  cost: there is little fine room near platforms to fill. The fix is a fine
-  fraction that follows the carried composition (``docs/DESIGN_MARINE_FINE_FRACTION.md``);
+  cost: there is little fine room near platforms to fill. The opt-in
+  ``strata: fine_fraction: carried`` (December 2026,
+  ``docs/DESIGN_MARINE_FINE_FRACTION.md``) gives each fine lithology
+  :math:`l` its own room at each cell :math:`i`,
+
+  .. math::
+
+     r_{l,i} = s_l \, C_{l,i} \, (d_i / \bar d)^{\beta_l},
+
+  with :math:`C_{l,i}` the volume of :math:`l` carried to the cell (plus a
+  millionth of the domain mix, so every depositing cell can take some of each),
+  :math:`d_i` the water depth, :math:`\bar d` its deposit-weighted mean and
+  :math:`\beta_l` the lithology's ``depth_bias`` (default 1). The cell's fine
+  volume is :math:`\min(\sum_l r_{l,i}, V_i)`, and the factors :math:`s_l` are
+  balanced (iterative proportional fitting, at most ``FINE_ROOM_MAXIT`` rounds)
+  so each fine lithology deposits its share of the fine input; the fine total
+  is then made exact by the same bisection as the depth rule, and the rooms are
+  the starting mix of the balancing above, whose factors stay close to 1. On
+  one step of the 10 km Earth mesh with ``depth_bias: {carb_mud: 0.2}`` the
+  ``carb_mud`` share of the fine deposit falls from 34 to 1.7 % in the Middle
+  America trench, 7 to 0.6 % at Hokitika and 18 to 1.4 % at Sepik (they
+  received 5, 0.7 and 2 %), for 3.9 s a step instead of 0.4 s on 4 ranks. The
+  default (``depth``) is unchanged;
 - *gravity currents*: each lithology rides its group's route;
 - *hillslope creep and channel supply*: the donors' eroded lithologies,
   weighted by their creep flux into the cell and their group volume.

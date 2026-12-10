@@ -185,6 +185,14 @@ CARB_SUBSTEP_GROWTH = 0.25
 # of difference (elevation: 1.2e-7), 1e-3 left 1.5e-6 m.
 LITH_PRIOR_REL_FLOOR = 1.0e-2
 
+# Balancing of the per-lithology fine rooms of `strata: fine_fraction: carried`
+# (seaplex._carriedFineFraction): at most FINE_ROOM_MAXIT rounds, stopped when
+# every factor changes by less than FINE_ROOM_TOL (relative). Without capped
+# nodes one round is exact; the fine-group total and the per-lithology totals
+# are then made exact by _conservingFineFraction and _marineLitShare.
+FINE_ROOM_MAXIT = 100
+FINE_ROOM_TOL = 1.0e-10
+
 # Minimum discharge rate (m/yr) on the diagonal of the groundwater solute
 # transport operator (gwplex._updateSolute), added to the export too so the
 # budget closes. Under the sea or a lake on a flat bed the head is the surface

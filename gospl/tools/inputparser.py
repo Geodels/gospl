@@ -1863,6 +1863,8 @@ class ReadYaml(object):
         ``litBed`` (share of the infinite-bedrock sentinel).
         """
         self.litNb = 0
+        self.fineCarried = False
+        self.litBias = []
         self.litName, self.litFine = [], []
         self.litPhi0, self.litZ0, self.litK, self.litD, self.litBed = [], [], [], [], []
         self.carbOn = False
@@ -1924,7 +1926,49 @@ class ReadYaml(object):
                 "1 - bedrock_coarse_frac, others: bedrock_frac) sum to more than 1."
             )
         self.litNb = len(self.litName)
+        self._readFineFraction()
 
+        return
+
+    def _readFineFraction(self):
+        """
+        Marine fine fraction rule (docs/DESIGN_MARINE_FINE_FRACTION.md)::
+
+            strata:
+              fine_fraction: carried     # depth (default) or carried
+              depth_bias: {fine: 1., carb_mud: 0.2}
+
+        ``depth`` biases the fine fraction of the marine deposit by water
+        depth alone (every dual run). ``carried`` (several lithologies) gives
+        each fine lithology its own room from where it was carried, biased by
+        ``depth^depth_bias`` (default 1 for each fine lithology). Sets
+        ``fineCarried`` and ``litBias``.
+        """
+        strata = self.input["strata"]
+        mode = str(strata.get("fine_fraction", "depth")).lower()
+        if mode not in ("depth", "carried"):
+            raise ValueError("strata: fine_fraction must be 'depth' or 'carried'.")
+        self.fineCarried = mode == "carried"
+        bias = strata.get("depth_bias", None)
+        if self.fineCarried and self.litNb < 2:
+            raise ValueError(
+                "strata: fine_fraction: carried needs several lithologies "
+                "(strata: lithologies, carbonate: or pelagic:); a dual run has "
+                "one fine lithology, whose share is the depth rule."
+            )
+        if bias is not None and not self.fineCarried:
+            raise ValueError("strata: depth_bias needs fine_fraction: carried.")
+        bias = bias or {}
+        if not isinstance(bias, dict):
+            raise ValueError("strata: depth_bias must be a mapping by lithology name.")
+        for name, b in bias.items():
+            if name not in self.litName or not self.litFine[self.litName.index(name)]:
+                raise ValueError(
+                    "strata: depth_bias '%s' is not a fine lithology (%s)."
+                    % (name, ", ".join(n for n, f in zip(self.litName, self.litFine) if f)))
+            if float(b) < 0.0:
+                raise ValueError("strata: depth_bias of '%s' must be >= 0." % name)
+        self.litBias = [float(bias.get(n, 1.0)) for n in self.litName]
         return
 
     # Default carbonate factories (docs/DESIGN_CARBONATES.md 2.1): the three

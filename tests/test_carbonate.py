@@ -79,19 +79,35 @@ def test_carbonate_parse(tmp_path, monkeypatch):
             Model(yml, verbose=False, showlog=False)
 
 
+CARRIED = "    dual: True\n    fine_fraction: carried\n    depth_bias: {carb_mud: 0.2}\n"
+
+
+def _carried(tmp_path, yml):
+    """The case with ``strata: fine_fraction: carried``."""
+    t = (tmp_path / yml).read_text().replace("    dual: True\n", CARRIED, 1)
+    (tmp_path / yml).write_text(t)
+    return yml
+
+
 @pytest.mark.slow
-def test_carbonate_budget(tmp_path, monkeypatch):
+@pytest.mark.parametrize("rule", ["depth", "carried"])
+def test_carbonate_budget(tmp_path, monkeypatch, rule):
     """
     Protects: what is produced is accounted for. Production = framework +
     loose; the framework is recorded as `reef` exactly; the loose sediment is
     deposited as carb_sand + carb_mud, minus what leaves through the open
     edges; the clastic fractions stay conserved; the output field exists.
+    The same with the marine fine fraction set by the carried lithologies
+    (``strata: fine_fraction: carried``).
     """
     from gospl.model import Model
     import h5py
 
     monkeypatch.chdir(tmp_path)
-    m = Model(_case(tmp_path, "b"), verbose=False, showlog=False)
+    yml = _case(tmp_path, "b")
+    if rule == "carried":
+        yml = _carried(tmp_path, yml)
+    m = Model(yml, verbose=False, showlog=False)
     try:
         m.runProcesses()
         P, F, L = m._carbProduced, m._carbFramework, m._carbLoose
@@ -311,13 +327,13 @@ finally:
 
 @pytest.mark.mpi
 @pytest.mark.slow
-@pytest.mark.parametrize("pel", ["decay", "resuspend", "turbidity"])
+@pytest.mark.parametrize("pel", ["decay", "resuspend", "turbidity", "carried"])
 def test_carbonate_partition_invariant(tmp_path, pel):
     """Carbonate production (with the open-water index, a parallel solve),
     framework, the routed loose sediment and the pelagic rain (clay decaying
     from the coast, another solve; settled or resuspended into the marine
     diffusion) give the same elevation and lithology piles at np=1 and
-    np=3."""
+    np=3; also with ``strata: fine_fraction: carried``."""
     if shutil.which("mpirun") is None:
         pytest.skip("mpirun not on PATH")
     carb = CARB_EXP
@@ -329,6 +345,9 @@ def test_carbonate_partition_invariant(tmp_path, pel):
             "f: [1., 0.2]}, {control: exposure,")
     yml = _case(tmp_path, "part",
                 block=carb + (PEL_RESUSP if pel == "resuspend" else PEL_DECAY))
+    if pel == "carried":
+        # the marine fine fraction set by the carried lithologies
+        yml = _carried(tmp_path, yml)
     child = tmp_path / "_c.py"
     child.write_text(_CHILD)
     out = {}

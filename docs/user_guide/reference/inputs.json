@@ -1156,6 +1156,24 @@
     "range": "see strata.lithologies[]",
     "resolution": "none",
     "notes": "Needs dual: True."
+   },
+   {
+    "key": "fine_fraction",
+    "unit": "depth | carried",
+    "default": "depth",
+    "meaning": "Rule for the fine part of each marine deposit: water depth alone, or the fine lithologies carried to the cell biased by depth^depth_bias.",
+    "range": "depth (every run before December 2026); carried for carbonate platforms",
+    "resolution": "none",
+    "notes": "carried needs several lithologies (carbonate:, pelagic: or strata: lithologies). Volumes per lithology are exact with both; only the places change."
+   },
+   {
+    "key": "depth_bias",
+    "unit": "mapping {fine lithology: exponent}",
+    "default": "1 for each fine lithology",
+    "meaning": "Exponent of depth / mean deposit depth in the fine room of each fine lithology (fine_fraction: carried).",
+    "range": "0 to 1; 0.2 for carb_mud (platform lime mud stays near the platforms), 1 for river mud",
+    "resolution": "none",
+    "notes": "Needs fine_fraction: carried; names must be fine lithologies."
    }
   ]
  },

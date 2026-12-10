@@ -358,6 +358,90 @@ def test_marine_columns_follow_the_deposit(tmp_path):
         os.chdir(cwd)
 
 
+CARRIED = "    fine_fraction: carried\n    depth_bias: {fine2: 0.}\n"
+
+
+def _platform_and_basin(m):
+    """Marine deposit of 0.5 m everywhere: a shallow platform (10 m, the
+    west half) carrying only ``fine2`` and a deep basin (2000 m, the east
+    half) carrying only ``fine``, coarse clastic the rest (60 %); both fine
+    lithologies supply the same volume. Returns the depositing arguments and
+    the deposited volume of each fine lithology on the platform and in the
+    basin."""
+    n = m.lpoints
+    west = m.lcoords[:, 0] < np.median(m.lcoords[:, 0])
+    hl = m.sealevel - np.where(west, 10.0, 2000.0)
+    mdep = np.full(n, 0.5)
+    vol = mdep * m.larea
+    prior = np.zeros((n, m.litNb))
+    prior[west, 1] = 0.4 * vol[west]
+    prior[~west, 0] = 0.4 * vol[~west]
+    m._marDiffLit = prior
+    m._marDiffRest = 0.6 * vol
+    casIn = np.ones((n, m.litNb))
+    sed, fine = np.full(n, 5.0), np.full(n, 2.0)        # fine fraction 0.4
+    m._marineFineFraction(hl, sed, fine, mdep=mdep, litArgs=(casIn, sed, fine))
+    m._marineLitShare(mdep, casIn, sed, fine)
+    own = m.inIDs == 1
+    fv = vol * m.depoFineFrac
+    dep = {k: [float((fv * np.asarray(m.litShare[l]))[own & msk].sum())
+               for l in range(2)] for k, msk in (("platform", west), ("basin", ~west))}
+    return dep, float(fv[own].sum()), float(vol[own].sum())
+
+
+def test_marine_fine_fraction_carried(tmp_path):
+    """
+    Protects: ``strata: fine_fraction: carried`` (``_carriedFineFraction``).
+    With the depth rule (the default) the fine room of a marine deposit is
+    set by the water depth alone, so a shallow platform carrying lime mud
+    gets almost none and the balancing puts the mud in the deep basins
+    (docs/DESIGN_MARINE_FINE_FRACTION.md: 34 % carbonate mud in the Middle
+    America trench, which received 5 %). With ``carried`` each fine
+    lithology's room follows where it was carried: the platform keeps its
+    ``fine2`` and the basin its ``fine``. Each lithology deposits its share
+    of the fine input exactly, in both rules.
+    """
+    from gospl.model import Model
+
+    cwd = os.getcwd()
+    os.chdir(tmp_path)
+    try:
+        yml = _case(tmp_path, "ffc", split="fine")
+        text = (tmp_path / yml).read_text().replace("    dual: True\n", "    dual: True\n" + CARRIED)
+        (tmp_path / yml).write_text(text)
+        m = Model(yml, verbose=False, showlog=False)
+        try:
+            assert m.fineCarried and m.litBias == [1.0, 0.0]
+            for carried in (True, False):
+                m.fineCarried = carried
+                dep, ftot, vtot = _platform_and_basin(m)
+                np.testing.assert_allclose(ftot, 0.4 * vtot, rtol=1e-9)
+                for l in range(2):         # equal inputs: half the fine each
+                    np.testing.assert_allclose(dep["platform"][l] + dep["basin"][l],
+                                               0.2 * vtot, rtol=1e-9)
+                misplaced = dep["basin"][1] / (0.2 * vtot)
+                if carried:
+                    assert misplaced < 1.0e-3, misplaced
+                    assert dep["platform"][0] < 1.0e-3 * 0.2 * vtot
+                else:
+                    assert misplaced > 0.5, misplaced     # the depth rule
+            assert m._fineRoom is None                    # depth rule: no rooms
+        finally:
+            m.destroy()
+        for bad, msg in (("depth_bias: {fine2: 0.}", "depth_bias: {coarse: 1.}"),
+                         ("fine_fraction: carried", "fine_fraction: deep")):
+            (tmp_path / "bad.yml").write_text(text.replace(bad, msg))
+            with pytest.raises(ValueError, match="fine"):
+                Model("bad.yml", verbose=False, showlog=False)
+        dual = _case(tmp_path, "ffd")
+        (tmp_path / "bad.yml").write_text((tmp_path / dual).read_text().replace(
+            "    dual: True\n", "    dual: True\n    fine_fraction: carried\n"))
+        with pytest.raises(ValueError, match="several lithologies"):
+            Model("bad.yml", verbose=False, showlog=False)
+    finally:
+        os.chdir(cwd)
+
+
 @pytest.mark.parametrize("split", ["fine", "coarse"])
 def test_continental_sweep_carries_lithologies(tmp_path, split):
     """Protects: ``sedplex._distributeSedimentSweep`` with several
