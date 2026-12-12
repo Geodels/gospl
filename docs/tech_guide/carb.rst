@@ -198,7 +198,14 @@ deeper one drowns, and its depth eventually increases at the rate
 production is built in place (lithology ``reef``); the rest is split into
 carbonate sand (coarse-like, fraction :math:`\sigma_f`) and mud (fine-like)
 and added to the marine cascade of the same step, after the gravity supply is
-taken from the river load. Framework thinner than the stratigraphic floor
+taken from the river load. With ``shed`` :math:`s` (2026-12), a share
+:math:`s` of the loose volume (sand and mud alike) is added to the gravity
+supply instead: the sand to the coarse route, the mud to the fine one, each
+lithology as a column of its route (in the marine provenance class when
+provenance is on), so the gravity run-out law and bypass depth place it and
+each lithology stays conserved; the cascade gets :math:`1 - s`. The shed
+volume of each step is the ``shed`` entry of the ``carbonate`` summary record.
+Framework thinner than the stratigraphic floor
 (0.1 mm) joins the loose sand, so elevation, stratigraphy and budget stay
 consistent.
 

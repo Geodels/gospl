@@ -218,6 +218,9 @@ class RunSummary(object):
         if getattr(model, "carbOn", False) and cb is not None:
             rec["carbonate"] = {"produced": float(cb[0]), "framework": float(cb[1]),
                                 "loose": float(cb[2])}
+            sh = getattr(model, "_carbShedStep", None)
+            if sh is not None:
+                rec["carbonate"]["shed"] = float(sh)
         sb = getattr(model, "carbSupplyBudget", None)
         if getattr(model, "carbSupply", None) is not None and sb is not None:
             rec["carbonate_supply"] = {"available": float(sb[0]), "demand": float(sb[1]),

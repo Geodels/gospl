@@ -2368,16 +2368,35 @@ class SEAMesh(object):
         # Loose carbonate sediment produced this step (carbplex.carbProduction):
         # added to the cascade input after the gravity split (the river
         # gravity currents do not carry it), with its mud in the fine group
-        # and each part in its lithology.
+        # and each part in its lithology. With `carbonate: shed` that share
+        # of it goes to the gravity currents instead (shelf to slope): the
+        # cascade gets the rest. carbMud and carbL stay the whole loose
+        # volume: the cascade's fine and lithology inputs are taken as the
+        # whole minus the gravity supply (gravFine, gravL), which then holds
+        # the shed part.
         carbMud = None
         carbL = None
         carbIn = None
+        shedC = shedF = None
         if getattr(self, "carbOn", False) and getattr(self, "_carbDet", None) is not None:
             carbDet = np.where(self.sinkIDs, self._carbDet, 0.0)
             carbIn = carbDet
             carbMud = np.where(self.sinkIDs, self._carbMud, 0.0)
             carbL = np.where(self.sinkIDs[:, None], self._carbL, 0.0)
-            sedFlux = sedFlux + carbDet
+            shed = getattr(self, "carbShed", 0.0)
+            if gravOn and shed > 0.0:
+                shedF = shed * carbMud
+                shedC = shed * carbDet - shedF
+                carbIn = carbDet - shed * carbDet
+                gravSed = gravSed + shed * carbDet
+                gravFine = shedF if gravFine is None else gravFine + shedF
+                if gravL is not None:
+                    gravL = gravL + shed * carbL
+                own = self.inIDs == 1
+                self._carbShedStep = COMM.allreduce(
+                    float((shed * carbDet)[own].sum()), op=MPI.SUM)
+                self._carbShedVol += self._carbShedStep
+            sedFlux = sedFlux + carbIn
             self._carbDet = None
         # Material eroded at the coast this step (waveplex.coastalErosion):
         # into the cascade input too, its fine part and lithologies with it.
@@ -2494,10 +2513,15 @@ class SEAMesh(object):
             # class deposits sum to the total.
             comp = self.provFrac if provOn else None
 
-            def _cols(v, eroPart, fineRoute):
+            def _cols(v, eroPart, fineRoute, shedPart=None):
                 cols = [v[:, None]]
                 if comp is not None:
-                    cls = comp * (v - eroPart)[:, None]
+                    if shedPart is not None and getattr(self, "provMarine", None) is not None:
+                        # the shed carbonate was made in the sea: its own class
+                        cls = comp * (v - eroPart - shedPart)[:, None]
+                        cls[:, self.provMarine] += shedPart
+                    else:
+                        cls = comp * (v - eroPart)[:, None]
                     if eroP is not None:
                         cls = cls + eroP * np.divide(
                             eroPart, eroTot, out=np.zeros_like(eroTot), where=eroTot > 0
@@ -2522,7 +2546,7 @@ class SEAMesh(object):
                     0.0,
                 )
             coarse = (gravSed - gravFine if gravFine is not None else gravSed) + eroC
-            dC, eC = self._gravRoute(_cols(coarse, eroC, False), self.gravRunout,
+            dC, eC = self._gravRoute(_cols(coarse, eroC, False, shedC), self.gravRunout,
                                      room=room, nodep=eroMask)
             if gravFine is not None:
                 roomF = None if room is None else np.maximum(room - dC[:, 0], 0.0)
@@ -2531,7 +2555,7 @@ class SEAMesh(object):
                     # the fine fraction on its own (spreading) network
                     self._gW, self._gWF = self._gWF, self._gW
                     self._gSink, self._gSinkF = self._gSinkF, self._gSink
-                dF, eF = self._gravRoute(_cols(fine, eroF, True), self.gravRunoutFine,
+                dF, eF = self._gravRoute(_cols(fine, eroF, True, shedF), self.gravRunoutFine,
                                          room=roomF, nodep=eroMask)
                 if self._gWF is not None:
                     self._gW, self._gWF = self._gWF, self._gW

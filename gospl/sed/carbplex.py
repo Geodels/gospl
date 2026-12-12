@@ -85,6 +85,11 @@ class CarbMesh(object):
                 "nodep: False): the loose carbonate sediment is spread by the "
                 "marine routing."
             )
+        if getattr(self, "carbShed", 0.0) > 0.0 and not getattr(self, "gravOn", False):
+            raise ValueError(
+                "carbonate: shed needs gravity currents (a gravity: block): the "
+                "shed carbonate is routed down the slope by them.")
+        self._carbShedVol = 0.0
         self.carbProd = np.zeros(self.lpoints, dtype=np.float64)
         self._carbSedRate = np.zeros(self.lpoints, dtype=np.float64)
         self._carbHab = []

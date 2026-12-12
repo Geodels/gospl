@@ -2314,8 +2314,8 @@ class ReadYaml(object):
         (fine-like), handed to the marine routing. Rates are read in m/Myr
         and kept in m/yr.
 
-        Sets ``carbOn``, ``carbI0``, ``carbMinDepth``, ``carbExpLength`` and
-        ``carbFact`` (list
+        Sets ``carbOn``, ``carbI0``, ``carbMinDepth``, ``carbShed``,
+        ``carbExpLength`` and ``carbFact`` (list
         of dicts with ``g`` (m/yr), ``k``, ``Ik``, ``phi`` (framework),
         ``sand``, ``habitat`` ([file, key] or None) and ``resp`` (list of
         (control, x, f))).
@@ -2330,6 +2330,12 @@ class ReadYaml(object):
         self.carbOn = True
         self.carbI0 = float(cdict.get("insolation", 400.0))
         self.carbMinDepth = float(cdict.get("min_depth", 0.0))
+        # Share of the loose carbonate (carb_sand, carb_mud) handed to the
+        # gravity currents instead of the clinoform cascade: shed from the
+        # shelf to the slope (needs a gravity: block, checked in CarbMesh).
+        self.carbShed = float(cdict.get("shed", 0.0))
+        if not 0.0 <= self.carbShed <= 1.0:
+            raise ValueError("carbonate: shed must be between 0 and 1.")
         # Length (m) of the open-water index `exposure` (elevation minus its
         # smoothing over that length; positive on margins and rims, negative
         # in lagoons). Needed only when a response uses it.

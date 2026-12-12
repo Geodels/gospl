@@ -79,6 +79,83 @@ def test_carbonate_parse(tmp_path, monkeypatch):
             Model(yml, verbose=False, showlog=False)
 
 
+GRAV = "gravity:\n    runout: 3.0e5\n    runout_fine: 1.2e6\n    fraction: 0.2\n\n"
+
+
+def _check_layers(m):
+    """Every layer's composition is consistent: no negative pile, the
+    lithology piles (fine-like and coarse-like) leave a non-negative coarse
+    clastic rest of the layer, the fine group is the fine-like piles, the
+    porosities are fractions."""
+    top = m.stratStep + 1
+    H = m.stratH[:, :top]
+    P = np.stack([m.stratHL[l][:, :top] for l in range(m.litNb)])
+    tol = 1.0e-9 * max(H.max(), 1.0)
+    assert np.all(H >= -tol) and np.all(P >= -tol), (H.min(), P.min())
+    assert np.all(P.sum(axis=0) <= H + tol), np.max(P.sum(axis=0) - H)
+    phi = np.stack([m.phiL[l][:, :top] for l in range(m.litNb)] + [m.phiS[:, :top]])
+    assert np.all(phi >= 0.0) and np.all(phi < 1.0)
+    assert np.allclose(m.stratHf[:, :top], P[0], rtol=0.0, atol=tol)
+
+
+def _shed_run(tmp_path, name, shed):
+    """One run of the carbonate case with gravity currents and ``shed``;
+    returns the budgets and the per-lithology gravity deposit."""
+    from gospl.model import Model
+
+    block = CARB.replace("    insolation: 400.\n",
+                         "    insolation: 400.\n    shed: %g\n" % shed) + GRAV
+    m = Model(_case(tmp_path, name, block=block), verbose=False, showlog=False)
+    try:
+        m.runProcesses()
+        _check_layers(m)
+        own = m.inIDs == 1
+        glit = m._gravLitThick * m.larea[:, None]
+        r = dict(L=m._carbLoose, F=m._carbFramework, shedV=m._carbShedVol,
+                 dep=dict(zip(m.litName, m._litDeposited)),
+                 ero=dict(zip(m.litName, m._litEroded)),
+                 gcarb=sum(glit[own, m.carbLit[k]].sum() for k in ("carb_sand", "carb_mud")),
+                 h=m.hLocal.getArray().copy())
+    finally:
+        m.destroy()
+    return r
+
+
+@pytest.mark.slow
+def test_carbonate_shed(tmp_path, monkeypatch):
+    """
+    Protects ``carbonate: shed``: that share of the loose carbonate is handed
+    to the gravity currents (its volume is exactly ``shed`` times the loose
+    production), the gravity deposit then holds carbonate (none without the
+    key), and the loose carbonate stays accounted for (deposited, minus what
+    leaves through the open edges); reef and the clastic fine stay exact.
+    Without gravity currents, or outside [0, 1], the key is refused.
+    """
+    from gospl.model import Model
+
+    monkeypatch.chdir(tmp_path)
+    a = _shed_run(tmp_path, "s0", 0.0)
+    b = _shed_run(tmp_path, "s3", 0.3)
+    assert a["shedV"] == 0.0 and a["gcarb"] < 1.0e-6 * a["L"], a["gcarb"]
+    assert abs(b["shedV"] - 0.3 * b["L"]) < 1.0e-9 * b["L"]
+    assert b["gcarb"] > 0.01 * b["shedV"], (b["gcarb"], b["shedV"])
+    for r in (a, b):
+        loose = r["dep"]["carb_sand"] + r["dep"]["carb_mud"]
+        net = loose - r["ero"]["carb_sand"] - r["ero"]["carb_mud"]
+        # deposited net of what was eroded again; with gravity currents the
+        # 1e-6 domain-mix blend of the lithology balancing gives ~1e-5
+        assert 0.9 * r["L"] < net <= r["L"] * (1 + 1e-4), (net, r["L"])
+        assert abs(r["dep"]["reef"] - r["F"]) < 1e-9 * r["F"]
+        assert abs(r["ero"]["fine"] - r["dep"]["fine"]) < 2e-3 * r["ero"]["fine"]
+    assert not np.array_equal(a["h"], b["h"])
+    for block, msg in [(CARB.replace("    insolation: 400.\n", "    shed: 0.2\n"),
+                        "gravity"),
+                       (CARB.replace("    insolation: 400.\n", "    shed: 1.5\n") + GRAV,
+                        "between 0 and 1")]:
+        with pytest.raises(ValueError, match=msg):
+            Model(_case(tmp_path, "bad", block=block), verbose=False, showlog=False)
+
+
 CARRIED = "    dual: True\n    fine_fraction: carried\n    depth_bias: {carb_mud: 0.2}\n"
 
 
@@ -327,7 +404,7 @@ finally:
 
 @pytest.mark.mpi
 @pytest.mark.slow
-@pytest.mark.parametrize("pel", ["decay", "resuspend", "turbidity", "carried"])
+@pytest.mark.parametrize("pel", ["decay", "resuspend", "turbidity", "carried", "shed"])
 def test_carbonate_partition_invariant(tmp_path, pel):
     """Carbonate production (with the open-water index, a parallel solve),
     framework, the routed loose sediment and the pelagic rain (clay decaying
@@ -343,6 +420,10 @@ def test_carbonate_partition_invariant(tmp_path, pel):
             "response: [{control: exposure,",
             "response: [{control: turbidity, length: 4.e5, x: [0., 1.e-3], "
             "f: [1., 0.2]}, {control: exposure,")
+    if pel == "shed":
+        # part of the loose carbonate down the slope by the gravity currents
+        carb = carb.replace("    exposure_length: 3.e4\n",
+                            "    exposure_length: 3.e4\n    shed: 0.3\n") + GRAV
     yml = _case(tmp_path, "part",
                 block=carb + (PEL_RESUSP if pel == "resuspend" else PEL_DECAY))
     if pel == "carried":
@@ -610,12 +691,15 @@ def test_sst_temperature(tmp_path, monkeypatch):
         Model(_case(tmp_path, "nosst", block=carb_only), verbose=False, showlog=False)
 
 
-def test_carbonate_provenance_marine_class(tmp_path, monkeypatch):
+@pytest.mark.parametrize("shed", [False, True])
+def test_carbonate_provenance_marine_class(tmp_path, monkeypatch, shed):
     """With provenance on, sediment made in the sea (carbonate framework and
     loose carbonate, pelagic carbonate and clay) gets one extra class after
     the user's: every layer stays exactly partitioned by class, the user
     classes keep their eroded/deposited balance (the carbonate used to be
-    counted in them), and the marine class is deposited more than eroded."""
+    counted in them), and the marine class is deposited more than eroded.
+    Also with part of the loose carbonate shed to the gravity currents
+    (``carbonate: shed``), which carry it in the marine class."""
     from mpi4py import MPI
     from gospl.model import Model
 
@@ -633,6 +717,8 @@ def test_carbonate_provenance_marine_class(tmp_path, monkeypatch):
              "      - {name: reef, growth: 2000., extinction: 0.1, framework: 0.5, sand: 0.7}\n"
              "      - {name: deep, growth: 200., extinction: 0.005, sand: 0.3}\n\n"
              + PEL)
+    if shed:
+        block = block.replace("carbonate:\n", "carbonate:\n    shed: 0.5\n") + GRAV
     text = re.sub(r"dir: '[^']*'", "dir: 'out'", src.read_text())
     (tmp_path / "p.yml").write_text(text.replace("output:", block + "output:", 1))
     m = Model("p.yml", verbose=False, showlog=False)

@@ -138,7 +138,18 @@ of it becomes ``carb_sand`` (it behaves like coarse sediment) and the rest
 ``carb_mud`` (like fine sediment). The loose carbonate joins the marine
 transport of the same step, with the river sediment: the clinoform cascade,
 the marine diffusion, and later slope failure or erosion by gravity currents.
-River gravity currents do not carry it.
+River gravity currents do not carry it, unless ``shed`` hands them a share of
+it (below).
+
+**Shedding to the slope.** Platforms export much of their loose sediment to
+the slope and the basin (storms, tidal currents, density cascading: the
+periplatform ooze and turbidites of Bahamian slopes). The clinoform cascade
+and the marine diffusion keep most of it on the shelf. With a ``gravity:``
+block, ``shed`` sends that fraction of the loose ``carb_sand`` and
+``carb_mud`` of each step to the gravity currents, with the river share
+(``carb_sand`` on the coarse route, ``carb_mud`` on the fine one, each with
+its run-out); the cascade gets the rest. The currents do not deposit above
+their bypass depth, so the shed carbonate goes past the shelf.
 
 **What controls production.** Besides the depth (through light), each factory
 can be scaled by:
@@ -175,6 +186,13 @@ Parameters
      - m
      - 0
      - Production stops this far below sea level (the top of a reef flat).
+   * - ``shed``
+     - fraction
+     - 0
+     - Share of the loose carbonate (``carb_sand``, ``carb_mud``) of each step
+       given to the gravity currents instead of the clinoform cascade (needs
+       a ``gravity:`` block). Use it when the shelf keeps too much carbonate
+       and the slope too little; 0.1 to 0.3 on a 10 km Earth mesh.
    * - ``exposure_length``
      - m
      - none
@@ -788,9 +806,10 @@ with ``color_by="carbonate"``.
 With the other options
 ----------------------
 
-- *Gravity currents.* River gravity currents carry the river load only; the
-  carbonate on the slope can still fail (``failure_slope``) or be eroded by the
-  currents, and is then carried with them.
+- *Gravity currents.* River gravity currents carry the river load, and the
+  ``shed`` share of the loose carbonate when it is set; the carbonate on the
+  slope can also fail (``failure_slope``) or be eroded by the currents, and is
+  then carried with them.
 - *Provenance.* The provenance classes describe the clastic sources. Loose
   carbonate takes the river composition of the cell where it is produced, and
   the bedrock class offshore.

@@ -1646,6 +1646,15 @@
     "notes": ""
    },
    {
+    "key": "shed",
+    "unit": "fraction",
+    "default": "0.0",
+    "meaning": "Share of the loose carbonate (carb_sand, carb_mud) of each step given to the gravity currents instead of the clinoform cascade (shelf to slope export).",
+    "range": "0 to 1; 0.1 to 0.3 on a 10 km Earth mesh",
+    "resolution": "Coarser meshes keep more on the shelf (fewer cells across it): may need more.",
+    "notes": "Needs a gravity: block."
+   },
+   {
     "key": "exposure_length",
     "unit": "m",
     "default": "none",

@@ -33,6 +33,9 @@ CARB = ("carbonate:\n    factories:\n"
         "      - {name: deep, growth: 200., extinction: 0.005, sand: 0.3}\n\n"
         "pelagic:\n  - start: 0.\n    carbonate: 50.\n    lysocline: 3500.\n"
         "    ccd: 4500.\n    clay: 20.\n\n")
+# part of the loose carbonate shed to the gravity currents (carbonate: shed)
+SHED = (CARB.replace("carbonate:\n", "carbonate:\n    shed: 0.3\n", 1)
+        + "gravity:\n    runout: 3.0e5\n    runout_fine: 1.2e6\n    fraction: 0.2\n\n")
 # a bedrock of 70 % carbonate dissolved by the runoff, focused on the drainage
 KARST = "karst:\n    rate: 1.e-4\n    lithologies: [carb]\n    focus: 0.5\n\n"
 
@@ -70,6 +73,10 @@ def _run(tmp_path, yml):
                "ed": m.cumEDLocal.getArray().copy(), "top": top}
         if getattr(m, "carbOn", False):
             out["reef"] = m.stratHL[m.litName.index("reef")][:, :top].copy()
+        if getattr(m, "litNb", 1) > 1:
+            # every lithology pile and porosity, not only the total
+            out["L"] = np.stack([m.stratHL[l][:, :top] for l in range(m.litNb)])
+            out["phiL"] = np.stack([m.phiL[l][:, :top] for l in range(m.litNb)])
         if getattr(m, "karstOn", False):
             out["karst"] = m.karstDiss.copy()
     finally:
@@ -78,7 +85,8 @@ def _run(tmp_path, yml):
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("extra", ["", CARB, KARST], ids=["base", "carbonate", "karst"])
+@pytest.mark.parametrize("extra", ["", CARB, SHED, KARST],
+                         ids=["base", "carbonate", "shed", "karst"])
 def test_restart_reproduces_continuous_run(tmp_path, monkeypatch, extra):
     """Restarted from the output at 100 yr, the run ends (200 yr) with the
     elevation, cumulative erosion-deposition and stratigraphy of the run that
@@ -99,6 +107,9 @@ def test_restart_reproduces_continuous_run(tmp_path, monkeypatch, extra):
     elif extra:
         assert a["reef"].sum() > 0.0
         np.testing.assert_allclose(b["reef"], a["reef"], rtol=0.0, atol=1.0e-6 * scale)
+    if "L" in a:
+        np.testing.assert_allclose(b["L"], a["L"], rtol=0.0, atol=1.0e-6 * scale)
+        np.testing.assert_allclose(b["phiL"], a["phiL"], rtol=0.0, atol=1.0e-9)
 
 
 # --------------------------------------------------------------------------
@@ -156,6 +167,8 @@ def _state(m):
         out["H"] = m.stratH[:, :top].copy()
     if getattr(m, "carbOn", False):
         out["reef"] = m.stratHL[m.litName.index("reef")][:, :top].copy()
+    if getattr(m, "litNb", 1) > 1:
+        out["L"] = np.stack([m.stratHL[l][:, :top] for l in range(m.litNb)])
     if getattr(m, "karstOn", False):
         out["karst"] = m.karstDiss.copy()
     return out
@@ -190,9 +203,9 @@ def _same(a, b):
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("extra,tec", [("", None), (CARB, None), (KARST, None),
+@pytest.mark.parametrize("extra,tec", [("", None), (CARB, None), (SHED, None), (KARST, None),
                                        ("", "upwind"), ("", "remap"), ("", "single")],
-                         ids=["base", "carbonate", "karst", "upwind", "interp-remap",
+                         ids=["base", "carbonate", "shed", "karst", "upwind", "interp-remap",
                               "interp-single"])
 def test_checkpoint_restart_reproduces_continuous_run(tmp_path, monkeypatch, extra, tec):
     """A run checkpointed at 130 yr (not an output time: outputs every 50 yr,
