@@ -571,7 +571,7 @@ class SEAMesh(object):
         self.dm.globalToLocal(self.tmp1, self.tmpL)
         return self.tmpL.getArray().copy()
 
-    def _gravLambda(self, runout):
+    def _gravLambda(self, runout, bypass=None):
         r"""
         Deposited fraction of the gravity flux at each node,
         ``Lambda = 1 - exp(-sqrt(cell area)/runout)``, tapered where the flow
@@ -590,18 +590,21 @@ class SEAMesh(object):
         Scratch Vecs: ``self.tmpL``, ``self.tmp1``. Collective.
 
         :arg runout: run-out length (m)
+        :arg bypass: bypass depth (m) instead of ``bypass_depth`` (the shed
+            carbonate's ``shed_bypass_depth``) or None
 
         :return: local array of deposited fractions in [0, 1]
         """
         lam = 1.0 - np.exp(-np.sqrt(self.larea) / runout)
         hl = self.hLocal.getArray().copy()
+        db = self.gravBypassDepth if bypass is None else bypass
         # Smooth tapers, not on/off switches: a hard threshold on a gradient
         # that is noisy from cell to cell (or on the depth) made neighbouring
         # cells alternate between deposit and bypass, and the deposits then
         # flattened their own cells, giving a speckled, lumpy deposit.
-        if self.gravBypassDepth > 0.0:
+        if db > 0.0:
             depth = self.sealevel - hl
-            lam *= np.clip((depth - self.gravBypassDepth) / self.gravBypassDepth, 0.0, 1.0)
+            lam *= np.clip((depth - db) / db, 0.0, 1.0)
         if self.gravBypassSlope is not None:
             ratio = self._gravSlope(hl) / self.gravBypassSlope
             lam *= 1.0 / (1.0 + ratio ** 4)
@@ -875,7 +878,7 @@ class SEAMesh(object):
         self.tmpL.set(0.0)
         return depL, expL
 
-    def _gravRoute(self, supply, runout, room=None, nodep=None):
+    def _gravRoute(self, supply, runout, room=None, nodep=None, bypass=None):
         r"""
         Route gravity-current supplies down the gravity network with a
         run-out length, ``(I - W^T diag(1 - Lambda)) q = s``, deposit
@@ -903,6 +906,7 @@ class SEAMesh(object):
         :arg runout: run-out length (m)
         :arg room: accommodation per node (m3, local array) or None
         :arg nodep: eroding-node mask (no deposit there) or None
+        :arg bypass: bypass depth (m) for ``_gravLambda`` or None (``bypass_depth``)
 
         :return: deposited and exported volumes (m3, local arrays of the same
             shape as ``supply``; export is non-zero at outlets only)
@@ -911,7 +915,7 @@ class SEAMesh(object):
         sup = np.asarray(supply, dtype=np.float64)
         if single:
             sup = sup[:, None]
-        lam = self._gravLambda(runout)
+        lam = self._gravLambda(runout, bypass)
         if nodep is not None:
             lam[nodep] = 0.0
         owned = self.inIDs == 1
@@ -2377,7 +2381,7 @@ class SEAMesh(object):
         carbMud = None
         carbL = None
         carbIn = None
-        shedC = shedF = None
+        shedC = shedF = shedL = None
         if getattr(self, "carbOn", False) and getattr(self, "_carbDet", None) is not None:
             carbDet = np.where(self.sinkIDs, self._carbDet, 0.0)
             carbIn = carbDet
@@ -2391,7 +2395,8 @@ class SEAMesh(object):
                 gravSed = gravSed + shed * carbDet
                 gravFine = shedF if gravFine is None else gravFine + shedF
                 if gravL is not None:
-                    gravL = gravL + shed * carbL
+                    shedL = shed * carbL
+                    gravL = gravL + shedL
                 own = self.inIDs == 1
                 self._carbShedStep = COMM.allreduce(
                     float((shed * carbDet)[own].sum()), op=MPI.SUM)
@@ -2513,6 +2518,13 @@ class SEAMesh(object):
             # class deposits sum to the total.
             comp = self.provFrac if provOn else None
 
+            # With `carbonate: shed_runout` the shed carbonate has a route of
+            # its own (below): the river routes get the supply without it.
+            # gravSed/gravFine/gravL keep it for the budgets and the cascade's
+            # share (whole minus gravity supply).
+            shedOwn = shedC is not None and getattr(self, "carbShedRunout", None) is not None
+            gLit = (gravL - shedL) if (shedOwn and shedL is not None) else gravL
+
             def _cols(v, eroPart, fineRoute, shedPart=None):
                 cols = [v[:, None]]
                 if comp is not None:
@@ -2534,7 +2546,7 @@ class SEAMesh(object):
                     sel = [l for l in range(self.litNb)
                            if self.litFine[l] == fineRoute or
                            (gravFine is None and not fineRoute)]
-                    cols.append((gravL + eroL)[:, sel])
+                    cols.append((gLit + eroL)[:, sel])
                 return np.column_stack(cols) if len(cols) > 1 else cols[0]
 
             # Accommodation: a gravity deposit cannot build a cell above the
@@ -2546,27 +2558,59 @@ class SEAMesh(object):
                     0.0,
                 )
             coarse = (gravSed - gravFine if gravFine is not None else gravSed) + eroC
-            dC, eC = self._gravRoute(_cols(coarse, eroC, False, shedC), self.gravRunout,
-                                     room=room, nodep=eroMask)
+            if shedOwn:
+                coarse = coarse - shedC
+            dC, eC = self._gravRoute(
+                _cols(coarse, eroC, False, None if shedOwn else shedC), self.gravRunout,
+                room=room, nodep=eroMask)
             if gravFine is not None:
                 roomF = None if room is None else np.maximum(room - dC[:, 0], 0.0)
                 fine = gravFine + eroF
+                if shedOwn:
+                    fine = fine - shedF
                 if self._gWF is not None:
                     # the fine fraction on its own (spreading) network
                     self._gW, self._gWF = self._gWF, self._gW
                     self._gSink, self._gSinkF = self._gSinkF, self._gSink
-                dF, eF = self._gravRoute(_cols(fine, eroF, True, shedF), self.gravRunoutFine,
-                                         room=roomF, nodep=eroMask)
+                dF, eF = self._gravRoute(
+                    _cols(fine, eroF, True, None if shedOwn else shedF), self.gravRunoutFine,
+                    room=roomF, nodep=eroMask)
                 if self._gWF is not None:
                     self._gW, self._gWF = self._gWF, self._gW
                     self._gSink, self._gSinkF = self._gSinkF, self._gSink
             else:
                 dF, eF = np.zeros_like(dC), np.zeros_like(eC)
+            dS = eS = None
+            if shedOwn:
+                # the shed carbonate on its own run-out, sand and mud together
+                # on the coarse network, in the room the river routes left;
+                # columns: total, classes (all marine), every lithology
+                roomS = None
+                sb = getattr(self, "carbShedBypass", None)
+                if room is not None or sb is not None:
+                    db = self.gravBypassDepth if sb is None else sb
+                    roomS = np.maximum(
+                        (self.sealevel - db - hl) * self.larea - marDep - dC[:, 0]
+                        - (dF[:, 0] if gravFine is not None else 0.0), 0.0)
+                sTot = shedC + shedF
+                cols = [sTot[:, None]]
+                if comp is not None:
+                    cls = np.zeros((self.lpoints, self.provNb))
+                    if getattr(self, "provMarine", None) is not None:
+                        cls[:, self.provMarine] = sTot
+                    else:
+                        cls = comp * sTot[:, None]
+                    cols.append(cls)
+                cols.append(shedL)
+                dS, eS = self._gravRoute(np.column_stack(cols), self.carbShedRunout,
+                                         room=roomS, nodep=eroMask, bypass=sb)
             if self.gravDepositSpread is None or self.gravDepositSpread > 0.0:
                 npass = self._gravSpreadPasses()
                 dC = self._gravSpread(dC, npass, hl, exclude=eroMask)
                 if gravFine is not None:
                     dF = self._gravSpread(dF, npass, hl, exclude=eroMask)
+                if dS is not None:
+                    dS = self._gravSpread(dS, npass, hl, exclude=eroMask)
             gDepC, gExpC, gDepF, gExpF = dC[:, 0], eC[:, 0], dF[:, 0], eF[:, 0]
             npc = self.provNb if comp is not None else 0
             gravProvDep = (
@@ -2583,6 +2627,19 @@ class SEAMesh(object):
                 if gravFine is not None:
                     selF = [l for l in range(self.litNb) if self.litFine[l]]
                     gravLitDep[:, selF] += dF[:, 1 + npc :]
+            if dS is not None:
+                # merge the shed route into the size groups: its fine part is
+                # its fine-like lithologies (carb_mud)
+                fineL = np.array(self.litFine, dtype=bool)
+                sF = dS[:, 1 + npc:][:, fineL].sum(axis=1)
+                eSF = eS[:, 1 + npc:][:, fineL].sum(axis=1)
+                gDepC = gDepC + dS[:, 0] - sF
+                gDepF = gDepF + sF
+                gExpC = gExpC + eS[:, 0] - eSF
+                gExpF = gExpF + eSF
+                if gravProvDep is not None:
+                    gravProvDep = gravProvDep + dS[:, 1 : 1 + npc]
+                gravLitDep += dS[:, 1 + npc :]
             self._gravRelease()
         if every <= 1:
             self.dMat1.destroy()

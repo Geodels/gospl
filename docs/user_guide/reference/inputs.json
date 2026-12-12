@@ -1655,6 +1655,24 @@
     "notes": "Needs a gravity: block."
    },
    {
+    "key": "shed_runout",
+    "unit": "m",
+    "default": "none",
+    "meaning": "Run-out of the shed carbonate on a route of its own (sand and mud), instead of the gravity currents' runout and runout_fine.",
+    "range": "20 to 50 km on a 10 km Earth mesh (the width of platform slopes)",
+    "resolution": "A length: at least a few cells.",
+    "notes": "Needs shed > 0."
+   },
+   {
+    "key": "shed_bypass_depth",
+    "unit": "m",
+    "default": "gravity bypass_depth",
+    "meaning": "Bypass depth of the shed route: no shed deposit shallower, all of it from twice that depth.",
+    "range": "50 to 100 m (100 m: below the 200 m shelf edge)",
+    "resolution": "none",
+    "notes": "Needs shed_runout."
+   },
+   {
     "key": "exposure_length",
     "unit": "m",
     "default": "none",

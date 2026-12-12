@@ -34,7 +34,8 @@ CARB = ("carbonate:\n    factories:\n"
         "pelagic:\n  - start: 0.\n    carbonate: 50.\n    lysocline: 3500.\n"
         "    ccd: 4500.\n    clay: 20.\n\n")
 # part of the loose carbonate shed to the gravity currents (carbonate: shed)
-SHED = (CARB.replace("carbonate:\n", "carbonate:\n    shed: 0.3\n", 1)
+SHED = (CARB.replace("carbonate:\n", "carbonate:\n    shed: 0.3\n    shed_runout: 2.e4\n"
+                       "    shed_bypass_depth: 100.\n", 1)
         + "gravity:\n    runout: 3.0e5\n    runout_fine: 1.2e6\n    fraction: 0.2\n\n")
 # a bedrock of 70 % carbonate dissolved by the runoff, focused on the drainage
 KARST = "karst:\n    rate: 1.e-4\n    lithologies: [carb]\n    focus: 0.5\n\n"

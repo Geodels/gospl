@@ -149,7 +149,14 @@ block, ``shed`` sends that fraction of the loose ``carb_sand`` and
 ``carb_mud`` of each step to the gravity currents, with the river share
 (``carb_sand`` on the coarse route, ``carb_mud`` on the fine one, each with
 its run-out); the cascade gets the rest. The currents do not deposit above
-their bypass depth, so the shed carbonate goes past the shelf.
+their bypass depth, so the shed carbonate goes past the shelf. River
+turbidites run hundreds of km, platform slopes are tens of km wide: with
+the river run-outs most of the shed carbonate passes the slope (on a 10 km
+Earth mesh, 15 % shed took 0.04 km³/yr off the shelf and put 0.007 on the
+slope). ``shed_runout`` gives it a run-out of its own (sand and mud
+together), and ``shed_bypass_depth`` a bypass depth of its own, so it can
+also pass the outer shelf (no deposit shallower than that depth, all of it
+from twice that depth).
 
 **What controls production.** Besides the depth (through light), each factory
 can be scaled by:
@@ -192,7 +199,19 @@ Parameters
      - Share of the loose carbonate (``carb_sand``, ``carb_mud``) of each step
        given to the gravity currents instead of the clinoform cascade (needs
        a ``gravity:`` block). Use it when the shelf keeps too much carbonate
-       and the slope too little; 0.1 to 0.3 on a 10 km Earth mesh.
+       and the slope too little; 0.1 to 0.4 on a 10 km Earth mesh.
+   * - ``shed_runout``
+     - m
+     - none
+     - Run-out of the shed carbonate on its own route (sand and mud), instead
+       of the gravity currents' ``runout`` and ``runout_fine``; a few cells
+       to the slope width (20 to 50 km on a 10 km mesh). Needs ``shed``.
+   * - ``shed_bypass_depth``
+     - m
+     - ``bypass_depth``
+     - Bypass depth of the shed route: no shed deposit shallower, all of it
+       from twice that depth (100 m puts it below the 200 m shelf edge).
+       Needs ``shed_runout``.
    * - ``exposure_length``
      - m
      - none

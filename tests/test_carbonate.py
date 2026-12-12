@@ -98,27 +98,61 @@ def _check_layers(m):
     assert np.allclose(m.stratHf[:, :top], P[0], rtol=0.0, atol=tol)
 
 
-def _shed_run(tmp_path, name, shed):
-    """One run of the carbonate case with gravity currents and ``shed``;
-    returns the budgets and the per-lithology gravity deposit."""
+def _shed_run(tmp_path, name, shed, runout=None, carried=False, bypass=None):
+    """One run of the carbonate case with gravity currents and ``shed``
+    (and ``shed_runout``); returns the budgets and the per-lithology gravity
+    deposit."""
     from gospl.model import Model
 
-    block = CARB.replace("    insolation: 400.\n",
-                         "    insolation: 400.\n    shed: %g\n" % shed) + GRAV
-    m = Model(_case(tmp_path, name, block=block), verbose=False, showlog=False)
+    extra = "    shed: %g\n" % shed
+    if runout is not None:
+        extra += "    shed_runout: %g\n" % runout
+    if bypass is not None:
+        extra += "    shed_bypass_depth: %g\n" % bypass
+    block = CARB.replace("    insolation: 400.\n", "    insolation: 400.\n" + extra) + GRAV
+    yml = _case(tmp_path, name, block=block)
+    if carried:
+        yml = _carried(tmp_path, yml)
+    m = Model(yml, verbose=False, showlog=False)
+    from gospl.sed.carbplex import CarbMesh
+
+    prod = {"carb_sand": 0.0, "carb_mud": 0.0}
+    orig = CarbMesh.carbProduction
+
+    def counted(self):
+        # the loose sand and mud of each step, by lithology
+        orig(self)
+        if self._carbL is not None:
+            own0 = self.inIDs == 1
+            for k in prod:
+                prod[k] += COMM_SUM(self._carbL[own0, self.carbLit[k]].sum())
+
+    CarbMesh.carbProduction = counted
     try:
         m.runProcesses()
         _check_layers(m)
         own = m.inIDs == 1
         glit = m._gravLitThick * m.larea[:, None]
-        r = dict(L=m._carbLoose, F=m._carbFramework, shedV=m._carbShedVol,
+        gb = m.gravBudget
+        assert abs(gb[0] + gb[3] - gb[1] - gb[2]) < 1e-6 * max(gb[0] + gb[3], 1.0), gb
+        cv = sum(glit[:, m.carbLit[k]] for k in ("carb_sand", "carb_mud"))
+        depth = m.sealevel - m.hLocal.getArray()
+        r = dict(L=m._carbLoose, F=m._carbFramework, shedV=m._carbShedVol, prod=dict(prod),
+                 gdepth=COMM_SUM((cv * depth)[own].sum()) / max(COMM_SUM(cv[own].sum()), 1e-30),
+                 gexp=gb[2],
                  dep=dict(zip(m.litName, m._litDeposited)),
                  ero=dict(zip(m.litName, m._litEroded)),
                  gcarb=sum(glit[own, m.carbLit[k]].sum() for k in ("carb_sand", "carb_mud")),
                  h=m.hLocal.getArray().copy())
     finally:
+        CarbMesh.carbProduction = orig
         m.destroy()
     return r
+
+
+def COMM_SUM(v):
+    from mpi4py import MPI
+    return MPI.COMM_WORLD.allreduce(float(v), op=MPI.SUM)
 
 
 @pytest.mark.slow
@@ -148,10 +182,41 @@ def test_carbonate_shed(tmp_path, monkeypatch):
         assert abs(r["dep"]["reef"] - r["F"]) < 1e-9 * r["F"]
         assert abs(r["ero"]["fine"] - r["dep"]["fine"]) < 2e-3 * r["ero"]["fine"]
     assert not np.array_equal(a["h"], b["h"])
+    # its own short run-out: the same shed volume, deposited shallower (nearer
+    # the platforms) than with the river currents' run-outs, less exported
+    c = _shed_run(tmp_path, "s3r", 0.3, runout=2.0e4)
+    assert abs(c["shedV"] - 0.3 * c["L"]) < 1.0e-9 * c["L"]
+    loose = c["dep"]["carb_sand"] + c["dep"]["carb_mud"]
+    net = loose - c["ero"]["carb_sand"] - c["ero"]["carb_mud"]
+    assert 0.9 * c["L"] < net <= c["L"] * (1 + 1e-4), (net, c["L"])
+    assert c["gcarb"] > b["gcarb"] and c["gdepth"] < b["gdepth"], (c, b)
+    assert c["gexp"] <= b["gexp"]
+    # dual lithology inside: the shed mud joins the fine group and the sand the
+    # coarse one, each lithology conserved on its own (deposited net of what
+    # was eroded again = produced loose, minus open-edge export), the clastic
+    # fine too; also with the marine fine fraction from the carried
+    # lithologies (strata: fine_fraction: carried, as in production runs)
+    # (with its own bypass depth: deposited deeper than with the currents' one)
+    d = _shed_run(tmp_path, "s3rc", 0.3, runout=2.0e4, carried=True, bypass=300.0)
+    assert d["gdepth"] > c["gdepth"], (d["gdepth"], c["gdepth"])
+    for r in (b, c, d):
+        assert abs(sum(r["prod"].values()) - r["L"]) < 1e-9 * r["L"]
+        for k in ("carb_sand", "carb_mud"):
+            net = r["dep"][k] - r["ero"][k]
+            assert 0.9 * r["prod"][k] < net <= r["prod"][k] * (1 + 1e-4), (k, net, r["prod"][k])
+        assert abs(r["ero"]["fine"] - r["dep"]["fine"]) < 2e-3 * r["ero"]["fine"]
     for block, msg in [(CARB.replace("    insolation: 400.\n", "    shed: 0.2\n"),
                         "gravity"),
                        (CARB.replace("    insolation: 400.\n", "    shed: 1.5\n") + GRAV,
-                        "between 0 and 1")]:
+                        "between 0 and 1"),
+                       (CARB.replace("    insolation: 400.\n", "    shed_runout: 2.e4\n") + GRAV,
+                        "needs shed"),
+                       (CARB.replace("    insolation: 400.\n",
+                                     "    shed: 0.2\n    shed_runout: -1.\n") + GRAV,
+                        "positive"),
+                       (CARB.replace("    insolation: 400.\n",
+                                     "    shed: 0.2\n    shed_bypass_depth: 100.\n") + GRAV,
+                        "needs shed_runout")]:
         with pytest.raises(ValueError, match=msg):
             Model(_case(tmp_path, "bad", block=block), verbose=False, showlog=False)
 
@@ -404,7 +469,8 @@ finally:
 
 @pytest.mark.mpi
 @pytest.mark.slow
-@pytest.mark.parametrize("pel", ["decay", "resuspend", "turbidity", "carried", "shed"])
+@pytest.mark.parametrize("pel", ["decay", "resuspend", "turbidity", "carried", "shed",
+                                 "shedrunout"])
 def test_carbonate_partition_invariant(tmp_path, pel):
     """Carbonate production (with the open-water index, a parallel solve),
     framework, the routed loose sediment and the pelagic rain (clay decaying
@@ -420,10 +486,13 @@ def test_carbonate_partition_invariant(tmp_path, pel):
             "response: [{control: exposure,",
             "response: [{control: turbidity, length: 4.e5, x: [0., 1.e-3], "
             "f: [1., 0.2]}, {control: exposure,")
-    if pel == "shed":
+    if pel in ("shed", "shedrunout"):
         # part of the loose carbonate down the slope by the gravity currents
+        # (with the river currents' run-outs, or its own)
+        own = ("    shed_runout: 2.e4\n    shed_bypass_depth: 100.\n"
+               if pel == "shedrunout" else "")
         carb = carb.replace("    exposure_length: 3.e4\n",
-                            "    exposure_length: 3.e4\n    shed: 0.3\n") + GRAV
+                            "    exposure_length: 3.e4\n    shed: 0.3\n" + own) + GRAV
     yml = _case(tmp_path, "part",
                 block=carb + (PEL_RESUSP if pel == "resuspend" else PEL_DECAY))
     if pel == "carried":
@@ -691,7 +760,7 @@ def test_sst_temperature(tmp_path, monkeypatch):
         Model(_case(tmp_path, "nosst", block=carb_only), verbose=False, showlog=False)
 
 
-@pytest.mark.parametrize("shed", [False, True])
+@pytest.mark.parametrize("shed", [None, "shed", "runout"])
 def test_carbonate_provenance_marine_class(tmp_path, monkeypatch, shed):
     """With provenance on, sediment made in the sea (carbonate framework and
     loose carbonate, pelagic carbonate and clay) gets one extra class after
@@ -699,7 +768,8 @@ def test_carbonate_provenance_marine_class(tmp_path, monkeypatch, shed):
     classes keep their eroded/deposited balance (the carbonate used to be
     counted in them), and the marine class is deposited more than eroded.
     Also with part of the loose carbonate shed to the gravity currents
-    (``carbonate: shed``), which carry it in the marine class."""
+    (``carbonate: shed``), which carry it in the marine class, with the river
+    currents' run-outs or its own (``shed_runout``)."""
     from mpi4py import MPI
     from gospl.model import Model
 
@@ -718,7 +788,8 @@ def test_carbonate_provenance_marine_class(tmp_path, monkeypatch, shed):
              "      - {name: deep, growth: 200., extinction: 0.005, sand: 0.3}\n\n"
              + PEL)
     if shed:
-        block = block.replace("carbonate:\n", "carbonate:\n    shed: 0.5\n") + GRAV
+        own = "    shed_runout: 2.e4\n" if shed == "runout" else ""
+        block = block.replace("carbonate:\n", "carbonate:\n    shed: 0.5\n" + own) + GRAV
     text = re.sub(r"dir: '[^']*'", "dir: 'out'", src.read_text())
     (tmp_path / "p.yml").write_text(text.replace("output:", block + "output:", 1))
     m = Model("p.yml", verbose=False, showlog=False)

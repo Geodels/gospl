@@ -203,7 +203,12 @@ taken from the river load. With ``shed`` :math:`s` (2026-12), a share
 supply instead: the sand to the coarse route, the mud to the fine one, each
 lithology as a column of its route (in the marine provenance class when
 provenance is on), so the gravity run-out law and bypass depth place it and
-each lithology stays conserved; the cascade gets :math:`1 - s`. The shed
+each lithology stays conserved; the cascade gets :math:`1 - s`. With
+``shed_runout`` :math:`L_s` the shed volume (sand and mud) has a route of its
+own on the coarse gravity network, :math:`\Lambda = 1 - e^{-\ell/L_s}` times the
+depth taper with ``shed_bypass_depth`` (or ``bypass_depth``), in the room the
+river routes leave below that depth; its deposit joins the coarse and fine
+gravity deposits by lithology (``carb_mud`` fine). The shed
 volume of each step is the ``shed`` entry of the ``carbonate`` summary record.
 Framework thinner than the stratigraphic floor
 (0.1 mm) joins the loose sand, so elevation, stratigraphy and budget stay

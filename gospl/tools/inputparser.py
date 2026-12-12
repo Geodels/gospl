@@ -2315,6 +2315,7 @@ class ReadYaml(object):
         and kept in m/yr.
 
         Sets ``carbOn``, ``carbI0``, ``carbMinDepth``, ``carbShed``,
+        ``carbShedRunout``, ``carbShedBypass``,
         ``carbExpLength`` and ``carbFact`` (list
         of dicts with ``g`` (m/yr), ``k``, ``Ik``, ``phi`` (framework),
         ``sand``, ``habitat`` ([file, key] or None) and ``resp`` (list of
@@ -2336,6 +2337,26 @@ class ReadYaml(object):
         self.carbShed = float(cdict.get("shed", 0.0))
         if not 0.0 <= self.carbShed <= 1.0:
             raise ValueError("carbonate: shed must be between 0 and 1.")
+        # Run-out (m) of the shed carbonate, routed on its own (both sizes)
+        # instead of with the river currents' run-outs: platform slopes are
+        # tens of km wide, river turbidites run hundreds.
+        sr = cdict.get("shed_runout", None)
+        self.carbShedRunout = None if sr is None else float(sr)
+        if self.carbShedRunout is not None:
+            if self.carbShedRunout <= 0.0:
+                raise ValueError("carbonate: shed_runout must be positive (m).")
+            if self.carbShed <= 0.0:
+                raise ValueError("carbonate: shed_runout needs shed > 0.")
+        # Its bypass depth (m): no shed deposit shallower, all of it from twice
+        # that depth (gravity: bypass_depth when absent), so it can pass the
+        # outer shelf
+        sb = cdict.get("shed_bypass_depth", None)
+        self.carbShedBypass = None if sb is None else float(sb)
+        if self.carbShedBypass is not None:
+            if self.carbShedRunout is None:
+                raise ValueError("carbonate: shed_bypass_depth needs shed_runout.")
+            if self.carbShedBypass < 0.0:
+                raise ValueError("carbonate: shed_bypass_depth must be >= 0 (m).")
         # Length (m) of the open-water index `exposure` (elevation minus its
         # smoothing over that length; positive on margins and rims, negative
         # in lagoons). Needed only when a response uses it.
