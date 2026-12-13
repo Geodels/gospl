@@ -522,6 +522,7 @@ class nlSPL(object):
         # Update erosion/deposition rate (thickness convention: positive
         # for deposition, negative for incision; same sign as cumED and
         # the on-disk EDrate field). See SPL.py for the convention note.
+        self._seaLevelFloor()
         E = self.tmp.getArray().copy()
         E = np.divide(E, self.dt)
         self.Eb.setArray(E)

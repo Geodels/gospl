@@ -8,6 +8,7 @@ import numpy_indexed as npi
 from mpi4py import MPI
 
 from gospl import COMM, PCOMM
+from gospl.tools.constants import SEA_FLOOR_OFFSET
 from time import process_time
 
 if "READTHEDOCS" not in os.environ:
@@ -452,6 +453,65 @@ class SPL(object):
             fn = fnew
         return -1, maxit
 
+    def _seaLevelFloor(self):
+        """
+        Keeps the river incision of a step above sea level where the river
+        drains to the sea: a cell above sea level at the start of the step
+        that would end below it, and whose receivers are sea cells (or cells
+        of this kind, up the drainage), stops ``SEA_FLOOR_OFFSET`` (1 cm)
+        below sea level. The implicit stream-power solve measures the slope
+        to the receivers, and a cell that drains to the sea has sea-floor
+        receivers, possibly kilometres deeper: without the floor, a reef top
+        exposed by a lowstand as a one-cell island next to a deep slope was
+        cut 100 m below sea level in one 5 kyr step (2026-12-13). A cell
+        that drains to a depression below sea level (a landlocked basin of
+        ``sea: connected``) keeps its incision. The cap is 1 cm below sea
+        level: at sea level the cell's next step (land or sea) followed the
+        partition, and 1 mm is the clinoform limit of the marine deposition
+        at the coast (``clinoH``), where the deposit room was zero plus
+        round-off.
+        The eroded volume, and so the routed sediment, follows the capped
+        change.
+
+        The drainage chain is grown with halo exchanges until no rank adds a
+        cell (collective; every rank calls it, the loop count is reduced).
+
+        Scratch Vecs: reads and rewrites ``self.tmp`` (global, the step's
+        elevation change); uses ``self.tmpL`` and ``self.tmp1``; reads
+        ``self.hOldLocal``.
+        """
+
+        sl = self.sealevel
+        self.dm.globalToLocal(self.tmp, self.tmpL)
+        dh = self.tmpL.getArray().copy()
+        h0 = self.hOldLocal.getArray()
+        cand = (h0 > sl) & (h0 + dh < sl)
+        if not COMM.allreduce(bool(cand[self.glIDs].any()), op=MPI.LOR):  # mpi-lint: ok reduced over ranks
+            return
+
+        rcv = self.rcvIDi[:, : self.flowDir].astype(np.int64)
+        flows = self.wghtVali[:, : self.flowDir] > 0.0
+        mask = np.zeros(self.lpoints, dtype=bool)
+        mask[self.seaID] = True
+        on = cand & (flows & mask[rcv]).any(axis=1)
+        while True:
+            self.tmpL.setArray(on.astype(np.float64))
+            self.localToGlobal(self.tmpL, self.tmp1)
+            self.dm.globalToLocal(self.tmp1, self.tmpL)
+            on = self.tmpL.getArray() > 0.5
+            grow = cand & ~on & (flows & on[rcv]).any(axis=1)
+            if not COMM.allreduce(bool(grow[self.glIDs].any()), op=MPI.LOR):
+                break
+            on = on | grow
+
+        floor = sl - SEA_FLOOR_OFFSET - h0
+        dh[on] = np.maximum(dh[on], floor[on])
+        self.tmp.setArray(dh[self.glIDs])
+        self.tmpL.set(0.0)
+        self.tmp1.set(0.0)
+
+        return
+
     def _getEroDepRate(self):
         r"""
         This function computes erosion deposition rates in metres per year. This is done on the filled elevation. We use the filled-limited elevation to ensure that erosion/deposition is not going to be underestimated by small depressions which are likely to be filled (either by sediments or water) during a single time step.
@@ -569,6 +629,7 @@ class SPL(object):
         # from one SPL substep: negative at incising nodes, positive at
         # depositional ones, so dividing by dt gives the desired sign
         # directly with no inversion.
+        self._seaLevelFloor()
         E = self.tmp.getArray().copy()
         E = np.divide(E, self.dt)
         self.Eb.setArray(E)

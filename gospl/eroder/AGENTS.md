@@ -9,6 +9,10 @@ file in the 2026-10 split, so dates and `## ...` cross-references still refer to
 the original section names (most now live in the files listed in the root
 `AGENTS.md` > Map).
 
+## Sea level is a floor of the river incision (2026-12-13)
+
+`SPL._seaLevelFloor` caps the step's elevation change (`self.tmp`) so that a cell above sea level at the start of the step that drains to the sea (receivers in `seaID`, or cells of this kind up the drainage, grown with halo exchanges) stops `SEA_FLOOR_OFFSET` (1 cm) below sea level; all three kernels call it just before `Eb` is set, so the eroded volume and the routed sediment follow. Not at sea level and not 1 mm below it (the coastal `clinoH`): both are knife edges that made np=1 and np=3 differ. Cells draining to a landlocked basin (`sea: connected`) keep their incision. `Kbr[seaID] = 0` alone did not do it: a land cell draining to the sea has sea-floor receivers (a one-cell reef island was cut 100 m below sea level per 5 kyr step). A new kernel must call it too. Guard `test_river_incision_stops_at_sea_level`.
+
 ## Cached solvers in this package (full rows)
 
 | File | Method | Cached attribute | Solver |

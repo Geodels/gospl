@@ -1821,3 +1821,79 @@ def test_large_lake_fill_spreads_below_the_surface(tmp_path, nproc):
     r = subprocess.run(cmd, cwd=tmp_path, env=mpi_child_env(), capture_output=True,
                        text=True, timeout=MPI_TIMEOUT)
     assert r.returncode == 0 and (tmp_path / "ok").exists(), r.stdout[-3000:] + r.stderr[-3000:]
+
+
+# ---------------------------------------------------------------------------
+# River incision stops at sea level (SPL._seaLevelFloor, 2026-12-13)
+# ---------------------------------------------------------------------------
+
+
+def _island_case(path, spl, soil=""):
+    """11 x 11 grid of 10 km cells at -2700 m with one cell at -103 m and sea
+    level at -120 m: a reef top exposed by a lowstand as a one-cell island
+    next to a deep slope (the 10 km global run, 154.26 E 8.13 N)."""
+    dx, n = 1.0e4, 11
+    X, Y = np.meshgrid(np.arange(n) * dx, np.arange(n) * dx)
+    x, y = X.ravel(), Y.ravel()
+    cells = []
+    for j in range(n - 1):
+        for i in range(n - 1):
+            a = j * n + i
+            cells += [[a, a + 1, a + n + 1], [a, a + n + 1, a + n]]
+    z = np.full(x.size, -2700.0)
+    island = (n // 2) * n + n // 2
+    z[island] = -103.0
+    np.savez(path / "isl.npz", v=np.column_stack([x, y, np.zeros_like(x)]),
+             c=np.array(cells, dtype=np.int64), z=z)
+    (path / "isl.yml").write_text(
+        "name: island\n"
+        "domain:\n    npdata: ['isl','v','c','z']\n    flowdir: 6\n    bc: 'wwww'\n"
+        "    seadepo: True\n"
+        "time:\n    start: 0.\n    end: 5000.\n    tout: 5000.\n    dt: 5000.\n"
+        "spl:\n    K: 7.7e-5\n    d: 0.\n    m: 0.5\n" + spl +
+        "diffusion:\n    hillslopeKa: 0.\n    hillslopeKm: 0.\n"
+        "sea:\n    position: -120.\n"
+        "climate:\n  - start: 0.\n    uniform: 1.5\n" + soil +
+        "output:\n    dir: 'isl_out'\n")
+    return "isl.yml", island
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("case", ["spl", "spl_ed", "nlspl", "nlspl_ed", "soil"])
+def test_river_incision_stops_at_sea_level(tmp_path, monkeypatch, case):
+    """
+    Protects: `SPL._seaLevelFloor`. The implicit stream-power solves measure
+    the slope to the receivers; a cell that drains to the sea has sea-floor
+    receivers, and nothing kept a land cell above sea level. A reef top
+    exposed as a one-cell island 17 m high, 10 km from a -2700 m slope, was
+    cut to -221 m in one 5 kyr step (n = 2.5, K 7.7e-5); in the 10 km global
+    calibration run such cells lost up to 470 m in one lowstand. Every SPL
+    kernel (linear, non-linear, soil; with and without deposition, `G`) must
+    stop at sea level.
+    """
+    from gospl.model import Model
+
+    monkeypatch.chdir(tmp_path)
+    spl = {
+        "spl": "    G: 0.\n",
+        "spl_ed": "    G: 0.1\n",
+        "nlspl": "    n: 2.5\n    G: 0.\n",
+        "nlspl_ed": "    n: 2.5\n    G: 0.1\n",
+        "soil": "    n: 2.5\n    G: 0.1\n",
+    }[case]
+    soil = ("soil:\n    soilK: 8.0e-6\n    maxProd: 50.e-6\n    depthProd: 0.5\n"
+            "    uniform: 1.0\n") if case == "soil" else ""
+    yml, island = _island_case(tmp_path, spl, soil)
+    m = Model(yml, verbose=False, showlog=False)
+    try:
+        loc = np.where(m.locIDs == island)[0]
+        m.runProcesses()
+        h = m.hLocal.getArray()[loc]
+        ed = m.cumEDLocal.getArray()[loc]
+        # eroded, but not below the -120 m sea level: stopped 1 cm below it
+        # (SEA_FLOOR_OFFSET), and the soil creep after the incision moves
+        # the cell by ~5e-5 m
+        assert np.all(ed < -1.0), ed
+        assert np.all(h >= -120.0 - 1.5e-2), h
+    finally:
+        m.destroy()

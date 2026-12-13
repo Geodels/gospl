@@ -149,7 +149,11 @@ per species, ``dissolved_<name>`` / ``precipitated_<name>`` / ``oceanflux_<name>
 (cumulative dissolved, crust-precipitated and ocean-exported mass), and — with
 ``river_load`` / ``marine_coupling`` — ``riverToOcean_<name>`` (the river flux
 delivered to the coast, m³/yr) and ``marine_<name>`` (the cumulative marine
-reservoir). This is where the ocean solute flux (``gwOceanFlux``) is reported.
+reservoir). This is where the ocean solute flux (``gwOceanFlux``) is reported. A run
+restarted from an output (``rstep``) first removes the rows from its restart
+time on, so the file is that of a run that did not stop (since 2026-12-13;
+before, the restarted rows followed those of the run it restarted from, and the
+times went back).
 
 The per-layer diagenetic induration is additionally archived in the
 stratigraphy (``stratDuri``) and exposed as a per-layer ``induration`` field by

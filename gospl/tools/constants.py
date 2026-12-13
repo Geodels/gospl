@@ -59,6 +59,13 @@ DISCHARGE_FLOOR = 1.0e-8
 # > Magic numbers.
 DEPOSIT_FLOOR = 1.0e-9
 
+# Depth below sea level (m) at which the river incision of a cell that drains
+# to the sea stops (eroder/SPL.py::_seaLevelFloor). Below sea level, not at it:
+# a cell left exactly at sea level is on the `lFill <= sealevel` knife edge,
+# and its next step (land or sea) followed the partition (2026-12-13).
+# See AGENTS.md > Magic numbers.
+SEA_FLOOR_OFFSET = 1.0e-2
+
 # Soil thickness below which the cell is treated as bedrock-exposed in
 # the soil-aware SPL kernels. Used by eroder/soilSPL.py both before
 # the SNES residual computation and after the soil-thickness update.

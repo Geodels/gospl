@@ -571,3 +571,34 @@ def test_checkpoint_at_an_output_time_writes_that_output(tmp_path, monkeypatch):
     assert ("gospl.4.p0.h5", "FA") in b
     for k in a:
         assert np.array_equal(a[k], b[k]), k
+
+
+@pytest.mark.slow
+def test_restart_rewrites_the_solute_budget(tmp_path, monkeypatch):
+    """A run restarted from an output leaves the geochemistry budget file
+    (``gw_solute_budget.csv``) of the continuous run: the rows from the restart
+    time on, written by the run that went on, are replaced, not followed by the
+    restarted run's (2026-12-13: a showcase restart at 400 kyr of a 500 kyr run
+    had its 400-500 kyr rows twice, and the flux plotted against time went back)."""
+    from gospl.model import Model
+
+    monkeypatch.chdir(tmp_path)
+    for f in FIXTURES_DIR.glob("*.npz"):
+        os.symlink(f, tmp_path / f.name)
+    text = re.sub(r"dir: *'[^']*'", "dir: 'out'", (FIXTURES_DIR / "minimal_gw_geochem.yml").read_text())
+    (tmp_path / "gw.yml").write_text(text)
+    (tmp_path / "gw_r.yml").write_text(text.replace("    strat: 10.\n", "    strat: 10.\n    rstep: 1\n"))
+    for yml in ("gw.yml", "gw_r.yml"):
+        m = Model(yml, verbose=False, showlog=False)
+        try:
+            m.runProcesses()
+        finally:
+            m.destroy()
+        if yml == "gw.yml":
+            full = (tmp_path / "out" / "gw_solute_budget.csv").read_text()
+    rows = [r.split(",") for r in full.strip().split("\n")]
+    again = [r.split(",") for r in (tmp_path / "out" / "gw_solute_budget.csv").read_text().strip().split("\n")]
+    assert [r[0] for r in again] == [r[0] for r in rows]          # header, then each time once
+    assert again[0] == rows[0]
+    np.testing.assert_allclose(np.array(again[1:], dtype=float), np.array(rows[1:], dtype=float),
+                               rtol=1e-4, atol=1e-30)

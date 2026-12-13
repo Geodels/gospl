@@ -331,8 +331,20 @@ class WriteMesh(object):
             return
         path = os.path.join(self.outputDir, "gw_solute_budget.csv")
         names = [str(n) for n in self.gwGeoName]
-        fresh = not getattr(self, "_soluteBudgetOpened", False) and self.rStep == 0
+        first = not getattr(self, "_soluteBudgetOpened", False)
+        fresh = first and self.rStep == 0
         self._soluteBudgetOpened = True
+        if first and not fresh and os.path.exists(path):
+            # restarted: the rows from this time on were written by the run
+            # that went on (or an earlier restart); drop them so that the file
+            # is that of the continuous run (2026-12-13)
+            tcut = float("%.6g" % self.tNow)
+            with open(path) as fcsv:
+                lines = fcsv.readlines()
+            keep = lines[:1] + [ln for ln in lines[1:]
+                                if ln.strip() and float(ln.split(",", 1)[0]) < tcut]
+            with open(path, "w") as fcsv:
+                fcsv.writelines(keep)
         header = fresh or not os.path.exists(path)
         with open(path, "w" if fresh else "a") as fcsv:
             if header:
