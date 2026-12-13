@@ -1770,6 +1770,15 @@
     "notes": ""
    },
    {
+    "key": "colonisation",
+    "unit": "yr",
+    "default": "none",
+    "meaning": "Colonisation time: production of a node flooded a years ago times the step mean of 1 - exp(-a/colonisation); nodes under the sea at the start are colonised.",
+    "range": "300 to 5000 (reefs)",
+    "resolution": "none (exact step mean: independent of dt)",
+    "notes": "Time since flooding carried by restarts (_carbAge)."
+   },
+   {
     "key": "response",
     "unit": "list of tables",
     "default": "none",

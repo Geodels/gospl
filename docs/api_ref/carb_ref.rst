@@ -28,6 +28,7 @@ Class CarbMesh
    .. autosummary::
 
       ~CarbMesh._carbSlope
+      ~CarbMesh._carbColonised
       ~CarbMesh._carbStatic
       ~CarbMesh._carbRates
       ~CarbMesh._carbSubsteps
@@ -68,6 +69,7 @@ Private functions
 ---------------------
 
 .. automethod:: sed.carbplex.CarbMesh._carbSlope
+.. automethod:: sed.carbplex.CarbMesh._carbColonised
 .. automethod:: sed.carbplex.CarbMesh._carbStatic
 .. automethod:: sed.carbplex.CarbMesh._carbRates
 .. automethod:: sed.carbplex.CarbMesh._carbSubsteps

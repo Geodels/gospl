@@ -280,6 +280,8 @@ as computed; ``iceH`` is floored and set to 1 m on the sea for viewing);
 plate, updated at each flexure solve);
 ``volcLoad`` (with flexure and ``volcanic`` tectonic events: the volcanic load
 emplaced since the last flexure solve, m of ``rhoc`` material);
+``_carbAge`` (with a carbonate factory that has a ``colonisation`` time: the
+time since each node was flooded, yr, ``inf`` for the colonised nodes);
 with groundwater ``gwZlast`` (surface at the last groundwater update),
 ``wtDepth`` (water-table depth of that update), ``gwLakeFlux`` and
 ``gwLakeInflow`` (lake exchange), ``rechargeL`` and ``baseflowL`` (the next

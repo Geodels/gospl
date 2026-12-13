@@ -2318,8 +2318,8 @@ class ReadYaml(object):
         ``carbShedRunout``, ``carbShedBypass``,
         ``carbExpLength`` and ``carbFact`` (list
         of dicts with ``g`` (m/yr), ``k``, ``Ik``, ``phi`` (framework),
-        ``sand``, ``habitat`` ([file, key] or None) and ``resp`` (list of
-        (control, x, f))).
+        ``sand``, ``habitat`` ([file, key] or None), ``resp`` (list of
+        (control, x, f)) and ``col`` (colonisation time in yr, or None)).
         """
         cdict = self.input.get("carbonate", None)
         if cdict is None:
@@ -2445,9 +2445,19 @@ class ReadYaml(object):
             if hab is not None and (not isinstance(hab, (list, tuple)) or len(hab) != 2):
                 raise ValueError(
                     "carbonate: factory '%s' habitat must be [file, key]." % name)
+            # colonisation time (yr): production of a node flooded `a` years
+            # ago scaled by 1 - exp(-a / colonisation)
+            col = f.get("colonisation", None)
+            if col is not None:
+                col = float(col)
+                if col <= 0.0:
+                    raise ValueError(
+                        "carbonate: factory '%s' colonisation must be a positive "
+                        "time (yr)." % name)
             self.carbFact.append({"name": name, "g": g * 1.0e-6, "k": kx, "Ik": ik,
                                   "phi": phi, "sand": sand, "habitat": hab,
-                                  "resp": resp, "solute": solute, "turbidity": turb})
+                                  "resp": resp, "solute": solute, "turbidity": turb,
+                                  "col": col})
 
         # the marine routing records the mud throughflow only when needed
         self._turbTransport = any(f["turbidity"] is not None

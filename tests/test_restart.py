@@ -37,6 +37,9 @@ CARB = ("carbonate:\n    factories:\n"
 SHED = (CARB.replace("carbonate:\n", "carbonate:\n    shed: 0.3\n    shed_runout: 2.e4\n"
                        "    shed_bypass_depth: 100.\n", 1)
         + "gravity:\n    runout: 3.0e5\n    runout_fine: 1.2e6\n    fraction: 0.2\n\n")
+# the reef factory colonises newly flooded nodes over 60 yr (carbonate:
+# colonisation): the time since each node was flooded is carried state
+COLON = CARB.replace("framework: 0.5, sand: 0.7, ", "framework: 0.5, sand: 0.7, colonisation: 60., ", 1)
 # a bedrock of 70 % carbonate dissolved by the runoff, focused on the drainage
 KARST = "karst:\n    rate: 1.e-4\n    lithologies: [carb]\n    focus: 0.5\n\n"
 
@@ -80,14 +83,16 @@ def _run(tmp_path, yml):
             out["phiL"] = np.stack([m.phiL[l][:, :top] for l in range(m.litNb)])
         if getattr(m, "karstOn", False):
             out["karst"] = m.karstDiss.copy()
+        if getattr(m, "_carbAge", None) is not None:
+            out["age"] = m._carbAge.copy()
     finally:
         m.destroy()
     return out
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("extra", ["", CARB, SHED, KARST],
-                         ids=["base", "carbonate", "shed", "karst"])
+@pytest.mark.parametrize("extra", ["", CARB, SHED, KARST, COLON],
+                         ids=["base", "carbonate", "shed", "karst", "colonisation"])
 def test_restart_reproduces_continuous_run(tmp_path, monkeypatch, extra):
     """Restarted from the output at 100 yr, the run ends (200 yr) with the
     elevation, cumulative erosion-deposition and stratigraphy of the run that
@@ -111,6 +116,10 @@ def test_restart_reproduces_continuous_run(tmp_path, monkeypatch, extra):
     if "L" in a:
         np.testing.assert_allclose(b["L"], a["L"], rtol=0.0, atol=1.0e-6 * scale)
         np.testing.assert_allclose(b["phiL"], a["phiL"], rtol=0.0, atol=1.0e-9)
+    if "age" in a:
+        # nodes flooded during the run (finite ages) and the colonised ones
+        assert np.any(np.isfinite(a["age"]) & (a["age"] > 0.0))
+        assert np.array_equal(b["age"], a["age"])
 
 
 # --------------------------------------------------------------------------
@@ -172,6 +181,8 @@ def _state(m):
         out["L"] = np.stack([m.stratHL[l][:, :top] for l in range(m.litNb)])
     if getattr(m, "karstOn", False):
         out["karst"] = m.karstDiss.copy()
+    if getattr(m, "_carbAge", None) is not None:
+        out["age"] = np.where(np.isfinite(m._carbAge), m._carbAge, -1.0)
     return out
 
 
@@ -205,9 +216,10 @@ def _same(a, b):
 
 @pytest.mark.slow
 @pytest.mark.parametrize("extra,tec", [("", None), (CARB, None), (SHED, None), (KARST, None),
-                                       ("", "upwind"), ("", "remap"), ("", "single")],
-                         ids=["base", "carbonate", "shed", "karst", "upwind", "interp-remap",
-                              "interp-single"])
+                                       (COLON, None), ("", "upwind"), ("", "remap"),
+                                       ("", "single")],
+                         ids=["base", "carbonate", "shed", "karst", "colonisation", "upwind",
+                              "interp-remap", "interp-single"])
 def test_checkpoint_restart_reproduces_continuous_run(tmp_path, monkeypatch, extra, tec):
     """A run checkpointed at 130 yr (not an output time: outputs every 50 yr,
     layers every 25) and continued by a new model from the checkpoint ends

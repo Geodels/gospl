@@ -107,7 +107,21 @@ class CarbMesh(object):
         self._carbProduced = 0.0
         self._carbFramework = 0.0
         self._carbLoose = 0.0
+        # time since each node was flooded (yr), for the factories with a
+        # colonisation time; -1 until the first production (then inf for the
+        # nodes already under the sea: colonised), carried by restarts
+        self._carbAge = None
+        self._carbMarine = None
+        if any(f.get("col") is not None for f in self.carbFact):
+            self._carbAge = np.full(self.lpoints, -1.0)
         return
+
+    def _carbColonised(self, tau):
+        """Mean over the step of the colonised fraction ``1 - exp(-a/tau)``
+        of every node, ``a`` the time since it was flooded at the start of
+        the step (``_carbAge``): independent of the time step."""
+        dt = self.dt
+        return 1.0 - (tau / dt) * np.exp(-self._carbAge / tau) * (1.0 - np.exp(-dt / tau))
 
     def _initGeoLink(self):
         """Check the geochemistry coupling (phase C6): the species named by
@@ -660,12 +674,14 @@ class CarbMesh(object):
 
     def _carbStatic(self, h):
         """Per-factory factor that does not change within the step: habitat
-        map times the ``slope``, ``sedrate``, ``exposure``, ``temperature``,
-        ``wave``, ``solute`` and ``turbidity`` responses
+        map times the colonised fraction (``colonisation``) and the ``slope``,
+        ``sedrate``, ``exposure``, ``temperature``, ``wave``, ``solute`` and
+        ``turbidity`` responses
         (the open-water index is solved once per step, only when used)."""
         out = []
         slope = None
         expo = None
+        col = {}
         sst = None
         wave = None
         plume = {}
@@ -676,6 +692,10 @@ class CarbMesh(object):
             m = np.ones(self.lpoints, dtype=np.float64)
             if self._carbHab[k] is not None:
                 m = m * self._carbHab[k]
+            if f.get("col") is not None:
+                if f["col"] not in col:
+                    col[f["col"]] = self._carbColonised(f["col"])
+                m = m * col[f["col"]]
             for ctl, x, fv in f["resp"]:
                 if ctl == "slope":
                     if slope is None:
@@ -750,6 +770,9 @@ class CarbMesh(object):
         if s < 1.0:
             prod = [p * s for p in prod]
         self._carbFinish(prod, t0)
+        if self._carbAge is not None:
+            # flooded through the step: one step older; emerged: reset
+            self._carbAge = np.where(self._carbMarine, self._carbAge + self.dt, 0.0)
         return
 
     def _carbIntegrate(self):
@@ -758,6 +781,12 @@ class CarbMesh(object):
         Collective only through the response fields it may solve."""
         hl = self.hLocal.getArray().copy()
         marine = self.lFill <= self.sealevel
+        if self._carbAge is not None:
+            # first production (or a restart from an output without the
+            # ages): the nodes already under the sea are colonised
+            unset = self._carbAge < 0.0
+            self._carbAge[unset] = np.where(marine[unset], np.inf, 0.0)
+            self._carbMarine = marine
         static = self._carbStatic(hl)
         nsub = self._carbSubsteps()
         dts = self.dt / nsub

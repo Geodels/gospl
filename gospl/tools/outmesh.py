@@ -1119,6 +1119,9 @@ class WriteMesh(object):
           as ``iceHL``, the state of a flexure solved every step);
         - flexure: the volcanic load of the current flexure interval
           ``volcLoad`` (volcanic events);
+        - carbonate: the time since each node was flooded ``_carbAge``
+          (factories with a ``colonisation`` time; an older output without
+          it: the nodes under the sea are taken as colonised);
         - groundwater: the surface of the last groundwater update
           ``gwZlast`` (duricrust breakdown), the water-table depth of that
           update ``wtDepth``, the across-bed lake flux ``gwLakeFlux`` (read by
@@ -1147,6 +1150,8 @@ class WriteMesh(object):
                 out.append(("iceFlex", "vec"))
         if getattr(self, "volcLoad", None) is not None:
             out.append(("volcLoad", "array"))
+        if getattr(self, "_carbAge", None) is not None:
+            out.append(("_carbAge", "array"))
         if getattr(self, "gwOn", False):
             out += [("gwZlast", "array"), ("wtDepth", "array"), ("gwLakeFlux", "array"),
                     ("gwLakeInflow", "scalar"), ("rechargeL", "vec"), ("baseflowL", "vec")]

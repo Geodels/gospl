@@ -299,6 +299,57 @@ def test_carbonate_responses(tmp_path, monkeypatch):
         m.destroy()
 
 
+def test_carbonate_colonisation(tmp_path, monkeypatch):
+    """A factory with a colonisation time produces, on a node flooded ``a``
+    years before the step, its rate times the step mean of ``1 -
+    exp(-a/tau)``; nodes under the sea at the first step are colonised; the
+    flooding age grows by dt under the sea and is reset on land; without the
+    key nothing is allocated; a non-positive time is refused."""
+    from gospl.model import Model
+
+    monkeypatch.chdir(tmp_path)
+    tau = 25.0
+    block = ("carbonate:\n    factories:\n"
+             "      - {name: a, growth: 500., colonisation: %g}\n"
+             "      - {name: b, growth: 500.}\n\n" % tau)
+    yml = _case(tmp_path, "col", block=block)
+    m = Model(yml, verbose=False, showlog=False)
+    try:
+        assert m.carbFact[0]["col"] == tau and m.carbFact[1]["col"] is None
+        assert np.all(m._carbAge == -1.0)
+        dt = m.dt
+        n = m.lpoints
+        m._carbAge = np.zeros(n)
+        m._carbAge[1::2] = 2.0 * dt
+        st = m._carbStatic(m.hLocal.getArray())
+        mean = lambda a: 1.0 - (tau / dt) * np.exp(-a / tau) * (1.0 - np.exp(-dt / tau))
+        np.testing.assert_allclose(st[0][::2], mean(0.0), rtol=1e-14)
+        np.testing.assert_allclose(st[0][1::2], mean(2.0 * dt), rtol=1e-14)
+        assert np.all(st[1] == 1.0)
+        # the step mean of 1 - exp(-a/tau), checked by quadrature
+        s = np.linspace(0.0, dt, 200001)
+        q = np.trapz(1.0 - np.exp(-s / tau), s) / dt
+        assert abs(q - mean(0.0)) < 1e-9
+        # first step: initialised from the sea mask, then aged
+        m._carbAge[:] = -1.0
+        marine = m.lFill <= m.sealevel
+        m.runStep()
+        assert np.any(marine) and np.any(~marine)
+        assert np.all(np.isinf(m._carbAge[m._carbMarine & marine]))
+        assert np.all(m._carbAge[~m._carbMarine] == 0.0)
+    finally:
+        m.destroy()
+    m = Model(_case(tmp_path, "nocol"), verbose=False, showlog=False)
+    try:
+        assert m._carbAge is None
+    finally:
+        m.destroy()
+    with pytest.raises(ValueError, match="colonisation"):
+        Model(_case(tmp_path, "bad", block=block.replace("colonisation: %g" % tau,
+                                                          "colonisation: 0.")),
+              verbose=False, showlog=False)
+
+
 def test_carbonate_turbidity(tmp_path, monkeypatch):
     """The turbidity plume spreads the river fine load delivered to the sea:
     from a point source far from land it keeps the delivered volume (the
@@ -470,7 +521,7 @@ finally:
 @pytest.mark.mpi
 @pytest.mark.slow
 @pytest.mark.parametrize("pel", ["decay", "resuspend", "turbidity", "carried", "shed",
-                                 "shedrunout"])
+                                 "shedrunout", "colonisation"])
 def test_carbonate_partition_invariant(tmp_path, pel):
     """Carbonate production (with the open-water index, a parallel solve),
     framework, the routed loose sediment and the pelagic rain (clay decaying
@@ -486,6 +537,10 @@ def test_carbonate_partition_invariant(tmp_path, pel):
             "response: [{control: exposure,",
             "response: [{control: turbidity, length: 4.e5, x: [0., 1.e-3], "
             "f: [1., 0.2]}, {control: exposure,")
+    if pel == "colonisation":
+        # the margin factory colonising the nodes flooded during the run
+        carb = CARB_EXP.replace("framework: 0.5, sand: 0.7, ",
+                                "framework: 0.5, sand: 0.7, colonisation: 30., ")
     if pel in ("shed", "shedrunout"):
         # part of the loose carbonate down the slope by the gravity currents
         # (with the river currents' run-outs, or its own)

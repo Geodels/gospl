@@ -139,6 +139,23 @@ where :math:`w` is the water depth, :math:`g_f` the maximum growth rate,
 slope, the clastic deposition rate of the previous step, the turbid plume of
 the river fine load, the open-water index and the sea-surface temperature.
 
+*Colonisation* (``colonisation``, 2026-12-13). A factory with a colonisation
+time :math:`\tau` is also multiplied by its colonised fraction
+:math:`1 - e^{-a/\tau}`, :math:`a` the time since the node was flooded (``lFill``
+at or below sea level), averaged over the step of length :math:`\Delta t`
+from the age :math:`a_0` at its start:
+
+.. math::
+
+    \bar C = 1 - \frac{\tau}{\Delta t}\, e^{-a_0/\tau}
+              \left(1 - e^{-\Delta t/\tau}\right)
+
+so a 5 kyr step and five 1 kyr steps give the same colonised production. The
+age grows by :math:`\Delta t` on the nodes that were under the sea during the
+step and is reset to 0 on the others; nodes under the sea at the first
+production of a run (or of a restart from an output without the ages) are
+colonised (:math:`a = \infty`). The age is part of the restart state.
+
 *Turbid plume* (``turbidity`` response). The plume is
 :math:`(I - L^2 \nabla^2)\, c = q` in the sea with no flux across the coast
 (the faces between sea and land cells are removed from the sea rows; the land

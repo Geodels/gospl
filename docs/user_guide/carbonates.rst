@@ -163,7 +163,16 @@ can be scaled by:
 
 - a ``habitat`` map (0 to 1, one value per mesh vertex), for instance from
   the sea-surface temperature or the latitude on a global run;
-- ``response`` tables on four controls (below), multiplied together.
+- ``response`` tables on four controls (below), multiplied together;
+- a ``colonisation`` time: a node flooded recently produces only part of its
+  rate, the colonised fraction ``1 - exp(-a/colonisation)`` (``a`` the time
+  since it was flooded), averaged over the step, so the result does not
+  depend on the time step. Reefs on a newly flooded shelf start growing a few
+  hundred to a few thousand years after the flooding (Montaggioni, 2005); a
+  value of 2 kyr delays most of the production of a shelf flooded at a
+  deglaciation by one to two thousand years. Nodes already under the sea at
+  the start of a run are colonised. The time since flooding is reset when a
+  node emerges and is carried by restarts.
 
 **Open-water index.** Reefs grow best at the platform margin, facing open
 water. The ``exposure`` control is the elevation minus its average over the
@@ -270,6 +279,13 @@ Parameters
      - none
      - Map (npz archive, one value per mesh vertex, clipped at 0) multiplying
        the production.
+   * - ``colonisation``
+     - yr
+     - none
+     - Colonisation time :math:`\tau`: the production of a node flooded
+       :math:`a` years before the step is multiplied by the step mean of
+       :math:`1 - e^{-a/\tau}` (a few hundred to a few thousand years for
+       reefs). Without it the factory produces at once.
    * - ``response``
      - list
      - none
