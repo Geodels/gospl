@@ -196,7 +196,9 @@ and the ASPECT parameter file selects the plugin:
    * - ``smoothing``
      - length (m) over which the returned change is smoothed, about ASPECT's
        surface spacing when goSPL's mesh is much finer (ASPECT gives each of
-       its surface nodes the change at the nearest goSPL node)
+       its surface nodes the change at the nearest goSPL node), or to keep
+       out of ASPECT's load the wavelengths its elements cannot resolve; the
+       smoothing keeps the volume of the change, open edges included
    * - ``exchange``
      - spherical shell or 3-D box: spacing (m) of the points where ASPECT is
        evaluated, instead of every goSPL node (default). Set it to about

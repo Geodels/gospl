@@ -70,7 +70,7 @@ Conventions:
 - ASPECT gives each of its surface nodes the change at the nearest goSPL
   node. When goSPL's mesh is much finer than ASPECT's surface, set
   ``smoothing`` (m, about ASPECT's surface spacing): the change is smoothed
-  (``(I - L^2 lap) s = dh``, volume-conserving away from open edges)
+  (``(I - L^2 lap) s = dh``, volume-conserving)
   before it is returned; and, on a shell or a 3-D box, ``exchange`` (m,
   about ASPECT's surface spacing): ASPECT is evaluated at points of that
   spacing instead of every goSPL node, and the change returned at each point
@@ -561,7 +561,15 @@ class _State(object):
         m = self.model
         L = float(_cfg["smoothing"])
         if self._mat is None:
-            self._mat = m._buildDiffMat(np.full(m.lpoints, L * L))
+            # the operator of the linear hillslope diffusion, without its
+            # fixed outlet rows (`_buildDiffMat` holds a flat mesh's open
+            # edges): the smoothing only spreads the change, so it keeps its
+            # volume on every mesh (the fixed rows lost the change smoothed
+            # towards a strip's open ends, 4 % of the rebound example's mean)
+            from gospl._fortran import sethillslopecoeff
+
+            self._mat = m._assembleDiffMat(sethillslopecoeff(m.lpoints,
+                                                             np.full(m.lpoints, L * L)))
             ksp = petsc4py.PETSc.KSP().create(PCOMM)
             ksp.setType("fgmres")
             ksp.getPC().setType("bjacobi")

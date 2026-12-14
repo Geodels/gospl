@@ -366,6 +366,22 @@ def test_sphere_coupling(tmp_path, smoothing):
         np.testing.assert_allclose(ret[moved], vol[moved], rtol=1e-8)
 
 
+def test_smoothing_keeps_volume_flat(tmp_path):
+    """`smoothing` on a flat mesh with open edges: the returned change keeps
+    goSPL's volume. The smoothing used the hillslope operator, whose open
+    (outlet) edge rows are held fixed: the change smoothed towards them was
+    lost (4 % of the mean of the GMD rebound example)."""
+    _flat(tmp_path)
+    s = _script(tmp_path, "gospl_surface", input="flat_advect.yml",
+                xy_offset=(2000.0, 2000.0), smoothing=3000.0)
+    c = _child(tmp_path, 1, dict(case="box", mode="coupled", script=s, times=TIMES,
+                                 n_ranks=1, out="c.npz"))
+    vol, ret = np.asarray(c["vol"]), np.asarray(c["volret"])
+    moved = np.abs(vol) > 0
+    assert moved.any()
+    np.testing.assert_allclose(ret[moved], vol[moved], rtol=1e-8)
+
+
 @pytest.mark.mpi
 @pytest.mark.parametrize("case", ["sphere", "box"])
 def test_exchange_at_aspect_nodes(tmp_path, case):

@@ -287,8 +287,11 @@ ASPECT gives each of its surface DoFs the value of the **nearest** goSPL node.
 goSPL's mesh is usually much finer than ASPECT's surface, so a DoF would take
 the change of one node: a channel, or the ridge beside it. The adapter
 therefore smooths `dh` over about ASPECT's surface spacing before returning it
-(`return_smoothing` length: a screened-Poisson smoothing with the cached
-goSPL diffusion operator, conservative), so the nearest node carries the mean
+(`return_smoothing` length: a screened-Poisson smoothing with goSPL's
+finite-volume Laplacian, conservative: built from `sethillslopecoeff` without
+the fixed outlet rows of `_buildDiffMat`, which lost the change smoothed
+towards a flat mesh's open edges until 2026-12-15, guard
+`test_smoothing_keeps_volume_flat`), so the nearest node carries the mean
 change of its surroundings. The volume given to ASPECT then differs from
 goSPL's by the sampling error only: it is measured (goSPL volume change vs the
 integral of ASPECT's mesh velocity) and reported each step.
