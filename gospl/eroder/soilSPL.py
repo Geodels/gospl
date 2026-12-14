@@ -232,8 +232,8 @@ class soilSPL(object):
           (``ngmres``) right-preconditioned by Nonlinear Richardson
           (``nrichardson``). No Jacobian is set, so the Richardson sweep takes
           plain residual steps (``x - lambda F(x)``) and the ``cg`` KSP and its
-          preconditioner configured below are not applied. Since 2026-11-29
-          this pair is the fallback of the Newton solve (`_solveSoilNewton`),
+          preconditioner configured below are not applied. This pair is
+          the fallback of the Newton solve (`_solveSoilNewton`),
           or the primary with ``soil: solver: ngmres | qn``.
         * **fallback** (``primary=False``) -- a limited-memory quasi-Newton
           solver (``qn``, L-BFGS) with a matrix-free critical-point line search.
@@ -445,8 +445,8 @@ class soilSPL(object):
     def _solveSoilNewton(self, x, guess):
         """
         Newton solve of the soil-SPL residual (`_form_residual_soil`) into
-        ``x`` (from the current elevation), the default soil solver since
-        November 2026 (``soil: solver: newton``).
+        ``x`` (from the current elevation), the default soil solver
+        (``soil: solver: newton``).
 
         Each iteration solves :math:`J \\delta = -F` with the Jacobian of
         `_soilJacobian`: in drainage order (`_solve_KSP`, ``dag=True``)
@@ -456,7 +456,7 @@ class soilSPL(object):
         Converged on the residual 2-norm as the SNES solvers (``rtol``,
         ``atol`` of the ``soil`` block).
 
-        The ``ngmres`` + ``nrichardson`` and ``qn`` solvers it replaces stalled
+        The ``ngmres`` + ``nrichardson`` and ``qn`` solvers stall
         on global meshes, where the erodibility switches from the soil to the
         bedrock value within a step (on a 370,830-node sphere, 500 ``ngmres``
         iterations every step, each with a routing solve, and up to 350 s a
@@ -749,9 +749,9 @@ class soilSPL(object):
           ``DESIGN_SOIL_REGOLITH.md`` §3). A node within that distance of its
           fill level is AT it, not under water: the fill leaves 1-ulp noise
           between ``lFill`` and the elevation that depends on the partition,
-          and the strict ``lFill > hl`` removed the whole soil of such a node
-          on some rank counts and not others (8 nodes, 7 cm of creep at the
-          next step on a soil fixture at np=3; 2026-11-30). Same tolerance and
+          and a strict ``lFill > hl`` would remove the whole soil of such a
+          node on some rank counts and not others (8 nodes, 7 cm of creep at
+          the next step on a soil fixture at np=3). Same tolerance and
           sense as ``gwplex._underLake``.
 
         Purely local (per-node) — no collective. Falls back to a marine-only mask
@@ -1095,8 +1095,8 @@ class soilSPL(object):
     def _soilCreepPC(pc):
         """
         Preconditioner of the stage solves of the adaptive soil creep TS
-        (``soil: creepSolver: ts``): hypre BoomerAMG when PETSc has hypre
-        (since 2026-11-29), GASM otherwise.
+        (``soil: creepSolver: ts``): hypre BoomerAMG when PETSc has hypre,
+        GASM otherwise.
 
         :arg pc: PETSc PC of the stage KSP
         """
@@ -1159,8 +1159,7 @@ class soilSPL(object):
     def _soilCreepPicard(self, x):
         r"""
         Soil creep over the step by lagged-diffusivity (Picard) backward Euler,
-        the default creep integrator since 2026-11-29 (``soil: creepSolver:
-        picard``) and the fallback of the adaptive TS (``creepSolver: ts``).
+        the default creep integrator (``soil: creepSolver: picard``) and the fallback of the adaptive TS (``creepSolver: ts``).
 
         The step is split into `_soilCreepSubsteps` sub-steps; in each, the
         diffusivity :math:`C_d(h_s) = minDiff + C_d (1 - e^{-h_s/H_0})` is
@@ -1173,8 +1172,8 @@ class soilSPL(object):
         an error bound (`_diffuseJacobi`) when diagonally dominant enough,
         else by the cached KSP ``_ksp_soilpic`` (Richardson + ``bjacobi``,
         ``soilpicard_``). No line search and no adaptive rejection: the TS
-        and its Newton-based fallback failed every step of the 10 km global
-        soil runs at 48 to 192 ranks (2026-11-29).
+        and its Newton-based fallback fail every step of the 10 km global
+        soil runs at 48 to 192 ranks.
 
         Collective. Scratch: ``self.hl``.
 
@@ -1301,7 +1300,7 @@ class soilSPL(object):
     def _soilCreepTS(self):
         """
         The adaptive Rosenbrock TS of the soil creep (``soil: creepSolver:
-        ts``, the default until 2026-11-29), created on first use and cached
+        ts``), created on first use and cached
         (``_ts_soil``): residual `_evalFunctionSoil`, Jacobian
         `_evalJacobianSoil`, each stage solved by GMRES with `_soilCreepPC`.
 
@@ -1346,7 +1345,7 @@ class soilSPL(object):
 
         of the surface :math:`h`, :math:`h_s` the soil thickness. Integrated
         by lagged-diffusivity backward Euler (`_soilCreepPicard`, ``soil:
-        creepSolver: picard``, the default since 2026-11-29) or by the
+        creepSolver: picard``, the default) or by the
         adaptive Rosenbrock TS (`_soilCreepTS`, ``creepSolver: ts``, with
         `_evalFunctionSoil` and `_evalJacobianSoil`), which switches to the
         Picard creep for the rest of the run if it gives up.

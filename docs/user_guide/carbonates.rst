@@ -50,7 +50,8 @@ Requirements
   or any listed in ``strata: lithologies``).
 
 goSPL stops with a message when one of these is missing. Without the blocks,
-every run is unchanged (dual-lithology runs are bitwise identical to before).
+the modules are off and do not change a run (a dual-lithology run gives
+bitwise the same result as without these modules).
 
 
 Quick start
@@ -346,9 +347,7 @@ Parameters
        length: 1.e4, x: [0., 1.e-4], f: [1., 0.]}`` stops production where the
        plume carries 0.1 mm/yr of mud; the values depend on the source
        (the throughflow counts the mud at every cell it crosses). The plume
-       keeps the volume of its source (the coast is a no-flux wall, since
-       2026-12-10: before, the land absorbed most of the plume of a river
-       mouth, and thresholds chosen on such runs are too low).
+       keeps the volume of its source (the coast is a no-flux wall).
    * - ``temperature``
      - °C
      - Sea-surface temperature from the ``sst`` block (below). For reef
@@ -403,8 +402,8 @@ boundstone), to adapt to your system::
         lithologies:
             reef: {phi0: 0.1, k_factor: 0.05}
 
-**Where the carbonate mud settles** (``strata: fine_fraction``, opt-in,
-December 2026). By default the fine part of each marine deposit is set by the
+**Where the carbonate mud settles** (``strata: fine_fraction``, opt-in).
+By default the fine part of each marine deposit is set by the
 water depth alone (deep water takes the fine), and the fine lithologies share
 that room. A shallow platform then keeps little of the mud it makes, and most
 of its ``carb_mud`` is placed in deep basins fed by rivers (see the limitation
@@ -417,7 +416,7 @@ carried it, biased towards deep water by ``depth^depth_bias``::
         fine_fraction: carried     # depth (default) or carried
         depth_bias: {carb_mud: 0.2}   # per fine lithology, default 1
 
-- ``fine_fraction``: ``depth`` (default, every run before December 2026) or
+- ``fine_fraction``: ``depth`` (default) or
   ``carried``. ``carried`` needs several lithologies (a ``carbonate`` or
   ``pelagic`` block, or ``strata: lithologies``); a dual run has a single fine
   lithology and keeps the depth rule.

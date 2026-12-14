@@ -679,10 +679,10 @@ def _neighbour_flat(nx, ny, periodic):
     Flat neighbour index for every cell and every one of the 8 directions,
     ``-1`` where the neighbour falls off the grid.
 
-    Vectorised replacement for the per-cell ``_neighbours`` generator. The
-    generator was called once per cell in three separate O(n) Python loops (seed
-    detection, priority flood, receiver search), which on a 6.5M-cell grid meant
-    tens of millions of generator yields — the dominant cost of the hydrology.
+    Vectorised, so that the seed detection, the priority flood and the
+    receiver search do not call a per-cell Python generator (on a 6.5M-cell
+    grid, tens of millions of generator yields would dominate the cost of the
+    hydrology).
 
     Latitude never wraps (the poles are boundaries). Longitude wraps when
     ``periodic``, so a global grid routes continuously across the antimeridian.

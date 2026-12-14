@@ -17,9 +17,9 @@ leave the blocked rank deadlocked (the run hangs and must be killed by hand).
 So a failure here is treated as fatal: we print a clear diagnostic and
 ``MPI_Abort`` the whole job. Aborting from the rank that raised kills the
 partner blocked in the collective, turning the hang into an immediate, clean
-termination. In practice this should never fire — the known trigger (a
-rank-0-gated ``Vec.norm``/``Mat.norm`` in the flow-KSP diagnostic) was fixed in
-``flowplex._solve_KSP2`` — it is a defensive backstop for any future desync.
+termination. In practice this should never fire: it is a defensive backstop
+for any desync of the collectives (for example a ``Vec.norm`` or ``Mat.norm``
+reached on rank 0 only).
 """
 import petsc4py
 

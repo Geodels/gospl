@@ -48,10 +48,10 @@ Speed
 The per-basin maximum is a **grouped arg-max**, done once with a single
 ``lexsort`` over the subaerial cells (sort by ``(basin, value)``; the last cell
 of each basin group is its maximum). This is :math:`O(N \\log N)` for the whole
-grid, replacing the previous :math:`O(N_\\mathrm{basins} \\times N_\\mathrm{cells})`
-scan (a full ``where(basin == k)`` per basin), which dominated runtime on a
+grid, instead of :math:`O(N_\\mathrm{basins} \\times N_\\mathrm{cells})` for a
+full ``where(basin == k)`` per basin, which would dominate the runtime on a
 global 0.1° grid (millions of cells × thousands of basins). It is fast enough to
-run **serially** — the old MPI fan-out over basins is no longer needed.
+run **serially**, with no MPI fan-out over basins.
 
 Runnable as ``gospl-catchment`` (installed) or
 ``python -m gospl.analyse.catchment``::

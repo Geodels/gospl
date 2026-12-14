@@ -35,8 +35,8 @@ Sea-level (eustatic) forcing
 
         a. the relative sea-level ``position`` in meters (optional), its default value is set to 0.0
         b. a sea-level ``curve`` *e.g.* a file containing 2 columns (time and sea-level position). Not required in case no sea-level fluctuations needs to be specified. 
-        c. ``connected`` (optional, default ``False``): when ``True`` the sea is the water connected to the open ocean (the deepest cell of a global mesh, the open boundaries of a flat mesh), not every cell below sea level. A basin below sea level closed by land above it (the Caspian, the Dead Sea) is then a lake whose level follows its water balance and can stay below sea level, and the hillslope, marine, carbonate and wave steps treat it as land. The depression fill then no longer starts from ``sea level + oFill``, so ``oFill`` only sets the marine and gravity-current routing surfaces. See :ref:`the technical guide <flow>` (Landlocked basins below sea level).
-        d. ``seed_depth`` (optional, m, negative, default ``-3000``; global meshes with ``connected``): every cell deeper than this below sea level is open ocean and seeds the depression fill (the deepest cell when none is). Keep it below the floor of every landlocked basin (the Caspian floor is about 1,000 m below sea level) and above the abyssal plains. Before 2026-12-10 only the deepest cell was a seed, so one deep hole made on land by any process could turn the whole ocean into a lake.
+        c. ``connected`` (optional, default ``False``): when ``True`` the sea is the water connected to the open ocean (the deepest cell of a global mesh, the open boundaries of a flat mesh), not every cell below sea level. A basin below sea level closed by land above it (the Caspian, the Dead Sea) is then a lake whose level follows its water balance and can stay below sea level, and the hillslope, marine, carbonate and wave steps treat it as land. The depression fill then does not start from ``sea level + oFill``, so ``oFill`` only sets the marine and gravity-current routing surfaces. See :ref:`the technical guide <flow>` (Landlocked basins below sea level).
+        d. ``seed_depth`` (optional, m, negative, default ``-3000``; global meshes with ``connected``): every cell deeper than this below sea level is open ocean and seeds the depression fill (the deepest cell when none is). Keep it below the floor of every landlocked basin (the Caspian floor is about 1,000 m below sea level) and above the abyssal plains. With several seeds, one deep hole made on land by any process cannot turn the whole ocean into a lake.
 
 .. important::
 
@@ -130,8 +130,6 @@ Each climate event may additionally declare an **evaporation rate** that is subt
 
     Evaporation is applied as a **single rate**, used identically over channels and over lake surfaces. Each cell evaporates at most ``evap * area`` in total: its own rain first (cells with ``evap > rain`` produce zero runoff), then, on a lake cell, the rest from the water reaching the lake, ``max(evap - rain, 0) * area``. A lake in a wet region (rain above evaporation) therefore loses nothing more than its cells' rain does. A depression spills only when the water reaching it exceeds this net evaporation over its full surface at the sill (a spilling lake covers its sill area). Otherwise it is a **closed lake**: all its inflow evaporates, and ``waterFill`` shows it at the level where the evaporation of the flooded cells balances the inflow (an endorheic lake of area ``inflow / (evap - rain)``), or lower if the step's inflow cannot fill it that high.
 
-    Before November 2026 a lake cell evaporated its rain through the channel evaporation and then the full ``evap * area`` again from the lake inflow (up to twice the rate), so wet basins could stay closed, and closed lakes were shown dry.
-
     Channels and lakes share the same per-cell rate; users who need a higher lake-surface rate (e.g. to capture open-water evaporation over endorheic basins) should encode the spatial pattern directly in ``evap_map``.
 
     With ``evap_stream: True`` (losing-stream mode) the channel evaporation is
@@ -141,9 +139,7 @@ Each climate event may additionally declare an **evaporation rate** that is subt
     the through-flowing river network; lake-surface evaporation continues to be
     handled by the separate lake-evaporation budget. The water a lake spills
     evaporates on its way downstream too, from the capacity the cells have
-    left (since 2026-12-04; before, a river below a lake kept its discharge
-    across arid cells). Until 2026-12-04 the ``evap_stream`` key itself was
-    ignored (a bug): runs before that date used the source-side mode.
+    left.
 
     Because the reduced discharge is the flow-accumulation field every eroder
     reads, evaporation couples directly to the :ref:`transport-limited stream
@@ -222,6 +218,6 @@ goSPL implements the Linear Theory of Orographic Precipitation following `Smith 
 
 .. note::
 
-    The orographic precipitation is solved **directly on the unstructured mesh and in parallel** — there is no regular grid, no FFT and no ``regdx`` parameter. The stratified mountain-wave (airflow) term of the original spectral Smith-Barstad solution is dropped; the windward/lee rain shadow is retained, so the parameters ``latitude``, ``nm`` and ``hw`` of earlier versions are no longer used (and are silently ignored if present).
+    The orographic precipitation is solved **directly on the unstructured mesh and in parallel** (no regular grid, no FFT). The stratified mountain-wave (airflow) term of the spectral Smith-Barstad solution is not included; the windward/lee rain shadow is retained. The keys ``regdx``, ``latitude``, ``nm`` and ``hw`` are not used (they are silently ignored if present).
 
     The orographic uplift is forced by the surface the airflow follows, so the elevation is **clamped to sea level**: submarine bathymetry produces no orographic rain (the air flows over the flat sea surface), and the forcing only switches on where land rises above the sea.

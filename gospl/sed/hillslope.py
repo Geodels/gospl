@@ -1038,9 +1038,9 @@ class hillSLP(object):
         when ``eroded`` (called after ``erodeStrat``) and the donor eroded,
         else its surface composition (the soil-model creep path, which does
         not call ``erodeStrat``). A deposit with no higher neighbour keeps its
-        own surface composition. Until 2026-11 hillslope deposits used the
-        stale routed value, which created fine sediment under strong
-        diffusion (+2.4 % at Ka = 1e5, +19 % at 1e7 on the dual fixture).
+        own surface composition. The stale routed value would create fine
+        sediment under strong diffusion (+2.4 % at Ka = 1e5, +19 % at 1e7 on
+        the dual fixture).
 
         Reads the step's elevation change from ``self.tmp`` (not modified).
         Scratch: ``self.tmpL`` and the cached ``_ffG``/``_ffL`` pair.
@@ -1567,16 +1567,17 @@ class hillSLP(object):
         (:math:`\sum_c g_c = 1` where :math:`D > 0`): the material keeps its
         label wherever the seafloor slope moves it, and a deposit sliding into
         a trench takes the composition of the slope it came from. An explicit
-        update with the start composition over-drained cells that receive and
-        pass on material in the same sub-step (export above the start volume).
+        update with the start composition would over-drain cells that receive
+        and pass on material in the same sub-step (export above the start
+        volume).
 
-        The separate column diffusion it replaces (``_diffuseProvTracers``,
-        kept for the ``ts`` solver and ``GOSPL_MARINE_COLFLUX=0``) spreads a
-        column by its own thickness gradient, not by the seafloor slope: on the
-        10 km Earth mesh trenches filled with 100 m a step held almost no
-        column, and the lithology balance of ``SEAMesh._marineLitShare`` then
-        put the surplus carbonate mud there (99.8 % ``carb_mud`` in the Middle
-        America trench, 2026-12-10).
+        The separate column diffusion (``_diffuseProvTracers``, used with the
+        ``ts`` solver and ``GOSPL_MARINE_COLFLUX=0``) spreads a column by its
+        own thickness gradient, not by the seafloor slope: on the 10 km Earth
+        mesh trenches filled with 100 m a step then hold almost no column, and
+        the lithology balance of ``SEAMesh._marineLitShare`` puts the surplus
+        carbonate mud there (99.8 % ``carb_mud`` in the Middle America
+        trench).
 
         Advances ``self._colCarry`` (volumes, ``(lpoints, nC)``) in place;
         owned rows assembled, ghosts synced. Collective. Scratch: none (its own
@@ -1946,7 +1947,7 @@ class hillSLP(object):
         Jacobi contracts the error by ``q = max_i sum_j |M_ij| / M_ii`` per
         sweep (max norm), so after a sweep that changed ``x`` by at most
         ``d`` the error is at most ``q/(1-q) d``: the sweeps stop when that
-        bound is below ``JACOBI_ATOL`` (metres; the KSP it replaces stopped at
+        bound is below ``JACOBI_ATOL`` (metres; the KSP alternative stops at
         a relative residual of 1e-8, ~3e-6 m a node on a 100k margin). Used
         only when ``q < JACOBI_QMAX``; ``q`` and ``d`` are reduced over the
         ranks, so every rank takes the same path and the same number of

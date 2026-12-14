@@ -267,8 +267,7 @@ matrix. ``riverSolute`` (m³/yr) grows downstream and is delivered at the coast.
 It crosses the lakes that spill, as the water does, and is trapped in those that
 do not (closed basins where evaporation balances the inflow, or lakes the step's
 inflow does not fill: evaporite behaviour; the trapped total per species is in
-the ``-v`` log line ``[gw] river dissolved load to ocean``). Before 2026-12-10
-every lake kept it, spilling or not. Two refinements:
+the ``-v`` log line ``[gw] river dissolved load to ocean``). Two refinements:
 
 * per-species ``river_decay``: a first-order **in-transit loss** (in-channel
   precipitation / uptake; ``0`` = conservative);

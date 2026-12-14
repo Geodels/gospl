@@ -49,9 +49,9 @@ Stream Power Law parameters
 
             **The land hillslope diffusivity (``hillslopeKa``) is the exception.** Hillslope diffusion also acts on the channel cells, which are one cell wide, so the flux the neighbouring cells deliver into a river grows as the cells shrink and steepens the channels more on finer meshes. In a test (20 x 20 km block uplifted at 1 mm/yr, ``K: 4.e-5``, ``m: 0.5``, steady state), the channel steepness was 25 (= U/K) at 200, 100 and 50 m spacing without diffusion, but 30.5, 41.6 and 66.4 with ``hillslopeKa: 0.2`` (mean elevation 77, 121 and 203 m). Set ``channelQ`` to remove this effect: with ``channelQ: 1.e6`` the channel steepness of the same test was 25.1, 25.2 and 25.4 at the three spacings (mean elevation 70, 87 and 116 m). Without it, choose ``hillslopeKa`` for the resolution of the mesh you use and check that the channel steepness is not inflated; values measured at the hillslope scale (about 0.01 m²/yr) are a reasonable start on fine meshes.
 
-        When ``n`` is **not** equal to 1.0 the SPL is non-linear (the linear ``n == 1`` case uses a direct Krylov solve and needs none of the controls below). With deposition (``G > 0``) it is solved by Newton's method (the default since November 2026), with a PETSc ``SNES`` as its fallback; its behaviour can be tuned (all optional):
+        When ``n`` is **not** equal to 1.0 the SPL is non-linear (the linear ``n == 1`` case uses a direct Krylov solve and needs none of the controls below). With deposition (``G > 0``) it is solved by Newton's method (the default), with a PETSc ``SNES`` as its fallback; its behaviour can be tuned (all optional):
 
-        f. ``solver`` selects the solver: ``'newton'`` (default: Newton with the analytic Jacobian, each iteration one coupled erosion-deposition solve), ``'qn'`` (limited-memory quasi-Newton / L-BFGS, the default until November 2026) or ``'ngmres'``; with ``'newton'`` the SNES pair is the fallback, with ``'qn'`` or ``'ngmres'`` the other one is,
+        f. ``solver`` selects the solver: ``'newton'`` (default: Newton with the analytic Jacobian, each iteration one coupled erosion-deposition solve), ``'qn'`` (limited-memory quasi-Newton / L-BFGS) or ``'ngmres'``; with ``'newton'`` the SNES pair is the fallback, with ``'qn'`` or ``'ngmres'`` the other one is,
         g. ``newtonMaxIter`` is the maximum number of Newton iterations (default ``50``),
         h. ``rtol`` / ``atol`` are the relative / absolute convergence tolerances on the residual (default ``1.e-6``),
         i. ``maxIter`` is the maximum number of SNES iterations (default ``500``) and ``pcType`` the preconditioner of the ``ngmres`` solver (default ``'hypre'``).
@@ -108,9 +108,9 @@ Hillslope and marine deposition parameters
                 picardDiff: 0.25       # target diffusion number per sub-step (0: always picardSub)
                 picardIts: 2
 
-        By default the marine and lake non-linear diffusion uses a **lagged-diffusivity** backward-Euler scheme (``marineSolver: picard``): it takes ``picardSub`` sub-steps over the goSPL step (default 20), freezing the diffusivity within each and solving the resulting *linear* system with ``picardIts`` Picard updates (default 2). Each solve is linear (no non-linear stalls or step rejections). The alternative ``marineSolver: ts`` integrates the non-linear diffusion with an adaptive PETSc time-stepper (``rosw``), the default until November 2026. On a 190,000-node regional margin, ``picard`` with 20 sub-steps took 68 % of the ``ts`` step and its deposits were within 1.4 % (rms) of ``ts``; with 10 sub-steps it was faster (51 %) but 9 % off, and the ``ts`` time grows faster with the mesh size. The diffusion number of a sub-step grows as ``1/dx²``, so when you refine the mesh scale ``picardSub`` by about ``(dx_old/dx_new)²`` to keep the same accuracy (about 4× per halving of the cell size); use ``ts`` when you need the error-controlled solution. All solver choices and their settings are on the :ref:`solvers page <solvers>`.
+        By default the marine and lake non-linear diffusion uses a **lagged-diffusivity** backward-Euler scheme (``marineSolver: picard``): it takes ``picardSub`` sub-steps over the goSPL step (default 20), freezing the diffusivity within each and solving the resulting *linear* system with ``picardIts`` Picard updates (default 2). Each solve is linear (no non-linear stalls or step rejections). The alternative ``marineSolver: ts`` integrates the non-linear diffusion with an adaptive PETSc time-stepper (``rosw``). On a 190,000-node regional margin, ``picard`` with 20 sub-steps took 68 % of the ``ts`` step and its deposits were within 1.4 % (rms) of ``ts``; with 10 sub-steps it was faster (51 %) but 9 % off, and the ``ts`` time grows faster with the mesh size. The diffusion number of a sub-step grows as ``1/dx²``, so when you refine the mesh scale ``picardSub`` by about ``(dx_old/dx_new)²`` to keep the same accuracy (about 4× per halving of the cell size); use ``ts`` when you need the error-controlled solution. All solver choices and their settings are on the :ref:`solvers page <solvers>`.
 
-        The number of sub-steps follows the diffusion number of the step (since November 2026): ``D = (nonlinKm + 1e-4) * dt * max_i sum_j w_ij``, with ``w_ij`` the finite-volume face weights of the marine cells (about ``4 / dx^2``), sets ``ceil(D / picardDiff)`` sub-steps, at least 1 and at most ``picardSub``. Coarse meshes or short time steps therefore take a few sub-steps, fine meshes or long steps up to ``picardSub``, as before. With the default ``picardDiff: 0.25`` the deposit of one step differs from a 40-sub-step solution by about 0.25 % rms and at most 1 m on deposits up to 100 m (500,000-node margin, 141 m cells, ``D = 2``: 8 sub-steps instead of 20). Measured on that margin: ``picardDiff`` 0.1 gives 0.07 % (20 sub-steps), 0.5 gives 0.5 % (4), 1 gives 0.9 % (2). ``picardDiff: 0`` always takes ``picardSub`` sub-steps (the behaviour until November 2026).
+        The number of sub-steps follows the diffusion number of the step: ``D = (nonlinKm + 1e-4) * dt * max_i sum_j w_ij``, with ``w_ij`` the finite-volume face weights of the marine cells (about ``4 / dx^2``), sets ``ceil(D / picardDiff)`` sub-steps, at least 1 and at most ``picardSub``. Coarse meshes or short time steps therefore take a few sub-steps, fine meshes or long steps up to ``picardSub``. With the default ``picardDiff: 0.25`` the deposit of one step differs from a 40-sub-step solution by about 0.25 % rms and at most 1 m on deposits up to 100 m (500,000-node margin, 141 m cells, ``D = 2``: 8 sub-steps instead of 20). Measured on that margin: ``picardDiff`` 0.1 gives 0.07 % (20 sub-steps), 0.5 gives 0.5 % (4), 1 gives 0.9 % (2). ``picardDiff: 0`` always takes ``picardSub`` sub-steps.
 
         ``marineSolver: linear`` takes a single backward-Euler step per goSPL step with the diffusivity frozen at the routed deposit (the Picard solver with one sub-step and one iteration): the cost of one linear solve, as in FastScape's marine diffusion, but about 3 % rms deposit error from one step on the same margin, with local errors of tens of metres where thick deposits build. Use it for quick exploratory runs.
 
@@ -136,11 +136,11 @@ Hillslope and marine deposition parameters
 
         If the adaptive ``ts`` solver gives up during a run (too many rejected internal steps, typically with km-thick river-mouth deposits over steep slopes on a global mesh), goSPL prints a warning and switches to the ``picard`` solver for the rest of the run instead of stopping (it uses ``picardSub``/``picardIts``, or their defaults).
 
-        Both solvers move only freshly deposited sediment: across each cell face the diffusivity is taken from the higher of the two cells, so a cell without new deposit cannot lose its pre-existing bed. The ``picard`` solver also limits each cell's export over a sub-step to the deposit it holds, which matters on fine meshes (cells of ~10 km or less) where a thin deposit on a steep slope could otherwise cut into its bed; **use** ``picard`` **on fine global meshes** (``ts`` has no such limit). With ``-v`` the log prints ``Marine diffusion mass rescale``, a final volume correction that should read close to 1. A value far from 1 indicates a problem worth reporting (before November 2026 it read about 0.5 on global runs, because bare seafloor fed material into the deposits).
+        Both solvers move only freshly deposited sediment: across each cell face the diffusivity is taken from the higher of the two cells, so a cell without new deposit cannot lose its pre-existing bed. The ``picard`` solver also limits each cell's export over a sub-step to the deposit it holds, which matters on fine meshes (cells of ~10 km or less) where a thin deposit on a steep slope could otherwise cut into its bed; **use** ``picard`` **on fine global meshes** (``ts`` has no such limit). With ``-v`` the log prints ``Marine diffusion mass rescale``, a final volume correction that should read close to 1. A value far from 1 indicates a problem worth reporting.
 
         .. note::
 
-           The ``picard`` solver has been **validated on a production earth model**: its marine deposit distribution was confirmed to match the default ``ts`` time-stepper closely (a few percent on the deposit geometry) while running roughly 5–8× faster on the marine diffusion. It is therefore a safe opt-in for large runs where marine diffusion dominates the wall-clock time; the exact adaptive ``ts`` solver remains the default.
+           The ``picard`` solver has been **validated on a production earth model**: its marine deposit distribution matches the adaptive ``ts`` time-stepper closely (a few percent on the deposit geometry) while running roughly 5–8× faster on the marine diffusion. Use ``ts`` when you need the error-controlled solution.
 
         The following parameters control how partial-fill deposition in **inland depressions** is distributed (see :ref:`dep`):
 
@@ -185,10 +185,6 @@ Hillslope and marine deposition parameters
         g. ``hillslopeNb`` is the number of terms used in the truncated Taylor series formulation.
 
         In this last model, the non-linear creep formulation is described in `Barnhart et al. (2019) <https://gmd.copernicus.org/articles/12/1267/2019/gmd-12-1267-2019.pdf>`_ (section 3.4.3 **EQ. 14**). With ``hillslopeNb: 0`` the full critical-slope law of Roering et al. (1999), :math:`q = D S / (1 - (S/S_c)^2)`, is used instead of the series; :math:`S/S_c` is capped at 0.8 so the flux stays finite.
-
-        .. note::
-
-            Before November 2026 the non-linear options solved the slope derivative of these fluxes rather than the fluxes themselves (series coefficients 1, 3, 5, ... instead of 1, 1, 1, ...; :math:`p\,S^{p}` instead of :math:`S^{p}`). Runs using ``hillslopenl`` or ``hillslopeSc`` give different (correct) results since then.
 
 
 Ice sheets and glacial erosion
@@ -402,7 +398,7 @@ Ice sheets and glacial erosion
 
             The map files follow the standard goSPL ``.npz`` convention: the
             ``key`` field is a per-vertex array over the mesh. A uniform scalar
-            and the ``evol`` CSV remain available and unchanged; ``evol`` takes
+            and the ``evol`` CSV can be used instead; ``evol`` takes
             precedence over maps if both are given.
 
         **Deriving the ELA from paleo-climate temperature.** The ``gospl-ela``
@@ -491,7 +487,7 @@ Soil production, erosion, transport and deposition
         f. ``bedrockConv`` is the soil to bedrock conversion fraction, bedrock begins where soil production is a very small fraction of the maximum soil production (optional, default ``0.0001``). It also sets the **maximum soil thickness** to ``-ln(bedrockConv) * depthProd`` (the depth at which production has decayed to that fraction; e.g. ~4.6 m for the default with ``depthProd = 0.5``). Setting ``bedrockConv: 0`` means *no* bedrock-conversion depth and therefore **no maximum-soil cap** (soil thickness is unbounded).
         g. ``mode`` selects how ``soil`` (the near-surface layer) is accounted (optional, default ``'lumped'``):
 
-           - ``'lumped'`` — the soil layer is a soft surface cover that absorbs **both** weathering-produced regolith **and** deposited sediment (fluvial, lake/pit, marine). This is the historical behaviour (unchanged).
+           - ``'lumped'`` — the soil layer is a soft surface cover that absorbs **both** weathering-produced regolith **and** deposited sediment (fluvial, lake/pit, marine). This is the default.
            - ``'regolith'`` — the soil layer is the **weathering-produced regolith only**; deposited sediment is instead kept in the stratigraphy, where freshly deposited layers are given a soft erodibility (``stratK = soilK/K``, i.e. fresh sediment erodes like soil). Underwater (marine or ponded lake) there is no soil, and under ice the regolith is frozen (preserved).
 
         .. important::
@@ -524,7 +520,7 @@ Soil production, erosion, transport and deposition
         l. ``tempRef`` the reference temperature (degrees Celsius, optional, default ``15.0``) at which the production rate equals ``maxProd``; only used when ``tempMap`` is set.
 
         The soil-aware non-linear SPL is solved by Newton's method (the
-        default since November 2026), with a PETSc ``SNES`` as its fallback.
+        default), with a PETSc ``SNES`` as its fallback.
         Its behaviour can be tuned (all optional) with:
 
         m. ``solver`` selects the solver: ``'newton'`` (default: Newton with the analytic Jacobian, each iteration one linear solve in drainage order, or the coupled erosion-deposition solve when ``G > 0``), ``'ngmres'`` (SNES accelerator over Richardson steps) or ``'qn'`` (limited-memory quasi-Newton / L-BFGS); with ``'newton'`` the SNES pair is the fallback, with ``'ngmres'`` or ``'qn'`` the other one is,
@@ -532,9 +528,9 @@ Soil production, erosion, transport and deposition
         o. ``rtol`` / ``atol`` are the relative / absolute convergence tolerances on the residual (default ``1.e-6``),
         p. ``maxIter`` is the maximum number of SNES iterations (default ``500``) and ``pcType`` the preconditioner of the SNES fallback (default ``'hypre'``).
 
-        The soil creep (the diffusion of the soil with the decay depth ``decayDepth``) is integrated over each step by lagged-diffusivity backward Euler (the default since November 2026: in each sub-step the diffusivity is frozen and one linear system is solved). Its options (all optional):
+        The soil creep (the diffusion of the soil with the decay depth ``decayDepth``) is integrated over each step by lagged-diffusivity backward Euler (the default: in each sub-step the diffusivity is frozen and one linear system is solved). Its options (all optional):
 
-        q. ``creepSolver``: ``'picard'`` (default) or ``'ts'``, the adaptive Rosenbrock scheme used until November 2026 (it switches to ``'picard'`` for the rest of the run if it gives up),
+        q. ``creepSolver``: ``'picard'`` (default) or ``'ts'``, the adaptive Rosenbrock scheme (it switches to ``'picard'`` for the rest of the run if it gives up),
         r. ``creepDz``: the step is split into enough sub-steps that each moves the surface by at most ``creepDz`` times ``decayDepth`` (default ``0.2``; estimated from the creep rate at the start of the step). This sets the accuracy: the diffusivity depends on the soil thickness, which the creep changes,
         s. ``creepDiff``: and enough that each has a diffusion number (diffusivity times sub-step over the cell area) of at most ``creepDiff`` (default ``0.25``); ``0`` switches either bound off,
         t. ``creepSub``: the maximum number of sub-steps (default ``200``),
@@ -542,11 +538,11 @@ Soil production, erosion, transport and deposition
 
         .. tip::
 
-            The soil solve was the dominant cost of a soil-enabled run until November 2026. The SNES solvers, which have no Jacobian, stall where the erodibility switches from the soil to the bedrock value within a step (rivers cutting through the soil): on a 370,830-node global mesh ``'ngmres'`` hit 500 iterations every step and a step took up to 350 s (2.4 s without soil). Newton takes about 15 iterations and 6 s there, 4 to 5 iterations on a regional margin, and finds the same solution (1 mm, the SNES tolerance). Keep ``rtol`` at its default: a loose tolerance can leave the elevation field under-resolved (an isolated elevation spike at ``1.e-4``) and **destabilise the downstream sediment-routing solver**.
+            The SNES solvers, which have no Jacobian, stall where the erodibility switches from the soil to the bedrock value within a step (rivers cutting through the soil): on a 370,830-node global mesh ``'ngmres'`` hit 500 iterations every step and a step took up to 350 s (2.4 s without soil). Newton takes about 15 iterations and 6 s there, 4 to 5 iterations on a regional margin, and finds the same solution (1 mm, the SNES tolerance). Keep ``rtol`` at its default: a loose tolerance can leave the elevation field under-resolved (an isolated elevation spike at ``1.e-4``) and **destabilise the downstream sediment-routing solver**.
 
         .. note::
 
-            If the Newton solve does not converge — which happens when a node whose duricrust/armour has just eroded off suddenly captures a large drainage, or where rivers cut through the soil to the bedrock within a step, so the demanded single-step incision becomes very large and the slope term overshoots — the fluvial solve is retried with **adaptive sub-stepping**: the step is split into ``N = 2 → 4 → 8 → 16`` increments of :math:`\Delta t/N`, each solved by Newton (each cuts the demanded per-solve incision by ``N`` until the residual is smooth enough to converge), and the increments sum to the full step's erosion. Erosion is therefore *retained*, not skipped. If ``N = 16`` still fails, the SNES solvers (``ngmres``, then quasi-Newton) are tried over the full step (until November 2026 they were tried first, and never rescued a step in the 10 km global runs); only a step that still diverges is reverted to its prior elevation (no fluvial erosion that step) as a last resort. With ``solver: ngmres`` or ``qn`` the SNES pair comes first and the sub-steps are ``4 → 8 → 16``. This makes the solve robust to drainage-capture / de-armouring transients that would otherwise spike the topography.
+            If the Newton solve does not converge — which happens when a node whose duricrust/armour has just eroded off suddenly captures a large drainage, or where rivers cut through the soil to the bedrock within a step, so the demanded single-step incision becomes very large and the slope term overshoots — the fluvial solve is retried with **adaptive sub-stepping**: the step is split into ``N = 2 → 4 → 8 → 16`` increments of :math:`\Delta t/N`, each solved by Newton (each cuts the demanded per-solve incision by ``N`` until the residual is smooth enough to converge), and the increments sum to the full step's erosion. Erosion is therefore *retained*, not skipped. If ``N = 16`` still fails, the SNES solvers (``ngmres``, then quasi-Newton) are tried over the full step; only a step that still diverges is reverted to its prior elevation (no fluvial erosion that step) as a last resort. With ``solver: ngmres`` or ``qn`` the SNES pair comes first and the sub-steps are ``4 → 8 → 16``. This makes the solve robust to drainage-capture / de-armouring transients that would otherwise spike the topography.
 
 
 Sediment surface erodibility factor

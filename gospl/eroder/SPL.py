@@ -463,13 +463,13 @@ class SPL(object):
         to the receivers, and a cell that drains to the sea has sea-floor
         receivers, possibly kilometres deeper: without the floor, a reef top
         exposed by a lowstand as a one-cell island next to a deep slope was
-        cut 100 m below sea level in one 5 kyr step (2026-12-13). A cell
+        cut 100 m below sea level in one 5 kyr step. A cell
         that drains to a depression below sea level (a landlocked basin of
         ``sea: connected``) keeps its incision. The cap is 1 cm below sea
-        level: at sea level the cell's next step (land or sea) followed the
-        partition, and 1 mm is the clinoform limit of the marine deposition
-        at the coast (``clinoH``), where the deposit room was zero plus
-        round-off.
+        level: at sea level the cell's next step (land or sea) would follow
+        the partition, and 1 mm is the clinoform limit of the marine
+        deposition at the coast (``clinoH``), where the deposit room is zero
+        plus round-off.
         The eroded volume, and so the routed sediment, follows the capped
         change.
 

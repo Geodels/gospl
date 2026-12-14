@@ -349,14 +349,15 @@ class FAMesh(object):
         """
         Single-pass CSR assembly of a receiver-stencil matrix: ``diag`` on the
         diagonal and ``vals[:, k]`` in column ``rcv[:, k]`` of each local row
-        (every local row, as the per-direction matrices did).
+        (every local row).
 
-        Replaces the former identity + one temporary matrix per flow direction
-        summed with ``Mat.axpy`` (a new non-zero pattern at each ``axpy``, ~45
-        ms per call on 500k nodes). Entries that fall on the same column of a
-        row (the zero self-receiver entries on the diagonal) are summed first,
-        in the order diagonal then direction 0, 1, ..., the order of the
-        former ``axpy`` sums, so the matrix is identical entry by entry.
+        One pass, instead of an identity plus one temporary matrix per flow
+        direction summed with ``Mat.axpy`` (a new non-zero pattern at each
+        ``axpy``, ~45 ms per call on 500k nodes). Entries that fall on the
+        same column of a row (the zero self-receiver entries on the diagonal)
+        are summed first, in the order diagonal then direction 0, 1, ..., the
+        order of such ``axpy`` sums, so the matrix is identical to theirs
+        entry by entry.
         Explicit zeros are kept, so the non-zero pattern is the same too, and
         negative columns are dropped, as ``setValues`` ignores them.
 
@@ -693,11 +694,10 @@ class FAMesh(object):
             sticky for the rest of the run) before the bounded fallback.
             Defaults to ``seed`` (every seeded solve is a routing solve). The
             upstream-integration sediment solves (`sedplex._getSedFlux`) pass
-            ``route=True`` without a seed: until 2026-11 they had no rescue, so
-            on a fine global mesh (long drainage chains) the primary failed, the
-            500-iteration fallback could not reach the chain ends, and the
-            whole sediment flux was zeroed every step (no sediment load, no
-            deposition).
+            ``route=True`` without a seed: without the rescue, on a fine global
+            mesh (long drainage chains) the primary fails, the 500-iteration
+            fallback cannot reach the chain ends, and the whole sediment flux
+            is zeroed every step (no sediment load, no deposition).
 
         :arg dag: try the drainage-order solve first (`_DAGBlockPC`) on a
             matrix whose off-diagonal graph is acyclic: every routing solve,
@@ -911,9 +911,9 @@ class FAMesh(object):
         cycle whose inflow is small next to ``||b||`` (it fails the KSP but
         flags no cell at the loose threshold: the "0 un-drained cell(s)" case)
         and a cycle only partly flagged at first. It stops when the region
-        would exceed the benign cap. Until 2026-11 the whole solve was zeroed:
-        on a 10 km global run (G 0.1-0.2) a cycle dropped a full pass of the
-        continental sediment cascade (a quarter of that step's sediment).
+        would exceed the benign cap. Zeroing the whole solve instead would, on
+        a 10 km global run (G 0.1-0.2), drop a full pass of the continental
+        sediment cascade for one cycle (a quarter of that step's sediment).
 
         Collective. Returns True when a re-solve converged (global); on
         failure the caller zeroes the solve as before.
@@ -1161,13 +1161,13 @@ class FAMesh(object):
 
         A genuinely singular region (a cycle or closed pocket) still fails here
         and continues to the bounded fallback (`_solve_KSP2`), which ponds or
-        zeroes it as before.
+        zeroes it.
 
         With ``self._dag_on`` (default) the block factors are replaced by a
         sweep in drainage order (`_DAGBlockPC`: the same exact block inverse,
         O(nnz) instead of an LU factorisation, ~3x to 10x cheaper) whenever no
         rank's block has a cycle (a global ``LAND``); a block with a cycle
-        uses the LU factors as before. With ``dag_only`` a block with a cycle
+        uses the LU factors. With ``dag_only`` a block with a cycle
         returns ``None`` without solving (the caller keeps its own path).
 
         Collective. Returns the converged reason (global), or ``None``.
@@ -1923,11 +1923,11 @@ class FAMesh(object):
         ``q = max(0, Wᵀq + src − s)`` with ``s = min(c, arriving)``, where the
         capacity ``c`` is the evaporation each cell has left after the main
         discharge solve and the earlier spill passes (``self._evapRemain``,
-        updated here). Without it the water below a lake kept its discharge
-        across any arid cell (the Nile below Lake Nasser, 2026-12-04).
+        updated here). Without it the water below a lake would keep its
+        discharge across any arid cell (the Nile below Lake Nasser).
 
         Scratch Vecs: ``tmp``, ``tmp1``, ``tmpL`` (``tmpL`` holds the last
-        solution on exit, like the linear spill solve it replaces).
+        solution on exit, like the linear spill solve).
 
         :arg src: local spill source (m³/yr), zero outside the spill nodes.
         :return: local discharge of the spilled water (m³/yr), non-negative.

@@ -17,10 +17,10 @@ section to the input file.
 
 .. note::
 
-   **Why a diagnostic, not full ice dynamics.** A true Shallow-Ice-Approximation
-   (SIA) thickness solve was implemented and then removed. The ice margin
+   **Why a diagnostic, not full ice dynamics.** goSPL does not solve the
+   Shallow-Ice-Approximation (SIA) ice thickness. The ice margin
    :math:`H \ge 0` is a *free-boundary (obstacle) problem*, on which an implicit
-   ``F(H)=0`` thickness solve diverged on real continental runs; and an
+   ``F(H)=0`` thickness solve diverges on real continental runs; and an
    ice-dynamics solve is stiff and **over-thickens km-scale continental ice at
    coarse resolution** over goSPL's long (:math:`10^2`–:math:`10^4` yr)
    timesteps. The diagnostic below is physical and robust at any resolution and
@@ -59,8 +59,7 @@ A degenerate-configuration guard zeroes the ice and returns immediately when
    tropical summit glaciers and polar ice sheets simultaneously. With a
    per-vertex terminus the depression fill of the ice routing is anchored at
    the lowest terminus of the map, and every cell at or below its own
-   terminus is an ice-free outlet. (Before 2026-12-10 a run with any of
-   these maps stopped at its first step.) See the
+   terminus is an ice-free outlet. See the
    :ref:`user guide <surfproc>` for the input syntax.
 
 Ice routing and discharge
@@ -130,13 +129,12 @@ written to the output as ``iceUb`` and drives glacial abrasion.
 
 On the mesh, :math:`u_b` of a cell is the largest sliding speed along its **downhill**
 edges, those to a neighbour with a lower ice surface :math:`s`; a cell with no
-downhill edge (the bottom of a hole in the ice surface) does not slide. Until
-2026-12 the largest speed over all edges was taken, uphill ones included, so a cell
-at the bottom of a hole slid at the speed of the steep slope up to its neighbours'
-ice, abraded fastest where it was already deepest, and dug itself down without
-bound (in a 10 km global run, 28 km/yr of sliding and a hole 22 km deep on the
-Tibetan Plateau within 100 kyr). Runs with abrasion made before that change differ
-wherever the steepest edge of an icy cell was an uphill one.
+downhill edge (the bottom of a hole in the ice surface) does not slide. With the
+largest speed over all edges, uphill ones included, a cell at the bottom of a hole
+would slide at the speed of the steep slope up to its neighbours' ice, abrade
+fastest where it is already deepest, and dig itself down without bound (in a 10 km
+global run, 28 km/yr of sliding and a hole 22 km deep on the Tibetan Plateau within
+100 kyr).
 
 Glacial abrasion (vertical and lateral)
 ---------------------------------------
@@ -148,7 +146,7 @@ rate
 
    E_g = K_g\,|u_b|^{\,l}
 
-(``Kg`` and ``l`` in the ``abrasion`` block; since 2026-12-10 ``Kg`` may be a
+(``Kg`` and ``l`` in the ``abrasion`` block; ``Kg`` may be a
 per-vertex map, so cold-based ice, frozen to its bed, can abrade less than
 temperate ice at the same sliding speed). The abrasion is masked to
 subaerial, ice-covered cells (no marine abrasion; :math:`u_b` is already zero
@@ -215,12 +213,7 @@ highest neighbour, so no tower grows step after step. What the routing (or the
 melt spreading) brings beyond :math:`c_i` is **outwash**: it joins the river
 sediment load of that cell in the same step (the source of the sediment
 routing, with the abraded composition under dual lithology, several
-lithologies and provenance), so abraded rock = moraine + outwash. Since
-2026-12-10; before, the whole till of a catchment was laid on its margin cell
-(4 km in one 5 kyr step at the St Elias coast of a 10 km Earth mesh, a spike
-that later made the whole ocean a lake through the depression fill). Earlier
-runs with till have moraine towers at the margins of large glaciers; runs whose
-moraines stay below the cap are unchanged.
+lithologies and provenance), so abraded rock = moraine + outwash.
 
 Meltwater re-injection into the river network
 ---------------------------------------------
@@ -258,10 +251,7 @@ when the flexure is solved, so with ``flexure: interval`` > 1 the load is the ch
 over the whole interval, and ice that disappears is unloaded (rebound). The ice
 present at the start of a run is taken as already compensated (not loaded): the
 initial topography is assumed in isostatic balance with it. The loaded ice is part of
-the restart state. Before 2026-12-10 the reference was reset every step, so with an
-interval > 1 only the last step's change of the interval was loaded, and a cell
-whose ice vanished kept its depression: runs with ice, flexure and an interval of 1
-are unchanged.
+the restart state.
 
 Coupling to the river system (flow and sediment)
 ------------------------------------------------
@@ -295,7 +285,7 @@ directly through the SPL erosion path.)
 
 #. diagnose the glacial state — discharge, thickness, sliding velocity,
    abrasion, meltwater;
-#. river flow accumulation — now with the meltwater re-injected and the
+#. river flow accumulation, with the meltwater re-injected and the
    above-ELA precipitation removed;
 #. fluvial incision/deposition (stream-power law);
 #. glacial till — abrade the bed and deposit moraine, run **before** fluvial
@@ -337,8 +327,7 @@ order, each checked on the first outputs of a short run:
 The ``glacial_erosion`` example of goSPL-examples uses ``slide: 0.3`` and
 ``Kg = Kl = 3e-5`` with ``l = 1`` and ``dt = 5`` kyr: after 100 kyr the ice slides at
 about 1 m/yr over most of the glaciers (median 0.8 m/yr, 99 % below 15 m/yr) and up to
-about 80 m/yr in the steep outlet valleys, with abrasion of up to about 2 mm/yr
-(with the downhill-edge velocity of 2026-12; the median was 1.7 m/yr before).
+about 80 m/yr in the steep outlet valleys, with abrasion of up to about 2 mm/yr.
 
 Numerical stability
 -------------------
@@ -349,14 +338,12 @@ and the sliding velocity grows with the cube of the surface slope (for ``glen = 
 A step that erodes a lot compared with the local relief therefore steepens the bed,
 which accelerates the ice, which erodes more at the next step: a **runaway**.
 
-Until 2026-12 the sliding speed also counted uphill edges (see *Basal sliding
-velocity* above), and that was the main source of runaways: a cell deepened by the
-abrasion took its speed from the slope up to its neighbours and deepened faster. In
-the ``glacial_erosion`` example with ``dt = 5`` kyr, ``Kg = 1e-4`` then ran away
-within 50 kyr (maximum ``iceUb`` 110 m/yr at 10 kyr, 550 m/yr at 30 kyr, 77 km/yr at
-50 kyr); with downhill edges only it is stable over 100 kyr (maximum ``iceUb`` 63 m/yr
+Taking the sliding speed on downhill edges only (see *Basal sliding velocity*
+above) removes the main source of runaways, a cell deepened by the abrasion taking
+its speed from the slope up to its neighbours. The ``glacial_erosion`` example with
+``dt = 5`` kyr is stable over 100 kyr with ``Kg = 1e-4`` (maximum ``iceUb`` 63 m/yr
 at 10 kyr, 120 to 132 m/yr from 40 kyr on; peak abrasion about 65 m per step), and so
-is ``Kg = 3e-5``. A runaway is still possible when one step removes more than the
+with ``Kg = 3e-5``. A runaway is still possible when one step removes more than the
 local relief.
 
 **How to recognise it.** The maximum of ``iceUb`` and ``iceAbr`` grows from one

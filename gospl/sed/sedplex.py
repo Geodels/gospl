@@ -31,7 +31,7 @@ def wsum(idx, weights, n):
     owning none of the indexed nodes then sends integers to an ``Allreduce``
     that the other ranks reduce as doubles: mpi4py takes the MPI type from
     each rank's own buffer, and the sums come back as garbage (the pit
-    micro-tilt's balance sums at 16 ranks, -3.9e-297; 2026-12-05). Use it for
+    micro-tilt's balance sums at 16 ranks, -3.9e-297). Use it for
     every per-index sum that is reduced across ranks.
     """
     return np.bincount(idx, weights=weights, minlength=n).astype(np.float64, copy=False)
@@ -1398,9 +1398,9 @@ class SEDMesh(object):
 
         Donors are OWNED nodes only: a ghost's initial receivers (``rcvIDi``)
         come from its truncated local neighbourhood and can be wrong, and an
-        inlet whose donor is owned by another rank was dropped by an
-        owned-destination filter, so the inlet set (hence where a pit's
-        deposit piles up) changed with the partition (2026-11-24). Each rank
+        owned-destination filter would drop an inlet whose donor is owned by
+        another rank, so the inlet set (hence where a pit's deposit piles up)
+        would change with the partition. Each rank
         counts the crossings of its owned donors into every local destination,
         ghost or owned, and the counts are added to the destination's owner
         (``localToGlobal`` with ``ADD_VALUES``), then sent back to the ghosts.

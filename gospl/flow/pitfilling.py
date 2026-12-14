@@ -129,8 +129,8 @@ class PITFill(object):
         :return: df sorted pandas dataframe containing depression numbers.
 
         .. note::
-            Superseded by :meth:`_unifyLabels` (union-find). Kept for reference
-            / the standalone sort_ids kernel; no longer on the hot path.
+            Not used by the model: :meth:`_unifyLabels` (union-find) combines
+            the labels. Kept for reference and the standalone sort_ids kernel.
         """
 
         df["p2"] = sort_ids(df["p1"].values.astype(int), df["p2"].values.astype(int))
@@ -914,11 +914,11 @@ class PITFill(object):
         of a global mesh comes back 1 ulp below ``h`` and 14% 1 ulp above.
         That noise is deliberately kept here: on flat plateaus it is what
         keeps a flat connected (the ulp-high cells read as part of the flat);
-        clamping ``lFill >= h`` split 150 m DEM plateaus into ~1e5 isolated
-        flat sinks per step on a 10 km global run (water and sediment ponded,
-        ~20% less sediment delivered). The routing absorbs the noise instead
-        (``FAMesh._routingSurface``), which is what removes the flat/MFD
-        cycles the noise used to create.
+        clamping ``lFill >= h`` would split 150 m DEM plateaus into ~1e5
+        isolated flat sinks per step on a 10 km global run (water and sediment
+        ponded, ~20% less sediment delivered). The routing absorbs the noise
+        instead (``FAMesh._routingSurface``), so it creates no flat/MFD
+        cycles.
         """
         self.lFill += level
 
@@ -949,9 +949,9 @@ class PITFill(object):
 
         On a flat model whose lowest point is above sea level (a landlocked
         model: the sea below the whole mesh), that lowest point is on land,
-        usually the bottom of the deepest closed basin: made a seed, it
-        drained every basin routed to it, was never filled and, with
-        subsidence, became an ever deeper hole (a rift basin, 2026-11-25). The
+        usually the bottom of the deepest closed basin: made a seed, it would
+        drain every basin routed to it, never be filled and, with subsidence,
+        become an ever deeper hole (a rift basin). The
         open domain edges are the outlets there, so the level stays below
         every cell. A fully closed flat domain (walls only) keeps its lowest
         point as the terminal sink where the closed-basin deposit goes
@@ -963,15 +963,15 @@ class PITFill(object):
         true outlets: on a global mesh the open ocean, every cell deeper than
         ``sea: seed_depth`` (default -3000 m) below sea level, from which the
         fill floods the whole ocean (the lowest point when no cell is that
-        deep); the open edges of a flat model. ``oFill`` then no longer
-        applies to this fill (it still sets the marine routing fill), so a
+        deep); the open edges of a flat model. ``oFill`` then does not
+        apply to this fill (it still sets the marine routing fill), so a
         basin below sea level behind a sill shallower than ``seed_depth`` is
         never a seed: its filled surface stands at its sill, above sea level,
-        which is what makes it a lake (``_landlocked``). Until 2026-12-10 the
-        lowest point was the only seed of a global mesh: a single hole
-        deeper than the deepest trench (a glacial-till spike that collapsed
-        to -13.7 km) seeded the fill from land, and the whole ocean, behind a
-        sill above sea level, became a lake.
+        which is what makes it a lake (``_landlocked``). With the lowest point
+        as the only seed of a global mesh, a single hole deeper than the
+        deepest trench (a glacial-till spike collapsed to -13.7 km) would
+        seed the fill from land, and the whole ocean, behind a sill above sea
+        level, would become a lake.
 
         :arg minh: global minimum elevation (with the global-mesh nudge)
         :return: the fill level

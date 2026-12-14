@@ -690,14 +690,14 @@ class UnstMesh(object):
         nodes of a local (``lpoints``) array. Returns the global array on rank
         0 and ``None`` on every other rank.
 
-        This replaces the ``np.zeros(self.mpoints) + sentinel;
+        It is used instead of the ``np.zeros(self.mpoints) + sentinel;
         arr[self.locIDs] = local; Allreduce(MPI.MAX)`` idiom for fields that
         are only consumed on rank 0 (the serial flexure / orography solves).
         With it, non-root ranks never allocate an ``mpoints``-sized array, and
         the data moved is a single ``Gatherv`` of the owned values
         (~``mpoints`` total) instead of an ``mpoints``-sized ``Allreduce`` on
         every rank — both the per-rank memory and the communication cost of
-        these phases stop growing with the global mesh size on every process.
+        these phases do not grow with the global mesh size on every process.
 
         The owned nodes (``self.glIDs``) — not ``self.locIDs`` — are gathered:
         each global vertex is owned by exactly one rank, so they tile
@@ -760,9 +760,9 @@ class UnstMesh(object):
         array held on rank 0, give every rank its LOCAL values (``lpoints``,
         owned and ghost nodes, in local order) with one ``Scatterv``.
 
-        It replaces ``COMM.bcast(full, root=0)[self.locIDs]``, which
-        put a whole-mesh array on every rank (memory per rank growing with the
-        mesh, against the "No whole-mesh arrays on every rank" rule) and moved
+        It is used instead of ``COMM.bcast(full, root=0)[self.locIDs]``, which
+        puts a whole-mesh array on every rank (memory per rank growing with the
+        mesh, against the "No whole-mesh arrays on every rank" rule) and moves
         ``mpoints`` values to each of them; here each rank receives only its
         ``lpoints`` values. Rank 0 caches the concatenated local ids of all
         ranks (one int64 per local node of every rank, gathered once).
@@ -1002,10 +1002,10 @@ class UnstMesh(object):
 
         `Model.runProcesses` calls it at the START of every step, right after
         `getTectonics` and before the surface processes, so each output is the
-        state after a complete step (uplift and erosion both applied). Until
-        2026-11 it ran at the END of the step, after the processes: an output
-        then held one un-eroded `U*dt` on top of the eroded surface, an
-        operator-splitting offset that made the steady relief depend on `dt`
+        state after a complete step (uplift and erosion both applied). Run at
+        the END of the step, after the processes, it would leave in each
+        output one un-eroded `U*dt` on top of the eroded surface, an
+        operator-splitting offset that makes the steady relief depend on `dt`
         (~6 % between dt = 0.5 and 5 kyr in the implicit_timestepping
         example). With uplift first, a steady state is `dt`-independent and a
         pure-uplift run outputs exactly `z0 + U*t`.
@@ -1029,17 +1029,16 @@ class UnstMesh(object):
         An open edge represents free outflow to a deep/low base level. It must
         provide **base-level control**: it may follow the domain DOWN (incision,
         tectonic subsidence) but must never be pushed UP by sediment that piles
-        against it. Historically the edge was set to the neighbour **average**
-        (``getbc``, later ``fitedges`` on a sentinel) — a "smooth" open boundary
-        that simply tracks the interior in BOTH directions. That is fine on a
-        steady or incising edge, but on an **aggrading downstream** edge the
-        average (and even the neighbour minimum) rises with the aggrading plain,
+        against it. An edge set to the neighbour **average** (a "smooth" open
+        boundary that simply tracks the interior in BOTH directions) is fine
+        on a steady or incising edge, but on an **aggrading downstream** edge
+        the average (and even the neighbour minimum) rises with the aggrading plain,
         the edge loses base-level control, the outward drainage gradient
         vanishes, and sediment ponds just inside the edge → a closed-sink
         deposition runaway (tens-of-km spurious peaks on the low, downstream
         open edge of an escarpment-retreat model).
 
-        Fix — two combined rules:
+        The reset:
 
         1. Candidate elevation = **minimum** of the node's interior (non-open)
            neighbours, so the edge is never a barrier to its own neighbours and

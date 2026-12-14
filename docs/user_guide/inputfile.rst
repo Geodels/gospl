@@ -54,7 +54,7 @@ Initial mesh definition and simulation declaration
            - ``f`` — **fixed**: a base-level outlet at the natural edge elevation; flow and sediment still leave the domain there (this is *not* a no-flux wall).
            - ``w`` — **wall**: a true no-flux wall; flow is contained and sediment deposits against the edge instead of draining out.
 
-           Legacy digits are accepted: ``0`` is read as ``o`` (open) and ``1`` as ``f`` (fixed). The default is ``'oooo'``. For example ``'ofof'`` opens north/south with fixed east/west; ``'wfwf'`` walls north/south with fixed east/west.
+           Digits are also accepted: ``0`` is read as ``o`` (open) and ``1`` as ``f`` (fixed). The default is ``'oooo'``. For example ``'ofof'`` opens north/south with fixed east/west; ``'wfwf'`` walls north/south with fixed east/west.
 
            .. note::
 
@@ -357,7 +357,7 @@ Setting model temporal evolution
 
         The following parameters are **optional**:
 
-        e. to restart a simulation use the ``rstep`` key and specify the **output** number to restart from (the run continues from time ``start + rstep * tout``, in the same output folder; outputs written since December 2026 can be read on another number of processors). To restart at any time, not only at an output, see the checkpoints of :ref:`running_restart`.
+        e. to restart a simulation use the ``rstep`` key and specify the **output** number to restart from (the run continues from time ``start + rstep * tout``, in the same output folder; the outputs can be read on another number of processors). To restart at any time, not only at an output, see the checkpoints of :ref:`running_restart`.
         f. ``strat`` is the stratigraphic timestep interval used to update the stratigraphic record.
 
 

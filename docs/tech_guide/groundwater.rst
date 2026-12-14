@@ -257,9 +257,7 @@ just like the head):
   spike the concentration. The steady transport is solved with ``fgmres`` and
   algebraic multigrid (hypre BoomerAMG, relative tolerance 1e-10, warm-started
   from the previous concentration), with a direct factorisation (MUMPS) as the
-  automatic fallback of a failed solve (:ref:`solvers`). The direct solve was the
-  default until November 2026: before the floor below, the operator had empty
-  or tiny rows and an iterative solve could stall and break the mass balance.
+  automatic fallback of a failed solve (:ref:`solvers`).
   The diagonal is also floored at
   ``SOLUTE_DISCHARGE_FLOOR`` (1e-6 m/yr, added to the export so the budget
   closes): under the sea or a lake on a flat bed the head is the surface and
@@ -310,14 +308,7 @@ neither settles nor fills pits, so one solve per species replaces the cascade.
 Per species, :math:`\sum s` = delivered to the sea + trapped + lost in transit,
 to the solve tolerance.
 
-.. note::
-
-   Until 2026-12-10 the solve used the drainage of the unfilled surface, on which
-   every depression is a sink, so every lake kept the solute that reached it,
-   whether it spilled or not. On a 10 km global mesh about 70 % of the dissolved
-   load stopped in lakes and pits (the Amazon load fell a hundredfold between two
-   lowland pits). Runs made before that date under-deliver the river load and
-   the marine reservoir in proportion to the lakes their rivers cross. An optional per-species
+An optional per-species
 ``river_decay`` adds a first-order **in-transit loss** (a diagonal term
 :math:`(I - W^\mathsf{T} + \kappa I)\,L = s` — in-channel precipitation/uptake),
 and ``marine_coupling`` accumulates the delivered coastal flux into a per-species

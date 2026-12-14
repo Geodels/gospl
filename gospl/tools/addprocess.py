@@ -470,9 +470,7 @@ class GridProcess(object):
         Solves the plate equation with a single PETSc solve **directly on the
         DMPlex**: fully parallel, no gather-to-root, no regular grid, and
         **varying elastic thickness in one linear solve** (no iteration over the
-        rigidity contrast). It replaced the former serial ``'FD'`` and ``'FFT'``
-        solvers, which gathered the load to one rank, solved on a regular grid,
-        and interpolated back.
+        rigidity contrast).
 
         Solves the thin-plate-on-elastic-foundation equation with a spatially
         varying rigidity :math:`D(x)=E\,T_e(x)^3/[12(1-\nu^2)]`
@@ -498,9 +496,9 @@ class GridProcess(object):
         options-prefixed (``flexfem_``) so an iterative Krylov method can be
         requested for meshes too large to factorise.
 
-        When this solver replaced the former regular-grid solver it agreed with it
-        on a flat mesh where the deflection decays inside the domain: correlation
-        0.998 (natural BC), 0.9996 (clamped). Where the flexural wavelength
+        Compared with a regular-grid solver on a flat mesh where the deflection
+        decays inside the domain, it agrees with correlation 0.998 (natural BC)
+        and 0.9996 (clamped). Where the flexural wavelength
         approaches the domain size the two boundary discretisations differ by ~10 %.
 
         .. note::
@@ -872,12 +870,6 @@ class GridProcess(object):
 
         e.g. ``wind_dir=270`` (from the West) blows toward +x (East);
         ``wind_dir=0`` (from the North, a northerly) blows toward -y (South).
-
-        Historical bug (fixed 2026-06-24): ``v`` used ``+cos`` (a "goes toward"
-        North component) while ``u`` used ``-sin`` (a "comes from" East
-        component) — internally inconsistent. The error was invisible on E/W
-        winds (``cos`` of 90/270 is 0) and on the rain-shadow fixture
-        (``wind_dir=270``), so only N/S winds blew the wrong way.
         """
         a = self.wind_dir * 2.0 * np.pi / 360.0
         return (-np.sin(a) * self.wind_speed, -np.cos(a) * self.wind_speed)

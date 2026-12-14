@@ -120,9 +120,9 @@ The vector **q** corresponds to the unknown river discharge (volume of water flo
 
 In goSPL, this matrix is built in parallel using compressed sparse row matrix functionality available from `SciPy <https://docs.scipy.org/doc/scipy/reference/generated/scipy.sparse.csr_matrix.html>`_.
 
-Once the matrix has been constructed, `PETSc <https://www.mcs.anl.gov/petsc/>`_ library is used to solve matrices and vectors across the decomposed domain. The performance of the **IDA** algorithm is strongly dependent on the choice of solver and preconditioner. In goSPL, the solution for **q** is obtained using a *flexible GMRES* Krylov solver (``fgmres``) with block Jacobi preconditioning (``bjacobi``). An earlier stationary *Richardson* iteration was found to destabilise at some domain decompositions on the ill-conditioned drainage operator (its per-rank Jacobi blocks differ with the partition), producing erratic, processor-count-dependent run times; the GMRES accelerator converges robustly and consistently across processor counts. The solver and preconditioner can still be overridden at run time through the ``GOSPL_FLOW_KSP`` and ``GOSPL_FLOW_PC`` environment variables if better combinations are found.
+Once the matrix has been constructed, `PETSc <https://www.mcs.anl.gov/petsc/>`_ library is used to solve matrices and vectors across the decomposed domain. The performance of the **IDA** algorithm is strongly dependent on the choice of solver and preconditioner. In goSPL, the solution for **q** is obtained using a *flexible GMRES* Krylov solver (``fgmres``) with block Jacobi preconditioning (``bjacobi``). A stationary *Richardson* iteration destabilises at some domain decompositions on the ill-conditioned drainage operator (its per-rank Jacobi blocks differ with the partition), producing erratic, processor-count-dependent run times; the GMRES accelerator converges robustly and consistently across processor counts. The solver and preconditioner can be overridden at run time through the ``GOSPL_FLOW_KSP`` and ``GOSPL_FLOW_PC`` environment variables if better combinations are found.
 
-**Drainage-order solve (default since November 2026).** When the drainage network has no cycle, the matrix is a reordered triangular matrix: sorted so that every donor comes before its receivers, :math:`\mathrm{q}` follows from a single pass, :math:`\mathrm{q_r = b_r + \sum_{i} w_{ir} q_i}` over the donors :math:`\mathrm{i}` of :math:`\mathrm{r}`, the stack of `Braun and Willett (2013) <https://doi.org/10.1016/j.geomorph.2012.10.008>`_. goSPL orders each processor's block of the matrix this way (a topological sort of the non-zero entries) and uses the pass as the preconditioner of the Krylov solver: the solve is exact in one iteration on one processor, and in parallel needs about one iteration per partition boundary a flow path crosses. The same solve is used for the stream power law matrix, whose rows depend on their receivers. A block with a cycle (two flat cells draining into each other) cannot be ordered; it is detected when the order is built and solved with the iterative method above. On a 500,000-node landscape this made a time step 1.5 to 5 times faster on one processor (the depression overflow passes, each a routing solve, gained the most), with results equal to the iterative ones within its tolerance. ``GOSPL_FLOW_DAG=0`` switches it off.
+**Drainage-order solve (default).** When the drainage network has no cycle, the matrix is a reordered triangular matrix: sorted so that every donor comes before its receivers, :math:`\mathrm{q}` follows from a single pass, :math:`\mathrm{q_r = b_r + \sum_{i} w_{ir} q_i}` over the donors :math:`\mathrm{i}` of :math:`\mathrm{r}`, the stack of `Braun and Willett (2013) <https://doi.org/10.1016/j.geomorph.2012.10.008>`_. goSPL orders each processor's block of the matrix this way (a topological sort of the non-zero entries) and uses the pass as the preconditioner of the Krylov solver: the solve is exact in one iteration on one processor, and in parallel needs about one iteration per partition boundary a flow path crosses. The same solve is used for the stream power law matrix, whose rows depend on their receivers. A block with a cycle (two flat cells draining into each other) cannot be ordered; it is detected when the order is built and solved with the iterative method above. On a 500,000-node landscape a time step is 1.5 to 5 times faster with it than with the iterative solve on one processor (the depression overflow passes, each a routing solve, gain the most), with results equal to the iterative ones within its tolerance. ``GOSPL_FLOW_DAG=0`` switches it off.
 
 Iterative methods allow for an initial guess to be provided. When this initial guess is close to the solution, the number of iterations required for convergence dramatically decreases. This option is used in goSPL by allocation the river discharge solution from previous time step as an initial guess. It allows to decrease the number of iterations of the IDA solver as discharge often exhibits small change between successive time intervals.
 
@@ -159,12 +159,7 @@ so a river can dry out downstream. The water lakes spill (below) is routed the s
 evaporating at most what it has left, :math:`\mathrm{E_i A_i - s_i}` (cells of a depression evaporate through
 the lake budget instead). Both fixed points are solved by Picard iteration over the drainage system,
 with the arriving water computed from the non-negative discharge of the previous pass,
-:math:`\mathrm{arriving = W^T q^+ + b}` (one matrix-vector product per pass). Before 2026-12-04 the
-spilled water was routed without evaporation, the ``evap_stream`` key was ignored (runs used the
-source-side mode), and the arriving water was estimated as :math:`\mathrm{q + s}`, which kept the sink of a
-cell the river no longer reached: that evaporation was counted (``evapLoss``) without water, and the
-capacity it used was missing for the water lakes spill (the Nile kept 3,860 m\ :sup:`3`/s from Aswan to
-the delta on a 10 km global mesh).
+:math:`\mathrm{arriving = W^T q^+ + b}` (one matrix-vector product per pass).
 
 **On a lake.** A depression receives over the step the volume :math:`\mathrm{V_{in}}`: the runoff of its
 catchment, what upstream lakes spill into it in the cascade, and, with the groundwater module's
@@ -202,24 +197,9 @@ fluvial erosion). ``fillFA`` is the same on the rivers and, on lake cells, the w
 over the step (:math:`\mathrm{V_{in}/\Delta t}`): the through-flow for a lake that spills, the evaporated
 inflow for a closed one. ``waterFill`` is the lake depth, and the run summary records the evaporated volume.
 
-.. note::
-
-   Until November 2026 a lake cell lost its rain to the river step and then the full
-   :math:`\mathrm{E_i A_i}` again from the lake inflow, up to twice the evaporation rate, so wet basins could
-   stay closed; closed lakes were shown dry; and ``fillFA`` held 10 % of the maximum discharge on every lake
-   cell. Runs with evaporation made before then send less water to the sea than they should.
-
-.. note::
-
-   Until December 2026 the lake budget :math:`\mathrm{E_{sill}\Delta t}` was taken only from the
-   water reaching the lake on the first pass of the overspill iteration (its catchment's runoff); what
-   upstream lakes spilled into it on the later passes was not evaporated, and the rest of the budget was
-   dropped. Each pass now takes from what is left of the budget, as the test above states. Where a river
-   reaches a closed lake through a chain of depressions, the lake used to pass that water on: on the
-   10 km global mesh, Lake Turkana spilled the Omo into the Nile through the Sobat once the Omo delta
-   had split its basin (Sobat 1,013 instead of about 430 m\ :sup:`3`/s, Nile at Aswan 4,270 instead of
-   3,610 m\ :sup:`3`/s after 20 kyr). Runs with evaporation made before then send too much water out
-   of endorheic basins.
+The lake budget :math:`\mathrm{E_{sill}\Delta t}` is shared between the passes of the overspill
+iteration: each pass, including the water that upstream lakes spill into the lake on the later passes,
+takes from what is left of it.
 
 Landlocked basins below sea level
 ---------------------------------
@@ -231,23 +211,21 @@ by a sill above it (the Caspian Sea, the Dead Sea, the Qattara Depression) is th
 cannot fall below sea level, and its cells below sea level are treated as sea by the hillslope and marine
 steps.
 
-With ``sea: connected: True`` (December 2026) the sea is the water connected to the open ocean:
+With ``sea: connected: True`` the sea is the water connected to the open ocean:
 
 * the depression fill starts only from the open ocean of a global mesh, every cell deeper than
   ``sea: seed_depth`` (default -3000 m) below sea level (the deepest cell when none is), or from the
   open boundary cells of a flat mesh, whatever ``oFill``; a basin below sea level closed by land above
-  it is then a depression like any other. Until 2026-12-10 the deepest cell was the only seed of a
-  global mesh, so a single hole deeper than the deepest trench (a glacial-till spike that collapsed to
-  -13.7 km on a continent's edge) seeded the fill from land and the whole ocean, behind a sill above sea
-  level, became a lake; runs without such a hole are unchanged on land, and the deep-sea depressions
-  below ``seed_depth`` are no longer filled in this (river) fill;
+  it is then a depression like any other. The deep-sea depressions below ``seed_depth`` are not
+  filled in this (river) fill;
 * its depth is measured from its true bottom, so its closed lake level, set by the evaporation balance
   above, can lie below sea level (the volume between the bottom and sea level is counted as already full,
-  as before, so the spill test is unchanged, and the level the step's inflow fills is at least sea level);
+  so the spill test is the same as without the option, and the level the step's inflow fills is at
+  least sea level);
 * the level :math:`\mathrm{h^*}` of a closed lake is solved on the cells (the lowest level whose flooded
-  cells evaporate the inflow, by bisection, ``FAMesh._lakeLevelExact``) instead of interpolated in the
-  5-level table, whose levels now span the whole depth of the basin: for the Caspian they are 214 m apart,
-  and the interpolation put the lake at -107 m over 167,000 km\ :sup:`2` in a one-step test on the 10 km
+  cells evaporate the inflow, by bisection, ``FAMesh._lakeLevelExact``) rather than interpolated in the
+  5-level table, whose levels span the whole depth of the basin: for the Caspian they are 214 m apart,
+  and the interpolation puts the lake at -107 m over 167,000 km\ :sup:`2` in a one-step test on the 10 km
   present-day Earth mesh, the North Caspian shelf lying between two levels;
 * a cell below sea level whose filled level is above sea level (by more than 1 nm) is **landlocked**
   (``PITFill._landlocked``): the hillslope step treats it as land (aerial diffusivity), the distance to
@@ -262,7 +240,7 @@ Long drainage chains
 
 A failed routing solve does not always mean the cells cannot drain. On a wide, gently sloping surface routed with a single flow direction, water can travel through single-file chains of several hundred cells to reach an outlet. The system is then perfectly well posed, but the default iterative solver moves information only a few cells per iteration and runs out of iterations first. Because such a drainage network has no cycle, its matrix on each processor is a reordered triangular matrix, which an exact factorisation solves directly.
 
-goSPL therefore retries a failed routing solve with exact factorisations of each processor's block before treating any cell as un-drained (since November 2026 the drainage-order solve described above does this directly; the retry remains for the iterative path). A solve whose residual has stopped decreasing (less than 10 % over 120 iterations) is retried at once rather than after the full iteration budget. If that retry succeeds, later routing solves in the run go straight to it, since the terrain that needed it does not change quickly. The retry is accepted only when the actual residual of the solution is small, so a genuinely singular region still fails it and is handled as described in the next section. On terrain routed in many directions with short paths the retry never triggers and nothing changes. The ``GOSPL_FLOW_IDA_EXACT`` environment variable forces the exact solve on (``1``) or disables the retry (``0``), see :ref:`running`.
+goSPL therefore retries a failed routing solve with exact factorisations of each processor's block before treating any cell as un-drained (the drainage-order solve described above does this directly; the retry serves the iterative path). A solve whose residual has stopped decreasing (less than 10 % over 120 iterations) is retried at once rather than after the full iteration budget. If that retry succeeds, later routing solves in the run go straight to it, since the terrain that needed it does not change quickly. The retry is accepted only when the actual residual of the solution is small, so a genuinely singular region still fails it and is handled as described in the next section. On terrain routed in many directions with short paths the retry never triggers and nothing changes. The ``GOSPL_FLOW_IDA_EXACT`` environment variable forces the exact solve on (``1``) or disables the retry (``0``), see :ref:`running`.
 
 When cells cannot be drained at all
 ------------------------------------

@@ -159,7 +159,7 @@ This function computes the flexural isostasy equilibrium based on topographic ch
 
 goSPL provides two solvers, selected by ``method``:
 
-- ``'fem'`` (**flat / 2D models, default**) — a parallel finite-volume biharmonic solve **directly on the unstructured mesh**: no regular grid, no gather-to-root, no external dependency, and spatially-varying elastic thickness handled in a single linear solve. This is the only flat-model solver (it replaced the former ``'FD'`` and ``'FFT'`` approaches; those keys are no longer accepted).
+- ``'fem'`` (**flat / 2D models, default**) — a parallel finite-volume biharmonic solve **directly on the unstructured mesh**: no regular grid, no gather-to-root, no external dependency, and spatially-varying elastic thickness handled in a single linear solve. This is the only flat-model solver (the keys ``'FD'`` and ``'FFT'`` are not accepted).
 - ``'global'`` — a spherical-harmonic solve for global (sphere) models, run serially on the root rank.
 
 .. grid:: 1
@@ -197,7 +197,7 @@ goSPL provides two solvers, selected by ``method``:
 
         The following keys apply to **both** methods:
 
-        h. ``interval``: apply flexure only every ``interval`` goSPL steps, accumulating the load in between (default ``1`` = every step). The elastic response is instantaneous, so this only coarsens the temporal resolution of the loading history. (Until December 2026 the ``upsub`` uplift of every step but the first of an interval was counted as a load; it no longer is, as with ``interval: 1``. Until 2026-12-10 the ice load of the glacial model counted only the last step's change of ice of an interval, and ice that melted away did not unload the plate; the whole interval's change is now loaded.)
+        h. ``interval``: apply flexure only every ``interval`` goSPL steps, accumulating the load in between (default ``1`` = every step). The elastic response is instantaneous, so this only coarsens the temporal resolution of the loading history. The ``upsub`` uplift is never a load (as with ``interval: 1``), and the ice load of the glacial model is the change of ice over the whole interval (ice that melts away unloads the plate).
 
         The load is the change of the surface by erosion and deposition (density ``rhoc``), the ice (``ice:``, 910 kg/m³) and the volcanic material of the ``tectonics`` events (``volcanic``, its own density). The imposed vertical motion (``upsub``) is not a load.
 

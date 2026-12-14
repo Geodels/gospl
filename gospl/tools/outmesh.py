@@ -202,10 +202,10 @@ class WriteMesh(object):
         replayed over the start times of the steps before it (the rain,
         evaporation, erodibility-factor and Te tables advance at most one
         event at the end of a step, at the step's start time; the tectonic
-        events at the start of a step, ``start < t + dt``). Until 2026-12 the
-        tables were trimmed instead, which dropped the event active at the
-        restart time when it was not the last one (a climate change at 150 yr
-        was applied from a restart at 100 yr).
+        events at the start of a step, ``start < t + dt``). Trimming the
+        tables instead would drop the event active at the restart time when
+        it is not the last one (a climate change at 150 yr applied from a
+        restart at 100 yr).
         """
 
         def advance(df, nb, t, strict=False):
@@ -1184,8 +1184,8 @@ class WriteMesh(object):
 
     def _readCarriedState(self, hf):
         """Restore `_carriedState` from the ``restart`` group of an output or
-        checkpoint (outputs written before 2026-12 have none: the state then
-        restarts from the viewing fields, approximately)."""
+        checkpoint (from a file without that group, the state restarts from
+        the viewing fields, approximately)."""
         if "restart" not in hf:
             return
         g = hf["restart"]

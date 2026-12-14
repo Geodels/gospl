@@ -38,14 +38,10 @@ How it was measured
   during the steps and the peak, for the largest rank.
 - **Machine**: Apple M4 Max laptop, macOS, PETSc 3.21; one and four MPI
   ranks. Code: goSPL with the gravity currents, carbonates and karst and the
-  November 2026 solvers (drainage-order solves, one-pass sediment cascades,
-  Newton solves of the soil and non-linear stream power laws), measured on
-  29 November 2026.
+  default solvers (drainage-order solves, one-pass sediment cascades,
+  Newton solves of the soil and non-linear stream power laws).
 
-The November 2026 solvers made the base step about twice as fast (1.67 to
-0.85 s on one rank, 0.53 to 0.34 s on four), more than most options, so
-several options now read as a larger share of a shorter step. Repeated runs
-of the base agree to about 3 % in time. The script is
+Repeated runs of the base agree to about 3 % in time. The script is
 ``scripts/option_cost.py`` (:ref:`cost_measure`); the raw numbers are in
 ``docs/user_guide/scaling/``.
 

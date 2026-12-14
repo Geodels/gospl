@@ -9,7 +9,7 @@ repository, from small regional
 set-ups to global runs. Each page gives the example's description (what it
 shows, the set-up block by block, how to run it) and its results notebook
 (``view_Results.ipynb``) as it was last run, with its figures, and the run time
-of each input on 4 MPI ranks of a laptop (November 2026; all 63 inputs take
+of each input on 4 MPI ranks of a laptop (all 63 inputs take
 about 103 minutes, see the run-time table of the repository README).
 
 To run an example yourself, clone the repository, open the example's folder

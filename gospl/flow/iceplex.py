@@ -50,7 +50,7 @@ class IceMesh(object):
     The diagnostic is robust and physical at any resolution and over goSPL's long
     (:math:`10^2`–:math:`10^4` yr) timesteps, where a true ice-dynamics solve is
     stiff and over-thickens km-scale continental ice (see
-    ``docs/DESIGN_ICE_SHEET.md`` for the history).
+    ``docs/DESIGN_ICE_SHEET.md``).
 
     Useful links:
     - `Braun et al. (1999) <https://doi.org/10.3189/172756499781821797>`_
@@ -195,7 +195,7 @@ class IceMesh(object):
           edges (no pits);
         * ``_pitInformation`` (→ ``_dirFlats``) — the partition-invariant flat
           router — gives every filled-flat cell a downhill direction to its
-          spill, replacing the epsilon gradient (no flats).
+          spill, instead of an epsilon gradient (no flats).
 
         Cells at/below the terminus (the ice-free melt-out region) and the
         domain borders are made absorbing sinks, so the above-terminus ice
@@ -877,9 +877,9 @@ class IceMesh(object):
 
         on the bed after this step's abrasion. The till routed to a cell
         beyond :math:`c_i` is outwash: it joins the river load of the cell
-        (``glacialTill``). Without the cap, the till of a whole catchment was
-        laid on its margin cell (4 km in one 5 kyr step at the St Elias coast
-        of a 10 km Earth mesh, 2026-12-10). Rank-local; right on owned nodes.
+        (``glacialTill``). Without the cap, the till of a whole catchment would
+        be laid on its margin cell (4 km in one 5 kyr step at the St Elias
+        coast of a 10 km Earth mesh). Rank-local; right on owned nodes.
 
         :arg dz_ero: bed lowering of the abrasion this step (m, local)
         :return: cap per node (m, local)

@@ -594,8 +594,8 @@ class Tectonics(object):
         Build the advection operator(s) from the per-cell FV coefficients
         ``(lpoints, 1+maxnb)`` (col 0 = diagonal, cols ``1..maxnb`` = neighbour
         entries for ``self.FVmesh_ngbID``) in a single-pass CSR assembly
-        (``_assembleDiffMatCSR``) rather than the old ``maxnb``-matrix ``axpy``
-        loop.
+        (``_assembleDiffMatCSR``) rather than a sum of ``maxnb`` matrices
+        with ``axpy``.
 
         :arg iioe: True for the IIOE scheme (build both left/right operators);
             False for the implicit upwind scheme (left operator only).
@@ -646,8 +646,8 @@ class Tectonics(object):
         result back into ``self.tmp``.
 
         :arg gvec: the field's pre-advection global Vec (the explicit operator
-            multiplies THIS field — previously hard-wired to ``self.hGlobal``,
-            which corrupted the correction for cumED/flexure/soil).
+            multiplies THIS field, not ``self.hGlobal``, so the correction is
+            right for cumED/flexure/soil).
         :arg vL: the field's pre-advection local array.
         :arg newv: the Scheme-1 advected local array.
         :arg vmin, vmax: local neighbourhood min/max of the pre-advection field.
@@ -1405,9 +1405,9 @@ class Tectonics(object):
         nodes' PETSc indices there and every rank asks there for the ids it
         wants (three ``Alltoallv`` exchanges, the same on every rank; memory
         of order ``mpoints / size`` per rank). An id that no rank owns gives
-        -1. Until 2026-12-04 this was PETSc's memory-scalable AO
-        (``app2petsc``), which never returned on most of 192 goSPL ranks
-        inside a coupled ASPECT job on Gadi while a few ranks went on.
+        -1. PETSc's memory-scalable AO (``app2petsc``) is not used: it never
+        returned on most of 192 goSPL ranks inside a coupled ASPECT job on
+        Gadi while a few ranks went on.
         """
 
         PETSc = petsc4py.PETSc

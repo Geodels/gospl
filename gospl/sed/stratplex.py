@@ -393,7 +393,7 @@ class STRAMesh(object):
 
     def _litFileKeys(self, l):
         """npstrata / output dataset names of lithology ``l``'s pile and
-        porosity: the historical ``strataHf`` / ``phiF`` for lithology 0,
+        porosity: ``strataHf`` / ``phiF`` (the dual-lithology names) for lithology 0,
         ``strataH_<name>`` / ``phi_<name>`` for the others."""
         if l == 0:
             return "strataHf", "phiF"

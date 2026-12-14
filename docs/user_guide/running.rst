@@ -125,9 +125,7 @@ same folder at the same times, keeping the earlier ones (whatever
 ``makedir`` says; the folder is created if it is missing). A checkpoint taken
 when an output is due (at an output time) writes that output first, so a run
 that stops there has its last output and the restarted run does not write it
-again. Until December 2026 a restart from a checkpoint deleted the output
-folder (or, with ``makedir``, wrote to a new one), and rewrote the output at
-the restart time with its discharge recomputed. Use the same input file.
+again. Use the same input file.
 
 **Another number of processors.** A checkpoint, or the outputs of ``rstep``,
 can be read on a different number of processors than wrote them: each
@@ -135,8 +133,8 @@ processor then reads every file and keeps the rows of its own nodes, each node
 from the processor that owned it (the files record the input-mesh index of
 each row and which rows the processor owned). The restarted state is the same
 node by node (``tests/test_restart.py::test_restart_on_another_number_of_ranks``,
-2 to 3 and 3 to 1 processors). Outputs written before December 2026 lack that
-record and restart only on the number of processors that wrote them. Reading
+2 to 3 and 3 to 1 processors). Outputs without that record (no ``restart``
+group) restart only on the number of processors that wrote them. Reading
 every file on every processor is slower than the direct read of a restart on
 the same number; it is done once, at the restart.
 
@@ -280,7 +278,7 @@ for tests) and ``shell``. Things to know before changing it:
   bit for bit (a run on one process is unaffected).
 - The partitioning itself is a small part of the set-up: about 2.8 of 32 s on a
   2.6M-node sphere at 8 processes, against 9 s for the serial mesh build and
-  10 s for distributing it (November 2026). Another partitioner changes the
+  10 s for distributing it. Another partitioner changes the
   balance of the parts more than the set-up time.
 - The type must be compiled into your PETSc (``ptscotch`` is in the conda-forge
   PETSc; check a cluster's PETSc module with ``-petscpartitioner_view``, which
@@ -480,8 +478,8 @@ For every drainage **basin** of a gridded surface, extract the cell of maximum
 water discharge and the cell of maximum sediment load — i.e. each basin's
 **river-mouth (outflow) point** and its flux. It reads the ``gospl-grid``
 NetCDF directly (it uses the same variable names — ``FA``, ``sedLoad``,
-``basin``, ``lon``/``lat`` — falling back to the legacy ``flowDischarge`` /
-``sedimentLoad`` / ``basinID`` names, so old files still work). The water flux
+``basin``, ``lon``/``lat`` — falling back to the ``flowDischarge`` /
+``sedimentLoad`` / ``basinID`` names when those are absent). The water flux
 defaults to ``FA``; pass ``--flow-var fillFA`` to use the depression-filled
 accumulation instead (routes the trunk discharge *through* lakes)::
 
@@ -498,7 +496,7 @@ For each step it writes ``flowsed/flow{time}.csv`` and ``flowsed/sed{time}.csv``
 (columns ``basin,lon,lat,val``; ``val`` in m³/yr). Basins with ``<= --min-cells``
 cells (default 10) are skipped. The per-basin maximum is a single vectorised
 ``lexsort`` (grouped arg-max), so a global 0.1° grid is processed in ~1 s per
-step **serially** — the old MPI fan-out is no longer needed. From a notebook:
+step **serially**, without MPI. From a notebook:
 :func:`~gospl.analyse.catchment.catchment_flux` (batch → CSVs) and
 :func:`~gospl.analyse.catchment.basin_outflow` (one file → two DataFrames).
 

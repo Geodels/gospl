@@ -164,9 +164,8 @@ class ReadYaml(object):
         Settings of a restarted run (from output ``rstep`` or a checkpoint):
         the output folder is kept. The forcing tables are NOT trimmed: the
         restart sets their event counters (`WriteMesh._replayCounters`,
-        `WriteMesh._restartForcing`). Until 2026-12 they were trimmed at the
-        restart time, which dropped the event active then when it was not the
-        last one.
+        `WriteMesh._restartForcing`). Trimming them at the restart time
+        would drop the event active then when it is not the last one.
         """
 
         if self.rStep > 0 or getattr(self, "_ckptDir", None) is not None:
@@ -3100,7 +3099,7 @@ class ReadYaml(object):
 
     def _extraIce(self, icefile, elaH, iceH, iceT):
         """
-        Legacy uniform glacier geometry: build the scalar time functions
+        Uniform glacier geometry: build the scalar time functions
         ``self.iceT`` / ``self.elaH`` / ``self.iceH`` from an ``evol`` CSV or
         from constant ``hterm`` / ``hela`` / ``hice``. The per-vertex /
         time-series map path is handled separately by ``_buildIceSeries`` +
@@ -3171,7 +3170,7 @@ class ReadYaml(object):
         Parse the optional ``groundwater:`` block (opt-in water table + generic
         duricrust). See ``docs/DESIGN_WATERTABLE_DURICRUST.md``. When the block is
         absent everything is inert (``gwOn = False``) and goSPL is byte-identical
-        to a run without it. Phase 0 = parse + flags + defaults only (no solve).
+        to a run without it. Parsing, flags and defaults only (no solve).
         """
 
         try:

@@ -7,8 +7,8 @@ Carbonate platforms and reefs
 This page gives the equations behind the carbonate options: the lithology
 list they rely on, benthic production (``carbonate:``), the open-water index,
 and the pelagic rain (``pelagic:``). The user keys and the set-up by
-resolution are in :ref:`the user guide <carbonates>`. Design notes and the
-history of the choices: ``docs/DESIGN_CARBONATES.md``.
+resolution are in :ref:`the user guide <carbonates>`. Design notes:
+``docs/DESIGN_CARBONATES.md``.
 
 .. contents:: On this page
    :local:
@@ -58,29 +58,24 @@ The shares are the composition of what arrived, inside its group:
   carbonate from a platform stays on its margin instead of being averaged with
   a delta's mud across the ocean. Coarse clastic sediment is carried as a
   column of its own, and a cell's mix is each column over the sum of all
-  columns, applied to the cell's deposit: the columns diffuse with the linear
-  operator of the converged diffusivity and the deposit with the non-linear
-  solve, so the columns are a composition, not volumes of the deposit. (Until
-  2026-12-10 coarse clastic was the deposit minus the lithology columns; where
-  the diffused columns exceeded the deposit, at the thick nodes of the 10 km
-  Earth mesh, it was zero and the coarse group was all carbonate sand. Earlier
-  marine stratigraphy of multi-lithology runs overstates the carbonate sand
-  there; the deposited volumes and the budgets per lithology were right.)
-  Since 2026-12-10 the columns are moved by the face fluxes of the marine
-  diffusion itself, each face carrying the composition of the cell it leaves
-  (implicit upwind, one drainage-order solve per column and sub-step), so they
-  add up to the deposit and follow it down the seafloor slope. Before, they
-  were diffused by their own thickness gradients: material sliding into a
-  trench left them behind, and the balance below gave the trench the surplus
-  carbonate mud (103 m of ``carb_mud``, 99.8 %, in one step of the Middle
-  America trench on the 10 km Earth mesh, where the river mud should be).
-  The depth-biased fine fraction then fixes
+  columns, applied to the cell's deposit, so the columns are a composition,
+  not volumes of the deposit. With the default Picard solver the columns are
+  moved by the face fluxes of the marine diffusion itself, each face carrying
+  the composition of the cell it leaves (implicit upwind, one drainage-order
+  solve per column and sub-step), so they add up to the deposit and follow it
+  down the seafloor slope. With the ``ts`` solver (or
+  ``GOSPL_MARINE_COLFLUX=0``) they are diffused by their own thickness
+  gradients with the linear operator of the converged diffusivity: material
+  sliding into a trench leaves them behind, and the balance below gives the
+  trench the surplus carbonate mud (103 m of ``carb_mud``, 99.8 %, in one
+  step of the Middle America trench on the 10 km Earth mesh, where the river
+  mud should be). The depth-biased fine fraction then fixes
   each cell's fine and coarse volumes, and the routed mix is balanced by
   iterative proportional fitting so that each cell keeps its group volume and
   each lithology deposits its share of the group input (what leaves through
   open edges carries the same mix).
 
-  *Known limitation (December 2026).* The fine volume of each cell follows
+  *Known limitation.* The fine volume of each cell follows
   the water depth over the whole domain (``_marineFineFraction``), not the
   fine sediment the cell receives. Shallow platforms therefore keep little of
   the carbonate mud they make, and the balancing places the rest wherever the
@@ -90,10 +85,10 @@ The shares are the composition of what arrived, inside its group:
   ``carb_mud`` (Hokitika 7 %, Middle America trench 34 %, Sepik 18 % in one
   step). The volumes per lithology are right; their places are not. Spreading
   the excess over the surrounding sea before the balancing (50 to 400 km)
-  was tried and changed these shares by a few percent at a third of the step
-  cost: there is little fine room near platforms to fill. The opt-in
-  ``strata: fine_fraction: carried`` (December 2026,
-  ``docs/DESIGN_MARINE_FINE_FRACTION.md``) gives each fine lithology
+  was tested: it changes these shares by a few percent at a third of the step
+  cost, as there is little fine room near platforms to fill. The opt-in
+  ``strata: fine_fraction: carried``
+  (``docs/DESIGN_MARINE_FINE_FRACTION.md``) gives each fine lithology
   :math:`l` its own room at each cell :math:`i`,
 
   .. math::
@@ -113,7 +108,7 @@ The shares are the composition of what arrived, inside its group:
   ``carb_mud`` share of the fine deposit falls from 34 to 1.7 % in the Middle
   America trench, 7 to 0.6 % at Hokitika and 18 to 1.4 % at Sepik (they
   received 5, 0.7 and 2 %), for 3.9 s a step instead of 0.4 s on 4 ranks. The
-  default (``depth``) is unchanged;
+  default is ``depth``;
 - *gravity currents*: each lithology rides its group's route;
 - *hillslope creep and channel supply*: the donors' eroded lithologies,
   weighted by their creep flux into the cell and their group volume.
@@ -139,7 +134,7 @@ where :math:`w` is the water depth, :math:`g_f` the maximum growth rate,
 slope, the clastic deposition rate of the previous step, the turbid plume of
 the river fine load, the open-water index and the sea-surface temperature.
 
-*Colonisation* (``colonisation``, 2026-12-13). A factory with a colonisation
+*Colonisation* (``colonisation``). A factory with a colonisation
 time :math:`\tau` is also multiplied by its colonised fraction
 :math:`1 - e^{-a/\tau}`, :math:`a` the time since the node was flooded (``lFill``
 at or below sea level), averaged over the step of length :math:`\Delta t`
@@ -162,12 +157,7 @@ colonised (:math:`a = \infty`). The age is part of the restart state.
 cells are identity rows with :math:`c = 0`), shared with the solute plume, and
 the response factor is read at :math:`c`. The plume keeps the volume of its
 source, :math:`\sum c A = \sum q A` (except what reaches the open edges of a
-flat mesh). Until 2026-12-10 the land held :math:`c = 0` as a boundary value,
-as in the clay decay: a source next to the coast (every river mouth) lost most
-of its volume to the land (98.6 % of the river mud of the 10 km Earth mesh,
-plume values 1e-9 to 1e-7 m/yr next to the largest mouths), so the response
-hardly acted near rivers; thresholds calibrated on earlier runs are too low
-for the corrected plume. Its source :math:`q` (m/yr) is either
+flat mesh). Its source :math:`q` (m/yr) is either
 
 - ``source: transport`` (default): the river mud carried through each marine
   cell by the clinoform routing of the previous step, per unit area and
@@ -215,7 +205,7 @@ deeper one drowns, and its depth eventually increases at the rate
 production is built in place (lithology ``reef``); the rest is split into
 carbonate sand (coarse-like, fraction :math:`\sigma_f`) and mud (fine-like)
 and added to the marine cascade of the same step, after the gravity supply is
-taken from the river load. With ``shed`` :math:`s` (2026-12), a share
+taken from the river load. With ``shed`` :math:`s`, a share
 :math:`s` of the loose volume (sand and mud alike) is added to the gravity
 supply instead: the sand to the coarse route, the mud to the fine one, each
 lithology as a column of its route (in the marine provenance class when
@@ -388,8 +378,7 @@ Link to the geochemistry
 *Coastal plume* (``solute`` response). With :math:`q_k` the river dissolved
 load of species :math:`k` delivered at the coastal exits per unit area, the
 plume is :math:`(I - L^2 \nabla^2)\, c_k = q_k` with no flux across the coast,
-as the turbid plume (land as identity rows, no boundary value; until
-2026-12-10 the land held :math:`c_k = 0` and absorbed most of the plume); the
+as the turbid plume (land as identity rows, no boundary value); the
 response factor is read at :math:`c_k`.
 
 *Supply-limited burial* (``carbonate_supply``). With :math:`R_k` the marine

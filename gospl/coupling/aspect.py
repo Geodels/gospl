@@ -40,10 +40,13 @@ Conventions:
   is its undeformed top instead, and only changes are exchanged: for a
   topography ASPECT's density structure does not support (today's relief
   without its crust and lithosphere), ASPECT's surface is then the change of
-  goSPL's, without the horizontal motion of goSPL's initial relief: that
-  relief is carried with the motion (`Model.setCarried`) and only the
-  motion of ASPECT's own surface is returned (until 2026-12-15 the motion of
-  the whole relief was returned, ``advect_relief=True``).
+  goSPL's, without the horizontal motion of what ASPECT's surface does not
+  hold: goSPL's surface minus ASPECT's (the initial relief, then the part of
+  the erosion and deposition the load correction does not pass on, and the
+  spin-up and replay corrections) is carried with the motion
+  (`Model.setCarried`) and only the motion of ASPECT's own surface is
+  returned (``advect_relief=True`` returns the motion of goSPL's whole
+  surface).
 - ``spinup`` (years of ASPECT time): until then goSPL is frozen and ASPECT's
   surface moves with ASPECT's own vertical velocity (a free surface), so that
   its dynamic topography settles before goSPL starts; goSPL's clock then
@@ -147,16 +150,19 @@ def configure(**options):
     :arg relative: ASPECT's initial surface is its undeformed top, not goSPL's
         elevation: only changes are exchanged (a topography ASPECT does not
         support isostatically, e.g. today's relief without its crust).
-        goSPL's relief at the start (the part of its elevation ASPECT does
-        not hold) is carried with the horizontal motion
+        goSPL's surface minus ASPECT's (its relief at the start, then what
+        goSPL changed and ASPECT did not receive: the part of the erosion and
+        deposition the load correction does not pass on, the spin-up and
+        replay corrections) is carried with the horizontal motion
         (`Model.setCarried`) and its advection is not returned: ASPECT's
         surface moves with its own vertical velocity, goSPL's erosion and
-        deposition, and the horizontal motion of its own (relative) surface
+        deposition (with the load correction), and the horizontal motion of
+        its own (relative) surface
     :arg advect_relief: ``relative=True`` only: also return the horizontal
-        motion of goSPL's whole relief, as the adapter did until 2026-12-15
-        (ASPECT then received the lateral shift of a relief it does not hold
-        as a surface load: 150 to 170 m rms on land over 1 Myr on the 10 km
-        Earth, more than the erosion). For comparison with runs made before
+        motion of goSPL's whole surface (ASPECT then receives the lateral
+        shift of a relief it does not hold as a surface load: 150 to 170 m
+        rms on land over 1 Myr on the 10 km Earth, more than the erosion).
+        For comparison with runs made without the carried field
     :arg spinup: ASPECT time (years) until which goSPL is frozen and ASPECT's
         surface moves with ASPECT's vertical velocity (a free surface), to
         let its dynamic topography settle; goSPL time = ASPECT time - spinup
@@ -795,16 +801,18 @@ def update_until(solution, aux):
     h0 = m.getField("elev")
     e0 = m.getField("erodep")
     t0 = m.tNow
-    # relative coupling: goSPL's relief that ASPECT's surface does not hold,
-    # carried with the horizontal motion; its advection is not returned
+    # relative coupling: goSPL's surface minus ASPECT's (the relief ASPECT's
+    # surface does not hold, then what goSPL changed and ASPECT did not
+    # receive), carried with the horizontal motion; its advection is not
+    # returned
     r0 = None
     if _cfg["relative"] and not _cfg["advect_relief"]:
         r0 = m.getCarried(_RELIEF)
         if r0 is None:
             if st.relief is None and st.reliefMissing and st.comm.Get_rank() == 0:
-                print("[gospl-aspect] the checkpoint holds no carried relief (written before "
-                      "2026-12-15): goSPL's elevation now is taken as the relief ASPECT does "
-                      "not hold", flush=True)
+                print("[gospl-aspect] the checkpoint holds no carried field (%s): goSPL's "
+                      "elevation now is taken as goSPL's surface minus ASPECT's" % _RELIEF_FILE,
+                      flush=True)
             r0 = h0 if st.relief is None else st.relief
             m.setCarried(_RELIEF, r0)
             st.relief = None
@@ -906,6 +914,13 @@ def update_until(solution, aux):
         vol_load = st.volume(corr[st.own])
     if _cfg["smoothing"]:
         dh = st.smooth(dh)
+    if r0 is not None:
+        # the carried field is goSPL's surface minus ASPECT's: it gains what
+        # goSPL changed and ASPECT did not receive (the part of the erosion
+        # and deposition the load correction does not pass on, the water
+        # term, the spin-up and replay corrections), so that only the
+        # horizontal motion of ASPECT's own surface is returned next time
+        m.setCarried(_RELIEF, r0 + (m.getField("elev") - h0) - dh)
     out = dh[st.own]
     ret = st.toAspect(out)
     st.history.append({"aspect_time": t_aspect, "spinup": free, "gospl_from": t0, "gospl_to": m.tNow,
@@ -1050,7 +1065,7 @@ def checkpoint_model_grid(info):
             json.dump({"spinup": _restartSpinup}, f)
     m = st.model
     # replay with load: the offset of ASPECT's surface; relative coupling:
-    # the carried relief. In input-mesh order (gathered on goSPL's first
+    # the carried field (goSPL's surface minus ASPECT's). In input-mesh order (gathered on goSPL's first
     # rank), so a restart may change the number of goSPL ranks
     for arr, fname in ((st.offset, _OFFSET_FILE), (m.getCarried(_RELIEF), _RELIEF_FILE)):
         if arr is None:

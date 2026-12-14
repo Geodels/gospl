@@ -593,10 +593,10 @@ class GWMesh(object):
         depression (``pitIDs > -1``) and more than ``FILL_LEVEL_TOL`` below
         its filled surface ``lFill``. A cell within that distance of the
         surface is AT it, not under water: the fill leaves 1-ulp noise
-        between ``lFill`` and the elevation, and the strict ``lFill > z``
-        flipped recharge, seepage and the subaerial mask at such cells with
-        the rank count (recharge at 12 nodes, head 44 m on
-        minimal_gw_combo at np=3; 2026-11-24). Same tolerance and sense as
+        between ``lFill`` and the elevation, and a strict ``lFill > z``
+        would flip recharge, seepage and the subaerial mask at such cells
+        with the rank count (recharge at 12 nodes, head 44 m on
+        minimal_gw_combo at np=3). Same tolerance and sense as
         ``flowplex._distributeDownstream``. Rank-local.
 
         :arg z: local elevation
@@ -733,7 +733,7 @@ class GWMesh(object):
           **dynamic current surface** class (the top stratigraphic layer,
           recomputed each step, so weatherability tracks exhumation/burial). Both
           need no new input beyond provenance.
-        - otherwise the scalar (the default; byte-identical to the old path).
+        - otherwise the scalar (the default).
 
         The lithology label for (b)/(c) is the ``lithology:`` map when given,
         else the provenance class (static ``source_class`` or dynamic
@@ -1051,14 +1051,13 @@ class GWMesh(object):
         ``gw_solutelu_``), used when hypre is not installed and as the fallback
         of a failed iterative solve (``_soluteKSPSolve``).
 
-        The upwind advection operator is a non-symmetric M-matrix. Before the
-        discharge floor (``SOLUTE_DISCHARGE_FLOOR``) its diagonal could be
-        empty or tiny at flat saturated or submerged nodes, and a Krylov +
-        block-Jacobi solve stalled there and broke the mass balance, so the
-        direct solve was the default. With the floor, fgmres + AMG converges
-        and keeps the budget (``test_geochem_conserves``); on a 190k-node margin
-        it was 3x faster than MUMPS at 4-8 ranks, scaled better and used less
-        memory (2026-11-25). Override with the ``gw_solute_`` options (for
+        The upwind advection operator is a non-symmetric M-matrix. Without the
+        discharge floor (``SOLUTE_DISCHARGE_FLOOR``) its diagonal can be
+        empty or tiny at flat saturated or submerged nodes, where a Krylov +
+        block-Jacobi solve stalls and breaks the mass balance. With the floor,
+        fgmres + AMG converges and keeps the budget
+        (``test_geochem_conserves``); on a 190k-node margin it is 3x faster
+        than MUMPS at 4-8 ranks, scales better and uses less memory. Override with the ``gw_solute_`` options (for
         example ``-gw_solute_ksp_type preonly -gw_solute_pc_type lu``).
         """
         ksp = petsc4py.PETSc.KSP().create(PCOMM)
@@ -1168,9 +1167,9 @@ class GWMesh(object):
         Solve one steady tracer transport ``M c = source`` with Dirichlet nodes
         ``dmask`` pinned to ``dval`` (``M`` = upwind advection of §``_soluteAdvecCoeffs``
         at the current head). The seepage set is pinned (``c`` leaves the aquifer
-        there — the export sink), which anchors the M-matrix. G1 machinery: the
-        physical dissolution source / fringe precipitation / baseflow export are
-        added in G2/G3. Collective (KSP); returns the local concentration array.
+        there: the export sink), which anchors the M-matrix. The physical
+        dissolution source, fringe precipitation and baseflow export are not
+        part of this solve (see ``_updateSolute``). Collective (KSP); returns the local concentration array.
         """
         z = self.hLocal.getArray()
         h = self.headL.getArray()
@@ -1441,10 +1440,10 @@ class GWMesh(object):
         m³/yr flux, no area weighting) as the source, on the routing matrix of
         the step's final water surface (``_soluteRouting``): a lake that
         spilled passes its solute on through its spill point, a closed or
-        partly filled lake keeps it. Until 2026-12-10 the solve used ``fMati``
-        (the drainage of the unfilled surface), where every depression is a
-        sink, so every lake kept its solute, spilling or not (70 % of the
-        dissolved load on a 10 km global mesh).
+        partly filled lake keeps it. On ``fMati`` (the drainage of the
+        unfilled surface) every depression would be a sink, so every lake
+        would keep its solute, spilling or not (70 % of the dissolved load on
+        a 10 km global mesh).
 
         - **conservative** (``river_decay = 0``): ``(I − Wᵀ) L = s``, a passive
           tracer; solute reaching a coast/outlet leaves the continent, solute

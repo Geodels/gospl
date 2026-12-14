@@ -75,13 +75,13 @@ erosion and deposition.
 
 .. note::
 
-    The plugin is written against ASPECT ``main`` of November 2026. It was
-    compiled and run on NCI Gadi in December 2026 with ASPECT 3.2.0-pre and
+    The plugin is written against ASPECT ``main`` of November 2026. It is
+    compiled and run on NCI Gadi with ASPECT 3.2.0-pre and
     deal.II 9.8.0: both examples, the 2-D rift and the 3-D spherical shell
     (:ref:`results <aspect_rift_gadi>`). The goSPL side is also tested without
     ASPECT (see *Testing without ASPECT*). A global coupled study (present-day
     Earth, ASPECT on 96 ranks with goSPL on 48 of them and a 10 km goSPL mesh,
-    5 kyr steps) has run on Gadi since December 2026 with the patch of
+    5 kyr steps) runs on Gadi with the patch of
     *Build*, step 1.
 
 Build
@@ -213,8 +213,8 @@ and the ASPECT parameter file selects the plugin:
        ASPECT gives each node the value of the nearest point, so
        neighbouring nodes share or skip points and the surface takes steps
        at its node spacing, which made ASPECT's Stokes solve slower at every
-       coupled step (200 to more than 1000 iterations against 80 in the
-       present-day test of December 2026). Checked through the mock ASPECT:
+       coupled step (200 to more than 1000 iterations against 80 in a
+       present-day test). Checked through the mock ASPECT:
        0.25 % from the full exchange on the sphere (800 nodes), round-off
        on the box
    * - ``time_offset``
@@ -225,9 +225,8 @@ and the ASPECT parameter file selects the plugin:
        *Relief that ASPECT does not support*
    * - ``advect_relief``
      - ``relative=True`` only: also return the horizontal motion of goSPL's
-       whole relief, as the adapter did until December 15, 2026 (default
-       ``False``); for comparison with runs made before. See *Relief that
-       ASPECT does not support*
+       whole relief (default ``False``). See *Relief that ASPECT does not
+       support*
    * - ``spinup``
      - ASPECT time (years, default 0) until which goSPL is frozen and
        ASPECT's surface moves with ASPECT's own vertical velocity (a free
@@ -316,7 +315,7 @@ does not hold that relief up (today's topography in a mantle model without
 the crust and the lithosphere that support it), ASPECT relaxes it at metres
 per year, goSPL takes that motion as uplift and subsidence, and the coupled
 surface soon swings out of control (a present-day global test reached
--25 / +26 km after two goSPL steps, December 2026). Either build the support
+-25 / +26 km after two goSPL steps). Either build the support
 into ASPECT (crustal thickness and density, a lithosphere from seafloor ages)
 or exchange only changes:
 
@@ -331,19 +330,24 @@ or exchange only changes:
   the real relief for its surface processes. ASPECT sees the load of the
   erosion and deposition and returns the motion it causes, but not the
   stresses of the relief itself.
-- The horizontal motion moves goSPL's relief, which ASPECT's surface does
-  not hold: goSPL carries its initial relief with the motion (the same
-  advection or plate interpolation as its elevation, `setCarried`) and
-  returns its change minus the change of that carried relief. ASPECT's
-  surface then moves with its own vertical velocity, the erosion and
-  deposition (and their load) and the horizontal motion of its own surface
-  only. Until December 15, 2026 the motion of the whole relief was returned
-  (``advect_relief=True`` keeps that): ASPECT received the lateral shift of
-  a relief it does not hold as a surface load, 150 to 170 m rms on land over
-  1 Myr on the 10 km Earth with plate velocities (400 m in Tibet), more than
-  the erosion (94 m). The carried relief is saved with the checkpoints
-  (``aspect_adapter_relief.npy``); a run restarted from an older
-  checkpoint takes goSPL's elevation at the restart as that relief.
+- The horizontal motion moves goSPL's whole surface, and ASPECT's surface
+  does not hold all of it: goSPL carries the difference, its surface minus
+  ASPECT's, with the motion (the same advection or plate interpolation as
+  its elevation, `setCarried`) and returns its change minus the change of
+  that carried field. The difference starts as the initial relief and gains,
+  at every exchange, what goSPL changed and ASPECT did not receive: the
+  part of the erosion and deposition the load correction does not pass on
+  (``1 - rho_e / rho_top`` of it, and the water term), and the spin-up and
+  replay corrections. ASPECT's surface then moves with its own vertical
+  velocity, the erosion and deposition (and their load) and the horizontal
+  motion of its own surface only. ``advect_relief=True`` also returns the
+  horizontal motion of goSPL's whole relief: ASPECT then receives the
+  lateral shift of a relief it does not hold as a surface load, 150 to
+  170 m rms on land over 1 Myr on the 10 km Earth with plate velocities
+  (400 m in Tibet), more than the erosion (94 m). The carried field is saved
+  with the checkpoints (``aspect_adapter_relief.npy``); a run restarted from
+  a checkpoint without it takes goSPL's elevation at the restart as that
+  field.
 - A flat surface is not in balance with the mantle below either: the dynamic
   topography grows on it over the relaxation time of the surface (about
   10 kyr per 10\ :sup:`21` Pa s over 1,000 km). goSPL would take that
@@ -409,7 +413,7 @@ One-way runs
 
 In a coupled run goSPL's loads move ASPECT's surface, and goSPL takes that
 motion as uplift: the response feeds back on erosion and deposition. To
-separate the response from the feedback (since 2026-12-09):
+separate the response from the feedback:
 
 - the **control** (goSPL's processes off, or any reference run) records the
   velocity ASPECT gives goSPL at every step, ``record="<folder>"``
@@ -500,8 +504,7 @@ the density, gravity and wavelength: about 10 kyr for 10\ :sup:`22` Pa s over
 sailor" instability). The plugin asks ASPECT to apply its free-surface
 stabilization on goSPL's boundary (Kaus et al., 2010), as the FastScape plugin
 does: ``set Free surface stabilization theta`` in ``subsection Mesh
-deformation`` (default 0.5). Until December 2026 it did not (inherited from the
-landlab plugin), and the first run of ``shell_3d`` on Gadi swung between
+deformation`` (default 0.5). Without it, ``shell_3d`` on Gadi swung between
 about +/-20 and +/-80 km. **ASPECT applies it only with the matrix-based Stokes
 solver**: its matrix-free geometric multigrid solver (the ``default solver``
 when the model supports it) stabilizes only the boundaries of ASPECT's own
@@ -529,7 +532,7 @@ in ``<ASPECT output>/gospl_checkpoints/<id>/``; when ASPECT restarts from it,
 goSPL continues from the same time (same goSPL input; the number of goSPL
 ranks may change).
 
-**Starting a coupled run from an ASPECT-alone spin-up** (since 2026-12-08). A
+**Starting a coupled run from an ASPECT-alone spin-up**. A
 checkpoint written by a run without goSPL (``top: free surface``, to let the
 dynamic topography settle) can start a coupled run: copy its ``restart/``
 folder into the output folder of the coupled run and resume it
@@ -540,9 +543,9 @@ restart time, as after a ``spinup`` of that length (or the configured
 ``spinup`` if it is later). ASPECT keeps the spin-up's deformed surface, so
 only changes are exchanged: ``configure(relative=True)`` is required. The
 coupled run's own checkpoints save that spin-up with goSPL's state
-(``aspect_adapter.json``), so later restarts keep goSPL's clock. This needs
-the plugin built from goSPL of 2026-12-08 or later; an older plugin stops
-with "no data seems to have been written".
+(``aspect_adapter.json``), so later restarts keep goSPL's clock. A plugin
+built from an older goSPL source stops with "no data seems to have been
+written": rebuild it from the current source.
 
 A resumed run reads ``End time`` from the parameter file it is given, not from
 the checkpoint: a coupled run started from a spin-up's parameter file stops at
@@ -582,8 +585,8 @@ Running on NCI Gadi
 
 .. warning::
 
-    These steps follow the builds and the coupled runs made on Gadi in
-    December 2026 (:ref:`results below <aspect_rift_gadi>`). Module versions
+    These steps follow the builds and the coupled runs made on Gadi
+    (:ref:`results below <aspect_rift_gadi>`). Module versions
     and paths may need adjusting (``module avail``).
 
 The one constraint that matters is **one PETSc per process**. goSPL's
@@ -774,10 +777,10 @@ goes in ``$HOME/coupling``; ``<project>`` is your NCI project code.
    $HOME/coupling/aspect/build/aspect-release rift_2d.prm``, a few ASPECT steps then
    stop it: goSPL prints its initialisation and ``gospl_rift/`` gets outputs.
 
-   If the run stops after ``importing 'gospl_surface' ...``, the plugin is
-   older than December 4, 2026 (it let goSPL initialise PETSc on all of
-   ASPECT's ranks, a call only goSPL's ranks make): update the goSPL source
-   and run ``make`` again in ``contrib/aspect``.
+   If the run stops after ``importing 'gospl_surface' ...``, the plugin was
+   built from an older goSPL source (one that let goSPL initialise PETSc on
+   all of ASPECT's ranks, a call only goSPL's ranks make): update the goSPL
+   source and run ``make`` again in ``contrib/aspect``.
 
 6. **Run** the global example as a job (edit the project code in the
    script):
@@ -803,8 +806,8 @@ goes in ``$HOME/coupling``; ``<project>`` is your NCI project code.
 The rift example on Gadi
 ^^^^^^^^^^^^^^^^^^^^^^^^
 
-The first coupled run, ``contrib/aspect/examples/rift_2d`` as it is in the
-repository (December 2026): ASPECT 3.2.0-pre (``fb0a70cde``) with deal.II
+A coupled run of ``contrib/aspect/examples/rift_2d`` as it is in the
+repository: ASPECT 3.2.0-pre (``fb0a70cde``) with deal.II
 9.8.0, Trilinos 16.2.2 and p4est 2.8.7, optimized build, on 4 ranks of a
 Gadi node, goSPL on the first of them. ASPECT's 200 x 100 km box extends at
 1 cm/yr for 1 Myr (50 steps of 20 kyr); goSPL runs its 5 kyr steps on a 200 x
@@ -845,8 +848,8 @@ the example folder:
 The spherical-shell example on Gadi
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-``contrib/aspect/examples/shell_3d`` as it is in the repository (December
-2026): whole-mantle convection in ASPECT's 3-D spherical shell (3,481 to
+``contrib/aspect/examples/shell_3d`` as it is in the repository:
+whole-mantle convection in ASPECT's 3-D spherical shell (3,481 to
 6,336 km, 49,152 cells, 1.67 million unknowns), driven by a 50 K, degree 3-4
 temperature anomaly, with goSPL on a global mesh (40,962 nodes, about 110 km)
 on its surface; ASPECT's strain rate is sent to goSPL and sets its

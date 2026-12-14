@@ -30,8 +30,8 @@ How it was measured
 - **Time**: the median wall time of a step over 21 steps of 1 kyr, the first
   step not counted. Set-up, input reading and output writing are not included,
   for either code: read the values as time per computed step.
-- **Codes and machine**: goSPL of November 2026 (with the one-pass cascades and
-  the drainage-order solver), default settings; fastscapelib-fortran 2.8.4
+- **Codes and machine**: goSPL (with the one-pass cascades and the
+  drainage-order solver), default settings; fastscapelib-fortran 2.8.4
   called directly with the options of each scenario, on one core (it is
   serial); goSPL on 4 MPI ranks. Apple M4 Max laptop. Repeated runs agree
   within 1 to 3 %.

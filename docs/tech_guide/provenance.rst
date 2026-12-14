@@ -79,8 +79,8 @@ mesh ``c``       yes        triangular cells (routing connectivity)
 goSPL output     yes        ``elev`` + ``erodep`` series (via ``GosplOutput``)
 ``area``         no         area per vertex; default 1 in the Python API, the
                             triangle-based area (:func:`~gospl.analyse.provenance.vertex_area`)
-                            in ``gospl-provenance`` when ``--cells`` is given
-                            (since December 2026), so volumes are in m3
+                            in ``gospl-provenance`` when ``--cells`` is given,
+                            so volumes are in m3
 ``basin_id``     no         sink-basin label per vertex (-1 = not a sink) —
                             needed **only** for the per-basin roll-up
 ``cu_weight``    no         copper fertility per class — for the Cu layer
@@ -337,10 +337,9 @@ How it works:
   - **Marine** — the per-class sediment delivered to the sea is routed through
     the clinoform cascade *and* carried by the face fluxes of the marine
     diffusion (``_distOcean`` + ``_carryColumns``; implicit upwind, each face
-    takes the composition of the cell it leaves; before 2026-12-10 the classes
-    were diffused separately with ``_diffuseProvTracers``, which left them
-    behind where the seafloor slope moved the deposit, and which the ``ts``
-    marine solver still uses), so each offshore cell carries the
+    takes the composition of the cell it leaves; the ``ts`` marine solver
+    diffuses the classes separately with ``_diffuseProvTracers``, which leaves
+    them behind where the seafloor slope moves the deposit), so each offshore cell carries the
     source that actually drained to it rather than an ocean-wide average
     (``_marineProvFraction``).
   - **Continental pit / lake** — each depression keeps its cascade-retained mix,
@@ -360,7 +359,7 @@ How it works:
   routed in the sea and the pelagic carbonate and hemipelagic clay (settled or
   resuspended) are recorded in it. It has no source region, so it is deposited
   but never eroded from bedrock, and the user classes keep their eroded /
-  deposited balance (before, the carbonate took the composition of the river
+  deposited balance (the carbonate does not take the composition of the river
   load or of the bedrock under it). ``stratP`` then has ``classes + 1``
   columns.
 - **Advection, compaction & I/O** — ``stratP`` is advected with the pile under

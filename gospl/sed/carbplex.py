@@ -207,7 +207,7 @@ class CarbMesh(object):
 
         With ``wall`` the coast is a no-flux boundary: the faces between a sea
         cell and a land cell are removed from the sea row (their coefficient
-        taken off the diagonal), so the land rows, still identity, no longer
+        taken off the diagonal), so the land rows, still identity, do not
         set the sea value. The plume then keeps the whole volume of its
         source, ``sum(c A) = sum(q A)`` (the open edges of a flat mesh stay
         absorbing). Without it the land acts as ``c = 0`` next to the river
@@ -253,9 +253,8 @@ class CarbMesh(object):
     def _carbPlumeSolve(self, q, L):
         """Solve ``(I - L^2 lap) c = q`` with land as identity rows and no
         flux across the coast (``_screenedOp`` with ``wall``: the plume keeps
-        the whole volume of its source; until 2026-12-10 the land held
-        ``c = 0`` and absorbed 98.6 % of the river mud of the 10 km Earth
-        mesh); operator cached until the coast moves, cached solver
+        the whole volume of its source; land at ``c = 0`` would absorb
+        98.6 % of the river mud of the 10 km Earth mesh); operator cached until the coast moves, cached solver
         ``_ksp_plume``. Returns the local ``max(c, 0)``. Shared by the
         ``solute`` and ``turbidity`` plumes. Collective. Scratch: ``tmp``,
         ``tmpL``, ``tmp1``."""

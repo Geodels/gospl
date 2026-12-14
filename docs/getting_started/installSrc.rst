@@ -132,7 +132,7 @@ collective HDF5 I/O, so no parallel HDF5 build is needed.
 
 .. note::
 
-   ``meshio`` and ``pyproj`` are **no longer required** by goSPL. The flexure
+   ``meshio`` and ``pyproj`` are **not required** by goSPL. The flexure
    module uses a ``pyshtools``-based spherical-harmonic implementation; if your
    environment still lists ``isoFlex``, it can be removed.
 

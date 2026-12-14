@@ -172,21 +172,29 @@ its own value and ASPECT's finite elements interpolate between them.
   (goSPL bitwise unchanged; equal densities return the same change; the
   rotation's motion of `erodep` is not a load), `test_moved_erodep`
   (upwind, iioe2, interp).
-- Relief carried with the motion (2026-12-15, `relative=True`): ASPECT's
-  relative surface does not hold goSPL's initial relief, but `dh` included
-  its horizontal motion, which ASPECT then took as a surface load (found by
-  the rebound test of the GMD examples, where it was the whole misfit; on
-  the 10 km Earth with plate velocities 150 to 170 m rms on land over 1 Myr,
-  more than the erosion, and 48 m rms between a coupled run and its
+- Surface difference carried with the motion (2026-12-15, `relative=True`):
+  ASPECT's relative surface does not hold goSPL's initial relief, but `dh`
+  included its horizontal motion, which ASPECT then took as a surface load
+  (on the 10 km Earth with plate velocities 150 to 170 m rms on land over
+  1 Myr, more than the erosion, and 48 m rms between a coupled run and its
   processes-off control). The adapter registers goSPL's elevation at the
   first step as a carried field (`Tectonics.setCarried`: advected with the
   same operator and edge reset as the elevation in `_varAdvector`, or
   interpolated with the same weights in `_advectPlates`) and returns `dh`
-  minus the change of that field; it is saved with the checkpoints
-  (`aspect_adapter_relief.npy`). `advect_relief=True` keeps the earlier
-  behaviour. Guards: `test_relative_relief_not_advected` (upwind and interp:
-  a rigid rotation without erosion leaves ASPECT's surface at zero; red
-  without the fix), `test_relative_relief_restart`.
+  minus the change of that field. After each exchange the field becomes
+  `D + (h1 - h0) - returned` (second fix, the same day): it is goSPL's
+  surface minus ASPECT's, so it also holds the part of the erosion and
+  deposition the load correction holds back (`1 - rho_e / rho_top`), the
+  water term, and the spin-up and replay corrections, whose horizontal
+  motion the first version still returned (the drift of goSPL minus ASPECT
+  from 0.194 to 0.136 of the erosion over 500 kyr in the GMD rebound
+  example). It is saved with the checkpoints (`aspect_adapter_relief.npy`).
+  `advect_relief=True` keeps the earlier behaviour. Guards:
+  `test_relative_relief_not_advected` (upwind and interp: a rigid rotation
+  without erosion leaves ASPECT's surface at zero; red without the fix),
+  `test_relative_offset_carried` (erosion and load correction: ASPECT's
+  surface = goSPL's elevation minus the carried field after every exchange;
+  red with the first version), `test_relative_relief_restart`.
 - Checks: goSPL flexure must be off (ASPECT carries the load; on both it is
   counted twice); the goSPL mesh must cover ASPECT's surface (box) or be
   global (shell); horizontal motion needs `advect` in the goSPL input

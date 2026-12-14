@@ -1,11 +1,8 @@
 """
 goSPL — parallel landscape-evolution model.
 
-Single PETSc initialization site. Until 2026-06 every submodule called
-``petsc4py.init(sys.argv)`` at module import time (15 files); that pattern
-was harmless (the call is idempotent) but obscured where PETSc state was
-actually being created. The audit (REFACTOR_AUDIT.md §1.2) flagged this
-as worth consolidating; AGENTS.md > MPI contract notes the same.
+Single PETSc initialization site: no submodule calls ``petsc4py.init``,
+so PETSc state is created in one known place (AGENTS.md > MPI contract).
 
 Because Python runs ``gospl/__init__.py`` before any submodule of the
 ``gospl`` package, this single call guarantees PETSc is initialised

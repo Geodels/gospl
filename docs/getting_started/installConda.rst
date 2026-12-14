@@ -185,7 +185,7 @@ The current ``environment.yml`` for the goSPL runtime environment is:
 
     ``pyshtools`` is required: the flexural-isostasy module uses a
     ``pyshtools``-based spherical-harmonic implementation. ``meshio`` and
-    ``pyproj`` are **no longer** required dependencies and can be removed from
+    ``pyproj`` are **not** required dependencies and can be removed from
     any existing environment file.
 
 .. note::

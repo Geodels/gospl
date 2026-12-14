@@ -225,8 +225,8 @@ class SEAMesh(object):
         """
         Eps-filled surface of ``z`` above ``sl``, computed in parallel: the
         same result, bit for bit, as gathering ``z`` on rank 0 and running the
-        serial ``epsfill`` (the default until 2026-11-29; ``GOSPL_MARINE_FILL=
-        serial`` selects it again).
+        serial ``epsfill`` (``GOSPL_MARINE_FILL=serial`` selects that
+        serial path).
 
         ``epsfill`` keeps the cells below ``sl`` and gives every other cell
         ``max(z, nearest(lowest neighbour fill))``, ``nearest`` being the next
@@ -448,9 +448,9 @@ class SEAMesh(object):
 
         A node that was not a peak cannot become one; one that was already a
         peak (a seamount, or a node whose neighbours were eroded) keeps its
-        height above them but no longer grows: until 2026-12-06 existing
-        peaks were left out and took every deposit (a node next to Guam grew
-        57 m above its neighbours in 200 kyr on the 10 km Earth mesh).
+        height above them but does not grow. Left out of the cap, existing
+        peaks would take every deposit (a node next to Guam grows 57 m above
+        its neighbours in 200 kyr on the 10 km Earth mesh).
 
         A deposit that reaches a closed seafloor pit (a terminal sink of the
         marine or gravity network keeps all it receives) then fills the pit
@@ -1378,7 +1378,7 @@ class SEAMesh(object):
         composition unchanged). This yields a spatially-resolved per-node
         deposited composition ``self._marDepProv`` (shape ``(lpoints, provNb)``,
         ``Σ_c == vdep`` exactly) — the source that actually drained to each
-        offshore cell — instead of the old domain-wide average. This is the
+        offshore cell, not a domain-wide average. This is the
         marine analogue of the continental ``_moveDownstream`` lockstep.
 
         :arg sedflux: incoming marine sediment volumes
@@ -2108,9 +2108,9 @@ class SEAMesh(object):
         so the deposited fine volume is exactly ``ff_mar * Σ mvol``.
 
         The plain ``clip(ff_mar * w, 0, 1)`` conserves only while no node needs
-        a fraction above 1: deep deposits (large ``w``) were clipped and the
-        clipped fine was lost (0.97% of the fine budget on `minimal_dual` once
-        the marine eps-fill routed sediment into deep water; fixed 2026-11-12).
+        a fraction above 1: deep deposits (large ``w``) are clipped and the
+        clipped fine is lost (0.97% of the fine budget on `minimal_dual`, where
+        the marine eps-fill routes sediment into deep water).
         ``Σ mvol * clip(s * w, 0, 1)`` is monotone in ``s``, so ``s`` is found by
         bisection. If even ``clip = 1`` wherever ``w > 0`` cannot absorb the
         fine, the remainder goes uniformly to the ``w == 0`` deposits.
@@ -2175,7 +2175,7 @@ class SEAMesh(object):
         lateral diffusion from neighbours after the routing pass, so it has
         deposit thickness but no routed composition (``Σ_c _marDepProv == 0``
         there). Those few nodes get the domain-wide basin-delivered mix
-        ``Σ(provFrac·sedFlux)/Σ sedFlux`` — the old uniform value — which keeps
+        ``Σ(provFrac·sedFlux)/Σ sedFlux`` (a uniform value), which keeps
         them sensible and conserving without affecting the spatially-resolved
         bulk.
 
@@ -2226,9 +2226,10 @@ class SEAMesh(object):
         """
         River sediment volume (m3) entering the sea over the step: the load
         (``vSedLocal``) on the sea cells (``sinkIDs``), which are terminal in
-        the routing. With ``domain: reuseflow`` the river load was routed
+        the routing. With ``domain: reuseflow`` the river load is routed
         before the incision, so a cell eroded below sea level since then still
-        passed its load on to the next sea cell, where it is counted again:
+        passes its load on to the next sea cell, where it would be counted
+        again:
         that part of the load (``_loadInit``, before the depressions' spill-
         over, which is routed on the eroded surface) is removed from the
         passing cells. Rank-local.

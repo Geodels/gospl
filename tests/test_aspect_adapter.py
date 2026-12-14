@@ -59,10 +59,11 @@ def rates_sphere(p, t):
     return (np.cross(W, p) + VR * n) / Y
 
 
-def gather_fields(m, comm):
+def gather_fields(m, comm, arr=None):
     own = m.getOwnedNodes()
     ids = m.getLocalIDs()[own]
-    parts = comm.gather((ids, m.getField("elev")[own]), root=0)
+    arr = m.getField("elev") if arr is None else arr
+    parts = comm.gather((ids, arr[own]), root=0)
     if comm.Get_rank() != 0:
         return None, None
     order = np.concatenate([p[0] for p in parts])
@@ -103,6 +104,8 @@ if mode == "coupled":
         import gospl
         m = A.get_model()
         z, order = gather_fields(m, gospl.COMM)
+        car = m.getCarried(A._RELIEF)
+        car = gather_fields(m, gospl.COMM, car)[0] if car is not None else None
         hist = A._st.history
         npts = gospl.COMM.allreduce(len(A._st.points))
         if case == "sphere" and not A._st.coarse:
@@ -126,6 +129,8 @@ if mode == "coupled":
                        disp=res["displacement"], initial=res["initial"], near=res["near"],
                        z_steps=np.array(snaps),
                        disp_steps=np.array([h["displacement"] for h in res["history"]]))
+            if car is not None:
+                out["car"] = car
             if case == "sphere" and not A._st.coarse:
                 out["herr"] = max(e[0] for e in errs)
                 out["uerr"] = max(e[1] for e in errs)
@@ -463,6 +468,27 @@ def test_relative_relief_not_advected(tmp_path, scheme):
     assert np.abs(new["disp"]).max() < 1e-9 * np.abs(dz).max()
     assert np.abs(np.asarray(new["volrel"])).max() > 0.0
     assert np.all(np.asarray(old["volrel"]) == 0.0)
+
+
+def test_relative_offset_carried(tmp_path):
+    """``relative=True`` with erosion and the load correction: the carried
+    field is goSPL's surface minus ASPECT's, so ASPECT's surface equals
+    goSPL's elevation minus that field after every exchange, and only the
+    horizontal motion of ASPECT's own surface is returned. Until the second
+    fix of 2026-12-15 only the initial relief was carried: the part of the
+    erosion the load correction does not pass on (1 - rho_e / rho_top) was
+    still moved sideways into ASPECT (the drift of the GMD rebound example)."""
+    _sphere(tmp_path)
+    s = _script(tmp_path, "gospl_surface", input="sph.yml", outer_radius=6371.0e3,
+                relative=True, load=dict(top_density=3300.0, porosity=0.0, water=False))
+    c = _child(tmp_path, 1, dict(case="sphere", mode="coupled", script=s, n_ranks=1,
+                                 w=1.0e-7, times=TIMES, out="c.npz"))
+    ids = c["order"][c["near"]]
+    s_gospl = (c["z"] - c["car"])[ids]
+    ed = c["z"] - c["z_steps"][0]
+    assert np.abs(c["disp"]).max() > 1.0
+    assert np.abs(c["car"] - c["z_steps"][0]).max() > 1.0     # the field moved
+    np.testing.assert_allclose(c["disp"], s_gospl, rtol=0.0, atol=1.0e-9 * np.abs(ed).max())
 
 
 def test_relative_relief_restart(tmp_path):

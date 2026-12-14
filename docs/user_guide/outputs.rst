@@ -151,9 +151,7 @@ per species, ``dissolved_<name>`` / ``precipitated_<name>`` / ``oceanflux_<name>
 delivered to the coast, m³/yr) and ``marine_<name>`` (the cumulative marine
 reservoir). This is where the ocean solute flux (``gwOceanFlux``) is reported. A run
 restarted from an output (``rstep``) first removes the rows from its restart
-time on, so the file is that of a run that did not stop (since 2026-12-13;
-before, the restarted rows followed those of the run it restarted from, and the
-times went back).
+time on, so the file is that of a run that did not stop.
 
 The per-layer diagenetic induration is additionally archived in the
 stratigraphy (``stratDuri``) and exposed as a per-layer ``induration`` field by
@@ -268,7 +266,7 @@ carried over below the deposit floor). The fields a restart reads (``elev``,
 ``iceH``, ``flexIso``, ``gravDep``, ``soilH``, ``wtable``, ``duricrust``,
 ``coastEro``, ``karstDiss``) are stored in double precision.
 
-Since December 2026 a ``restart`` group in each HDF5 file holds the state the
+A ``restart`` group in each HDF5 file holds the state the
 models carry from one step to the next that the fields above do not hold
 exactly (double precision, integer types kept): the composition of the last
 routed sediment, which the next step's transport-limited river deposit
@@ -294,9 +292,9 @@ type), ``gwCrustProv`` and ``gwCrustSource`` (with provenance), the budgets
 ``riverSoluteTrapped``.
 The group also records ``locIDs`` (the input-mesh index of each row of the
 file) and ``owned`` (1 for the rows the processor owns), with which a restart
-reads the files on another number of processors. Outputs written before have
-no such group: a restart from them rebuilds that state from the viewing
-fields, approximately, and needs the number of processors that wrote them. The same files, without the XMF
+reads the files on another number of processors. A restart from outputs
+without this group rebuilds that state from the viewing fields,
+approximately, and needs the number of processors that wrote them. The same files, without the XMF
 entries, make a **checkpoint** (:ref:`running_restart`).
 
 Stratigraphy
