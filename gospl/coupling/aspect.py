@@ -40,7 +40,10 @@ Conventions:
   is its undeformed top instead, and only changes are exchanged: for a
   topography ASPECT's density structure does not support (today's relief
   without its crust and lithosphere), ASPECT's surface is then the change of
-  goSPL's.
+  goSPL's, without the horizontal motion of goSPL's initial relief: that
+  relief is carried with the motion (`Model.setCarried`) and only the
+  motion of ASPECT's own surface is returned (until 2026-12-15 the motion of
+  the whole relief was returned, ``advect_relief=True``).
 - ``spinup`` (years of ASPECT time): until then goSPL is frozen and ASPECT's
   surface moves with ASPECT's own vertical velocity (a free surface), so that
   its dynamic topography settles before goSPL starts; goSPL's clock then
@@ -110,7 +113,8 @@ __all__ = ["configure", "initialize", "set_mesh_information", "get_grid_x",
 _DEFAULTS = dict(input=None, datum=0.0, xy_offset=(0.0, 0.0), outer_radius=None,
                  smoothing=None, exchange=None, time_offset=0.0, profile_axis="x",
                  profile_spacing=None, verbose=False, fields_hook=None, relative=False,
-                 spinup=0.0, load=None, record=None, replay=None, load_factor=1.0)
+                 spinup=0.0, load=None, record=None, replay=None, load_factor=1.0,
+                 advect_relief=False)
 _LOAD = dict(top_density=None, grain_density=2650.0, porosity=0.4, eroded_density=2650.0,
              water_density=1030.0, water=True)
 _cfg = dict(_DEFAULTS)
@@ -142,7 +146,17 @@ def configure(**options):
     :arg time_offset: goSPL time minus ASPECT time (years), after the spin-up
     :arg relative: ASPECT's initial surface is its undeformed top, not goSPL's
         elevation: only changes are exchanged (a topography ASPECT does not
-        support isostatically, e.g. today's relief without its crust)
+        support isostatically, e.g. today's relief without its crust).
+        goSPL's relief at the start (the part of its elevation ASPECT does
+        not hold) is carried with the horizontal motion
+        (`Model.setCarried`) and its advection is not returned: ASPECT's
+        surface moves with its own vertical velocity, goSPL's erosion and
+        deposition, and the horizontal motion of its own (relative) surface
+    :arg advect_relief: ``relative=True`` only: also return the horizontal
+        motion of goSPL's whole relief, as the adapter did until 2026-12-15
+        (ASPECT then received the lateral shift of a relief it does not hold
+        as a surface load: 150 to 170 m rms on land over 1 Myr on the 10 km
+        Earth, more than the erosion). For comparison with runs made before
     :arg spinup: ASPECT time (years) until which goSPL is frozen and ASPECT's
         surface moves with ASPECT's vertical velocity (a free surface), to
         let its dynamic topography settle; goSPL time = ASPECT time - spinup
@@ -156,8 +170,8 @@ def configure(**options):
         and the change of the sea's depth over each node (``w``, from the
         deposits, the erosion, ASPECT's own vertical motion and the sea
         level) adds ``water_density * w / rho_top``; the part of the change
-        that is ASPECT's own motion (uplift, horizontal motion of the relief)
-        is returned unchanged, and goSPL keeps its own elevation. Keys:
+        that is ASPECT's own motion (uplift, horizontal motion of ASPECT's
+        surface) is returned unchanged, and goSPL keeps its own elevation. Keys:
         ``top_density`` (required, kg/m3: the density of ASPECT's top
         material, a number or ``f(model, fields)`` returning it on goSPL's
         local nodes from ASPECT's fields, as ``fields_hook`` receives them),
@@ -250,6 +264,11 @@ class _State(object):
         # nodes), the vertical motion goSPL did not take
         self.offset = None
         self._replayChecked = False
+        # relative coupling: the relief ASPECT's surface does not hold, read
+        # from a checkpoint (registered with `Model.setCarried` at the first
+        # step), and whether the checkpoint had none
+        self.relief = None
+        self.reliefMissing = False
 
     def setup(self, dim):
         if self.dim == dim:
@@ -776,6 +795,20 @@ def update_until(solution, aux):
     h0 = m.getField("elev")
     e0 = m.getField("erodep")
     t0 = m.tNow
+    # relative coupling: goSPL's relief that ASPECT's surface does not hold,
+    # carried with the horizontal motion; its advection is not returned
+    r0 = None
+    if _cfg["relative"] and not _cfg["advect_relief"]:
+        r0 = m.getCarried(_RELIEF)
+        if r0 is None:
+            if st.relief is None and st.reliefMissing and st.comm.Get_rank() == 0:
+                print("[gospl-aspect] the checkpoint holds no carried relief (written before "
+                      "2026-12-15): goSPL's elevation now is taken as the relief ASPECT does "
+                      "not hold", flush=True)
+            r0 = h0 if st.relief is None else st.relief
+            m.setCarried(_RELIEF, r0)
+            st.relief = None
+            r0 = m.getCarried(_RELIEF)
     sl0 = float(m.sealevel)
     ld = _cfg["load"]
     lf = float(_cfg["load_factor"])
@@ -815,6 +848,10 @@ def update_until(solution, aux):
         m.flushTectonics()
     phase("change returned to ASPECT")
     dh = m.getField("elev") - h0
+    rel = None
+    if r0 is not None:
+        rel = m.getCarried(_RELIEF) - r0
+        dh = dh - rel
     if free > 0.0:
         dh = dh + up * free
     delta = None
@@ -834,6 +871,7 @@ def update_until(solution, aux):
     vol_up = 0.0 if up is None else st.volume((up * (m.tNow - t0 + free))[st.own])
     vol_sed = st.volume((m.getField("erodep") - e0)[st.own])
     vol_rest = vol - vol_up - vol_sed
+    vol_relief = 0.0 if rel is None else st.volume(rel[st.own])
     vol_load = 0.0
     if ld is not None and nstep >= 1:
         phase("load densities")
@@ -873,6 +911,7 @@ def update_until(solution, aux):
     st.history.append({"aspect_time": t_aspect, "spinup": free, "gospl_from": t0, "gospl_to": m.tNow,
                        "steps": max(nstep, 0), "volume": vol, "volume_uplift": vol_up,
                        "volume_sediment": vol_sed, "volume_advection": vol_rest,
+                       "volume_relief": vol_relief,
                        "volume_load": vol_load,
                        "volume_offset": 0.0 if delta is None else st.volume(delta[st.own]),
                        "volume_returned": (st.volumeReturned(ret) if st.coarse
@@ -927,6 +966,8 @@ def _loadCorrection(m, ld, rho_top, h0, e0, sl0, factor=1.0, off0=None, off1=Non
 
 
 _OFFSET_FILE = "aspect_adapter_offset.npy"
+_RELIEF_FILE = "aspect_adapter_relief.npy"
+_RELIEF = "aspect_relief"
 
 
 def _recordVelocity(st, solution, n, t_s, dt_s):
@@ -1007,17 +1048,19 @@ def checkpoint_model_grid(info):
     if st.comm.Get_rank() == 0:
         with open(os.path.join(path, _ADAPTER_STATE), "w") as f:
             json.dump({"spinup": _restartSpinup}, f)
-    if st.offset is not None:
-        # replay with load: the offset of ASPECT's surface, in input-mesh
-        # order (gathered on goSPL's first rank), so a restart may change the
-        # number of goSPL ranks
-        m = st.model
-        parts = st.comm.gather((m.getLocalIDs()[st.own], st.offset[st.own]), root=0)
+    m = st.model
+    # replay with load: the offset of ASPECT's surface; relative coupling:
+    # the carried relief. In input-mesh order (gathered on goSPL's first
+    # rank), so a restart may change the number of goSPL ranks
+    for arr, fname in ((st.offset, _OFFSET_FILE), (m.getCarried(_RELIEF), _RELIEF_FILE)):
+        if arr is None:
+            continue
+        parts = st.comm.gather((m.getLocalIDs()[st.own], arr[st.own]), root=0)
         if st.comm.Get_rank() == 0:
             full = np.zeros(m.mpoints)
             for i, v in parts:
                 full[i] = v
-            np.save(os.path.join(path, _OFFSET_FILE), full)
+            np.save(os.path.join(path, fname), full)
             del full
     st.comm.Barrier()
 
@@ -1041,6 +1084,12 @@ def load_model_grid(info):
         # each rank reads its own rows (memory-mapped)
         st.offset = np.array(np.load(off, mmap_mode="r")[st.model.getLocalIDs()],
                              dtype=np.float64)
+    rf = os.path.join(path, _RELIEF_FILE)
+    if os.path.exists(rf):
+        st.relief = np.array(np.load(rf, mmap_mode="r")[st.model.getLocalIDs()],
+                             dtype=np.float64)
+    else:
+        st.reliefMissing = True
     state = os.path.join(path, _ADAPTER_STATE)
     if os.path.exists(state):
         with open(state) as f:

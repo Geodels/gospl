@@ -22,6 +22,8 @@ Class Tectonics
       ~Tectonics.setTectonics
       ~Tectonics.flushTectonics
       ~Tectonics.movedErodep
+      ~Tectonics.setCarried
+      ~Tectonics.getCarried
 
    .. rubric:: Private Methods
 
@@ -50,6 +52,7 @@ Class Tectonics
       ~Tectonics._iioe2Halo
       ~Tectonics._iioe2MassNeutral
       ~Tectonics._advectField
+      ~Tectonics._advectCarried
       ~Tectonics._resetEdges
 
 Public functions
@@ -60,6 +63,8 @@ Public functions
 .. automethod:: mesher.tectonics.Tectonics.setTectonics
 .. automethod:: mesher.tectonics.Tectonics.flushTectonics
 .. automethod:: mesher.tectonics.Tectonics.movedErodep
+.. automethod:: mesher.tectonics.Tectonics.setCarried
+.. automethod:: mesher.tectonics.Tectonics.getCarried
 
 
 Private functions
@@ -88,4 +93,5 @@ Private functions
 .. automethod:: mesher.tectonics.Tectonics._iioe2Halo
 .. automethod:: mesher.tectonics.Tectonics._iioe2MassNeutral
 .. automethod:: mesher.tectonics.Tectonics._advectField
+.. automethod:: mesher.tectonics.Tectonics._advectCarried
 .. automethod:: mesher.tectonics.Tectonics._resetEdges

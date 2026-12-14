@@ -122,6 +122,7 @@ if mode == "coupled":
                                  for h in hist],
                        volload=[h["volume_load"] for h in hist],
                        voloff=[h.get("volume_offset", 0.0) for h in hist],
+                       volrel=[h.get("volume_relief", 0.0) for h in hist],
                        disp=res["displacement"], initial=res["initial"], near=res["near"],
                        z_steps=np.array(snaps),
                        disp_steps=np.array([h["displacement"] for h in res["history"]]))
@@ -431,6 +432,56 @@ def test_relative_coupling_spinup(tmp_path):
     # after the spin-up ASPECT's surface follows goSPL's change
     dz = c["z"] - c["z_steps"][0]
     assert np.abs(dz).max() > 1.0
+
+
+@pytest.mark.parametrize("scheme", ["upwind", "interp"])
+def test_relative_relief_not_advected(tmp_path, scheme):
+    """``relative=True``: ASPECT's surface does not hold goSPL's initial
+    relief, so the horizontal motion of that relief is not returned (it is
+    carried with `Model.setCarried`). A rigid rotation of the sphere without
+    erosion or uplift leaves ASPECT's surface at zero (both advection paths:
+    the Eulerian scheme and the plate interpolation), while goSPL's relief
+    moves; ``advect_relief=True`` returns goSPL's whole change, as before
+    2026-12-15. goSPL's own run is the same either way."""
+    _sphere(tmp_path)
+    yml = tmp_path / "sph.yml"
+    yml.write_text(yml.read_text().replace("    K: 1.e-6", "    K: 0.")
+                   .replace("'upwind'", "'%s'" % scheme))
+    base = dict(input="sph.yml", outer_radius=6371.0e3, relative=True)
+    runs = {}
+    for tag, opts in (("new", base), ("old", dict(base, advect_relief=True))):
+        runs[tag] = _child(tmp_path, 1, dict(case="sphere", mode="coupled", times=TIMES,
+                                             n_ranks=1, w=1.0e-7, vr=0.0, out=tag + ".npz",
+                                             script=_script(tmp_path, "gs_" + tag, **opts)))
+    new, old = runs["new"], runs["old"]
+    np.testing.assert_array_equal(new["z"], old["z"])
+    dz = new["z"] - new["z_steps"][0]
+    assert np.abs(dz).max() > 1.0                   # goSPL's relief moved
+    ids = old["order"][old["near"]]
+    np.testing.assert_allclose(old["disp"], dz[ids], rtol=0, atol=1e-9 * np.abs(dz).max())
+    assert np.abs(old["disp"]).max() > 1.0
+    assert np.abs(new["disp"]).max() < 1e-9 * np.abs(dz).max()
+    assert np.abs(np.asarray(new["volrel"])).max() > 0.0
+    assert np.all(np.asarray(old["volrel"]) == 0.0)
+
+
+def test_relative_relief_restart(tmp_path):
+    """The carried relief of the relative coupling is saved with the
+    checkpoints (``aspect_adapter_relief.npy``): a run restarted after
+    ASPECT's step 2 ends as the run that did not stop (rotation, uplift and
+    erosion)."""
+    _sphere(tmp_path)
+    s = _script(tmp_path, "gospl_surface", input="sph.yml", outer_radius=6371.0e3,
+                relative=True)
+    cfg = dict(case="sphere", mode="coupled", script=s, n_ranks=1, w=1.0e-7)
+    full = _child(tmp_path, 1, dict(cfg, times=TIMES, out="full.npz"))
+    _child(tmp_path, 1, dict(cfg, times=TIMES[:3], checkpoint_at=2, out="part.npz"))
+    assert (tmp_path / "gospl_checkpoints" / "2" / "aspect_adapter_relief.npy").exists()
+    rest = _child(tmp_path, 1, dict(cfg, times=TIMES, resume=2, out="rest.npz"))
+    scale = max(np.abs(full["z"]).max(), 1.0)
+    np.testing.assert_allclose(rest["z"], full["z"], rtol=0.0, atol=1.0e-9 * scale)
+    dscale = max(np.abs(full["disp"]).max(), 1.0)
+    np.testing.assert_allclose(rest["disp"], full["disp"], rtol=0.0, atol=1.0e-9 * dscale)
 
 
 def test_load_correction_analytic():

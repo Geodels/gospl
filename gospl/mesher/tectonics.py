@@ -46,6 +46,11 @@ class Tectonics(object):
         # change of cumED made by horizontal motion since the last
         # `movedErodep` call (None until a driver asks for it)
         self._edMoved = None
+        # fields that move with the surface (advection scheme or plate
+        # interpolation) without any other change: `setCarried`/`getCarried`
+        # (coupling); local arrays by name, same names on every rank
+        self._carried = {}
+        self._carryG = None
         self.paleoZ = None
         self.plateStep = False
         # `interp_remap` schedule (None when off): remap interval (yr), end of
@@ -832,6 +837,12 @@ class Tectonics(object):
         if ed0 is not None:
             self._edMoved += self.cumEDLocal.getArray() - ed0
 
+        # Fields carried with the surface (`setCarried`): advected and edge
+        # reset as the elevation. The names are the same on every rank
+        # (`setCarried` is called on all of them): collective-safe.
+        for name in sorted(self._carried):
+            self._advectCarried(name, iioe, nbOut)
+
         # Flexural isostasy (carried in the numpy `localFlex`; no edge reset).
         if self.flexOn:
             self.tmpL.setArray(self.localFlex)
@@ -901,6 +912,33 @@ class Tectonics(object):
             self._advSolve(gvec, self.tmp)
 
         self.tmp.copy(result=gvec)
+
+        return
+
+    def _advectCarried(self, name, iioe, nbOut):
+        """
+        Advect one field registered with `setCarried` exactly as the
+        elevation (cached operator, then the flat-model edge reset with the
+        same sentinel), so that its difference with the elevation moves only
+        with the processes. Collective.
+
+        Scratch used: ``self.tmpL`` (and ``self.tmp``/``self.tmp1`` through
+        `_advectField`); ``self._carryG`` holds the field (allocated on first
+        use, destroyed in ``destroy_DMPlex``).
+
+        :arg name: name of the carried field
+        :arg iioe: True for the IIOE schemes, False for implicit upwind.
+        :arg nbOut: outflow-neighbour count (IIOE Scheme 2 only; else None).
+        """
+
+        if self._carryG is None:
+            self._carryG = self.hGlobal.duplicate()
+        self.tmpL.setArray(self._carried[name])
+        self.localToGlobal(self.tmpL, self._carryG)
+        self._advectField(self._carryG, iioe, nbOut)
+        self.dm.globalToLocal(self._carryG, self.tmpL)
+        self._resetEdges(self.tmpL, self._carryG, MISSING_DATA_SENTINEL)
+        self._carried[name] = self.tmpL.getArray().copy()
 
         return
 
@@ -1173,6 +1211,8 @@ class Tectonics(object):
             fields["fi"] = self.localFlex
         if self.cptSoil:
             fields["sl"] = self.Lsoil.getArray().copy()
+        for name in self._carried:
+            fields["carry:" + name] = self._carried[name]
         src = self._fetchOwnerRows(self._tecNeeded, fields, want=self._tecWant)
         gZ, gED = src["z"], src["ed"]
         if self.flexOn:
@@ -1235,6 +1275,20 @@ class Tectonics(object):
             nsoil[nsoil > self.soil_transition] = self.soil_transition
             self.Gsoil.setArray(nsoil[self.glIDs])
             self.dm.globalToLocal(self.Gsoil, self.Lsoil)
+
+        # Fields carried with the surface (`setCarried`): interpolated as the
+        # elevation, owned rows to the ghosts. Same names on every rank.
+        for name in sorted(self._carried):
+            gC = src["carry:" + name]
+            tmp = np.sum(self.tec_weights * gC[self._tecRows], axis=1)
+            nc = np.divide(tmp, self.tec_sumw, out=np.zeros_like(self.tec_sumw), where=self.tec_sumw != 0)
+            if len(self.tec_onIDs) > 0:
+                nc[self.tec_onIDs] = gC[self._tecRows[self.tec_onIDs, 0]]
+            if self._carryG is None:
+                self._carryG = self.hGlobal.duplicate()
+            self._carryG.setArray(nc[self.glIDs])
+            self.dm.globalToLocal(self._carryG, self.tmpL)
+            self._carried[name] = self.tmpL.getArray().copy()
 
         # Update stratigraphic record
         if self.stratNb > 0 and self.stratStep > 0:
@@ -1479,6 +1533,42 @@ class Tectonics(object):
         out = self._edMoved.copy()
         self._edMoved[:] = 0.0
         return out
+
+    def setCarried(self, name, values):
+        """
+        Register (or replace) a field that moves with the surface: at every
+        horizontal motion (advection scheme or plate interpolation) it is
+        moved exactly as the elevation (same operator, edge reset or
+        interpolation weights), and nothing else changes it. A coupled code
+        keeps in it the part of goSPL's elevation it does not hold (e.g. the
+        relief ASPECT's relative surface does not carry,
+        `gospl.coupling.aspect`): the elevation minus the field then moves
+        only with the processes and with the advection of that difference.
+        Call it on EVERY rank with the same names (the advection of the
+        fields is collective). Not saved by `checkpoint`: the driver saves
+        and restores it.
+
+        :arg name: field name
+        :arg values: local array (``lpoints``, see `Model.getLocalIDs`), in
+            the units of the elevation
+        """
+
+        values = np.asarray(values, dtype=np.float64)
+        if values.shape != (self.lpoints,):
+            raise ValueError("setCarried: expected %d local values, got %s"
+                             % (self.lpoints, values.shape))
+        self._carried[name] = values.copy()
+
+    def getCarried(self, name):
+        """
+        Current values of a field registered with `setCarried` (local array,
+        a copy), or None if it is not registered. Rank-local.
+
+        :arg name: field name
+        """
+
+        v = self._carried.get(name)
+        return None if v is None else v.copy()
 
     def updatePaleoZ(self):
         """

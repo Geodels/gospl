@@ -223,6 +223,11 @@ and the ASPECT parameter file selects the plugin:
      - ``True``: ASPECT's initial surface is its undeformed top, not goSPL's
        elevation, and only changes are exchanged (default ``False``); see
        *Relief that ASPECT does not support*
+   * - ``advect_relief``
+     - ``relative=True`` only: also return the horizontal motion of goSPL's
+       whole relief, as the adapter did until December 15, 2026 (default
+       ``False``); for comparison with runs made before. See *Relief that
+       ASPECT does not support*
    * - ``spinup``
      - ASPECT time (years, default 0) until which goSPL is frozen and
        ASPECT's surface moves with ASPECT's own vertical velocity (a free
@@ -326,6 +331,19 @@ or exchange only changes:
   the real relief for its surface processes. ASPECT sees the load of the
   erosion and deposition and returns the motion it causes, but not the
   stresses of the relief itself.
+- The horizontal motion moves goSPL's relief, which ASPECT's surface does
+  not hold: goSPL carries its initial relief with the motion (the same
+  advection or plate interpolation as its elevation, `setCarried`) and
+  returns its change minus the change of that carried relief. ASPECT's
+  surface then moves with its own vertical velocity, the erosion and
+  deposition (and their load) and the horizontal motion of its own surface
+  only. Until December 15, 2026 the motion of the whole relief was returned
+  (``advect_relief=True`` keeps that): ASPECT received the lateral shift of
+  a relief it does not hold as a surface load, 150 to 170 m rms on land over
+  1 Myr on the 10 km Earth with plate velocities (400 m in Tibet), more than
+  the erosion (94 m). The carried relief is saved with the checkpoints
+  (``aspect_adapter_relief.npy``); a run restarted from an older
+  checkpoint takes goSPL's elevation at the restart as that relief.
 - A flat surface is not in balance with the mantle below either: the dynamic
   topography grows on it over the relaxation time of the surface (about
   10 kyr per 10\ :sup:`21` Pa s over 1,000 km). goSPL would take that
@@ -359,7 +377,8 @@ moved, `movedErodep`), ρ\ :sub:`e` the density of a deposit ((1 - φ)
 interval) or of the eroded rock, and Δw the change of the sea's depth over
 the node (deposits, erosion, ASPECT's own vertical motion and the sea level;
 lakes are not loaded). The part of the change that is ASPECT's own motion
-(its uplift, the horizontal motion of the relief) is returned unchanged, and
+(its uplift, the horizontal motion of its own surface; Δh is taken without
+the motion of goSPL's initial relief, see above) is returned unchanged, and
 goSPL keeps its own elevation. The water term carries the water that fills a
 subsiding seafloor: the isostatic response at sea grows by about
 ρ\ :sub:`m` / (ρ\ :sub:`m` - ρ\ :sub:`w`), one ASPECT step behind.

@@ -1478,7 +1478,7 @@ class UnstMesh(object):
             "_ksp_picard", "_ksp_provdiff", "_limL", "_limG",
             "_flexLm", "_flexA", "_flexKSP",
             "_ts_soil", "_ts_soil_x", "_ksp_soilpic", "_soilPicB", "_soilPicX0", "_efL", "_efG",
-            "_advMatLeft", "_advMatRight", "_advKSP",
+            "_advMatLeft", "_advMatRight", "_advKSP", "_carryG",
             "_oroAc", "_oroAf", "_oroKSP", "_oroQc", "_oroQs",
             "_gwMat", "_ksp_gw",
             # carbonate open-water index (carbplex._carbBuildOp)
