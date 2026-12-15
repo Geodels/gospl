@@ -104,6 +104,7 @@ if mode == "coupled":
         import gospl
         m = A.get_model()
         z, order = gather_fields(m, gospl.COMM)
+        area = gather_fields(m, gospl.COMM, m.larea)[0]
         car = m.getCarried(A._RELIEF)
         car = gather_fields(m, gospl.COMM, car)[0] if car is not None else None
         hist = A._st.history
@@ -137,6 +138,7 @@ if mode == "coupled":
             if case == "profile":
                 out["dh"] = res["dh"]
                 out["centres"] = A._st.centres
+                out["area"] = area
         A.finalize()
     world.Barrier()
     if world.Get_rank() == 0:
@@ -280,7 +282,9 @@ def test_interp_coupling_equals_file_events(tmp_path):
 def test_profile_coupling(tmp_path):
     """2-D ASPECT box: the profile's velocity reaches every goSPL node
     (linear in x: interpolation exact), and the change returned at each
-    profile point is the area-weighted mean across the other axis."""
+    profile point is the area- and hat-weighted mean of goSPL's change (each
+    node shared linearly between its two nearest points), whose volume,
+    linear between points, is goSPL's."""
     _flat(tmp_path)
     s = _script(tmp_path, "gospl_surface", input="flat_advect.yml",
                 xy_offset=(2000.0, 2000.0), profile_spacing=500.0)
@@ -289,19 +293,25 @@ def test_profile_coupling(tmp_path):
     r = _child(tmp_path, 1, dict(case="profile", mode="alone", yml="flat_advect.yml",
                                  t_end=1.0e4, out="r.npz"))
     np.testing.assert_allclose(c["z"], r["z"], rtol=0, atol=1e-9)
-    # returned change = area-weighted bin mean of goSPL's change
     d = np.load(tmp_path / "flat_advect.npz")
-    v, z0 = d["v"], d["z"]
-    cen = c["centres"]
-    w = cen[1] - cen[0]
-    b = np.clip(np.rint((v[:, 0] + 2000.0 - cen[0]) / w).astype(int), 0, len(cen) - 1)
-    # node areas from the mesh are not at hand here: the mean must lie within
-    # the bin's range of changes
+    v = d["v"]
+    z0 = c["z_steps"][0]          # after ASPECT's first call (step 0: nothing returned)
+    cen, a = c["centres"], c["area"]
+    nb = len(cen)
+    u = np.clip((v[:, 0] + 2000.0 - cen[0]) / (cen[1] - cen[0]), 0.0, nb - 1.0)
+    i0 = np.minimum(np.floor(u).astype(int), nb - 2)
+    t = u - i0
     dz = c["z"] - z0
-    for k in range(len(cen)):
-        sel = dz[b == k]
-        if len(sel):
-            assert sel.min() - 1e-9 <= c["dh"][k] <= sel.max() + 1e-9
+
+    def hat(f):
+        return np.bincount(i0, f * (1 - t), nb) + np.bincount(i0 + 1, f * t, nb)
+
+    np.testing.assert_allclose(c["dh"], hat(a * dz) / hat(a), rtol=1e-10, atol=1e-12)
+    # the profile's volume: each point's value times its hat area is goSPL's
+    np.testing.assert_allclose(np.sum(hat(a) * c["dh"]), np.sum(a * dz), rtol=1e-10)
+    # a bin mean (each node to its nearest point only) differs
+    b = np.rint(u).astype(int)
+    assert np.abs(c["dh"] - np.bincount(b, a * dz, nb) / np.bincount(b, a, nb)).max() > 1e-6
 
 
 def _sphere(tmp):

@@ -192,7 +192,12 @@ and the ASPECT parameter file selects the plugin:
      - spherical shell: ASPECT's outer radius (m, required)
    * - ``profile_axis``, ``profile_spacing``
      - 2-D box: the goSPL axis along ASPECT's profile (``x`` or ``y``) and the
-       spacing of the profile points (default the goSPL node spacing)
+       spacing of the profile points (default the goSPL node spacing). Each
+       goSPL node's change is shared between its two nearest profile points
+       by linear weights. Set the spacing to that of ASPECT's surface
+       vertices (not of the nodes of its quadratic elements): ASPECT's
+       surface follows its vertices, linearly between them, and only on that
+       grid does the returned profile hold goSPL's volume
    * - ``smoothing``
      - length (m) over which the returned change is smoothed, about ASPECT's
        surface spacing when goSPL's mesh is much finer (ASPECT gives each of

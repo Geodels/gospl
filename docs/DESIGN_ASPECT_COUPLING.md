@@ -296,6 +296,16 @@ change of its surroundings. The volume given to ASPECT then differs from
 goSPL's by the sampling error only: it is measured (goSPL volume change vs the
 integral of ASPECT's mesh velocity) and reported each step.
 
+On a 2-D box the change goes back along a profile: each goSPL node is shared
+between its two nearest profile points by linear (hat) weights, and each
+point returns the area-weighted mean of its share (2026-12-15; before, the
+mean of the nodes nearest the point, a bin). ASPECT's surface follows its
+vertices, linearly between them, so the profile spacing must be ASPECT's
+vertex spacing: the returned profile then has goSPL's volume. With bins of
+the quadratic-node spacing, the GMD rebound example's staggered strip mesh
+put one sublattice of its columns at every vertex, and ASPECT loaded that
+sublattice's erosion, 12 % more than goSPL's (guard `test_profile_coupling`).
+
 ### 2.5 Sea level, units, outputs
 
 - Elevations: goSPL `z = datum + ASPECT displacement`; goSPL's sea level

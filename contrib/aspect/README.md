@@ -114,7 +114,7 @@ and next to it the two-line script that loads goSPL's coupling module,
 `datum` (goSPL elevation of ASPECT's undeformed top, default 0),
 `xy_offset` (box: ASPECT x, y minus goSPL x, y), `outer_radius` (spherical
 shell: ASPECT's outer radius, required), `profile_axis` and
-`profile_spacing` (2-D box), `smoothing` (m, about ASPECT's surface spacing
+`profile_spacing` (2-D box; the spacing of ASPECT's surface vertices), `smoothing` (m, about ASPECT's surface spacing
 when goSPL's mesh is much finer), `exchange` (shell or 3-D box: spacing, m,
 of the points where ASPECT is evaluated instead of every goSPL node; about
 ASPECT's surface cell size with a fine goSPL mesh; or `"aspect"`: ASPECT's

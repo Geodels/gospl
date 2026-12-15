@@ -66,7 +66,10 @@ Conventions:
   ``xy_offset``), a 3-D spherical shell on a global goSPL mesh, and a 2-D box
   on a flat goSPL mesh: the ASPECT profile runs along goSPL's
   ``profile_axis`` (``x`` or ``y``); goSPL receives the profile's velocity at
-  every node and returns the change averaged across the other axis.
+  every node and returns the change averaged across the other axis (each
+  node shared between its two nearest profile points by linear weights; set
+  ``profile_spacing`` to the spacing of ASPECT's surface vertices, which are
+  the points ASPECT's surface follows).
 - ASPECT gives each of its surface nodes the change at the nearest goSPL
   node. When goSPL's mesh is much finer than ASPECT's surface, set
   ``smoothing`` (m, about ASPECT's surface spacing): the change is smoothed
@@ -210,7 +213,10 @@ def configure(**options):
         only, 2 doubles the loads (linearity test)
     :arg profile_axis: 2-D box: goSPL axis along ASPECT's profile, x or y
     :arg profile_spacing: 2-D box: spacing of the profile points (m;
-        default the mean goSPL node spacing)
+        default the mean goSPL node spacing). Set it to the spacing of
+        ASPECT's surface vertices (not of the nodes of its quadratic
+        elements): ASPECT's surface follows its vertices, linearly between
+        them, and the profile's volume is goSPL's only on that grid
     :arg verbose: goSPL verbose output and a line per coupling step
     :arg fields_hook: ``f(model, fields)``, called at each ASPECT step before
         goSPL runs, with ``fields`` a dict of ASPECT's other solution fields on
@@ -322,10 +328,23 @@ class _State(object):
         nb = max(2, int(round((hi - lo) / sp)) + 1)
         self.centres = np.linspace(lo, hi, nb)
         width = self.centres[1] - self.centres[0]
-        self.bin = np.clip(np.rint((uo - lo) / width).astype(int), 0, nb - 1)
-        self.binArea = self.comm.allreduce(np.bincount(self.bin, self.area, nb), op=MPI.SUM)
+        # each node's change is shared between its two nearest profile points
+        # by the linear (hat) weights: the volume of the returned profile,
+        # linear between points, is goSPL's, and a point weighs the nodes on
+        # both sides of it (a bin mean takes the nodes nearest to it only:
+        # on a staggered strip mesh, one sublattice at every other point)
+        uw = np.clip((uo - lo) / width, 0.0, nb - 1.0)
+        self.hat0 = np.minimum(np.floor(uw).astype(int), nb - 2)
+        self.hatT = uw - self.hat0
+        self.binArea = self.comm.allreduce(self._hatSum(self.area), op=MPI.SUM)
         # the profile points belong to goSPL's first rank
         self.points = self.centres[:, None] if self.comm.Get_rank() == 0 else np.zeros((0, 1))
+
+    def _hatSum(self, w):
+        """Sums of ``w`` (owned nodes) at the profile points, hat-weighted."""
+        nb = len(self.centres)
+        return (np.bincount(self.hat0, w * (1.0 - self.hatT), nb)
+                + np.bincount(self.hat0 + 1, w * self.hatT, nb))
 
     def _setupCoarse(self, spacing):
         """Exchange points of about ``spacing`` (m), the same on every goSPL
@@ -470,7 +489,7 @@ class _State(object):
 
     def toAspect(self, f_own):
         """Owned-node values to the values at this rank's evaluation points
-        (profile: area-weighted mean per profile point; coarse exchange:
+        (profile: area- and hat-weighted mean at each profile point; coarse exchange:
         area-weighted mean of the nodes nearest to each point). Collective."""
         if self.coarse:
             from mpi4py import MPI
@@ -485,8 +504,7 @@ class _State(object):
             return np.ascontiguousarray(f_own, dtype=np.float64)
         from mpi4py import MPI
 
-        s = self.comm.allreduce(np.bincount(self.bin, self.area * f_own, len(self.centres)),
-                                op=MPI.SUM)
+        s = self.comm.allreduce(self._hatSum(self.area * f_own), op=MPI.SUM)
         mean = s / np.where(self.binArea > 0, self.binArea, 1.0)
         if self.binArea.min() <= 0:
             have = self.binArea > 0
