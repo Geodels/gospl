@@ -388,7 +388,10 @@ moved, `movedErodep`), ρ\ :sub:`e` the density of a deposit ((1 - φ)
 ρ\ :sub:`g` plus water in the pores under the sea, at the start of the
 interval) or of the eroded rock, and Δw the change of the sea's depth over
 the node (deposits, erosion, ASPECT's own vertical motion and the sea level;
-lakes are not loaded). The part of the change that is ASPECT's own motion
+lakes are not loaded). With ``relative=True`` the depth at the start of the
+interval is measured on the starting surface carried with the horizontal
+motion of goSPL's relief: that relief is not a load in ASPECT, so a moving
+coast carries its water with it instead of loading ASPECT. The part of the change that is ASPECT's own motion
 (its uplift, the horizontal motion of its own surface; Δh is taken without
 the motion of goSPL's initial relief, see above) is returned unchanged, and
 goSPL keeps its own elevation. The water term carries the water that fills a

@@ -168,6 +168,13 @@ its own value and ASPECT's finite elements interpolate between them.
   rock, plus the change `dw` of the sea's depth (deposits, erosion, ASPECT's
   own motion, sea level) times the water density; `rho_top` a number or
   `f(model, fields)` from ASPECT's fields. goSPL keeps its own elevation.
+  With `relative=True` the starting depth is measured on the starting
+  surface plus the carried field's advection over the interval (`moved` of
+  `_loadCorrection`, 2026-12-15): measured at fixed nodes, a relief ASPECT
+  does not hold loaded ASPECT with the water its moving coast displaced
+  (-378 to +321 m of ASPECT surface in 1 Myr of a 10 cm/yr drift with the
+  processes off, plate-over-plume mock check); guard
+  `test_relative_water_not_moved_with_relief` (upwind and interp).
   Guards: `test_load_correction_analytic`, `test_load_densities_coupling`
   (goSPL bitwise unchanged; equal densities return the same change; the
   rotation's motion of `erodep` is not a load), `test_moved_erodep`

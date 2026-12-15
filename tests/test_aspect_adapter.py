@@ -496,6 +496,29 @@ def test_relative_relief_not_advected(tmp_path, scheme):
     assert np.all(np.asarray(old["volrel"]) == 0.0)
 
 
+@pytest.mark.parametrize("scheme", ["upwind", "interp"])
+def test_relative_water_not_moved_with_relief(tmp_path, scheme):
+    """``relative=True`` with the sea's load (``load: water=True``): the
+    relief ASPECT does not hold is not a load, so its horizontal motion is
+    not one either. A rigid rotation of an island (sea level at +1500 m on
+    the test sphere's 2.5 km bump) without erosion or uplift leaves ASPECT's
+    surface at zero. The sea's depth was measured at fixed nodes before and
+    after the step, so the island's motion loaded ASPECT with the water it
+    displaced (the leak of the plate-over-plume example, 2026-12-15)."""
+    _sphere(tmp_path)
+    yml = tmp_path / "sph.yml"
+    yml.write_text(yml.read_text().replace("    K: 1.e-6", "    K: 0.")
+                   .replace("position: -1000.", "position: 1500.")
+                   .replace("'upwind'", "'%s'" % scheme))
+    s = _script(tmp_path, "gospl_surface", input="sph.yml", outer_radius=6371.0e3,
+                relative=True, load=dict(top_density=3300.0, porosity=0.0, water=True))
+    c = _child(tmp_path, 1, dict(case="sphere", mode="coupled", times=TIMES, n_ranks=1,
+                                 w=1.0e-7, vr=0.0, out="c.npz", script=s))
+    dz = c["z"] - c["z_steps"][0]
+    assert np.abs(dz).max() > 1.0                   # the island moved
+    assert np.abs(c["disp"]).max() < 1e-9 * np.abs(dz).max()
+
+
 def test_relative_offset_carried(tmp_path):
     """``relative=True`` with erosion and the load correction: the carried
     field is goSPL's surface minus ASPECT's, so ASPECT's surface equals

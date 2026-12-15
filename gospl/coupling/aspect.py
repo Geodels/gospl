@@ -927,7 +927,8 @@ def update_until(solution, aux):
         if delta is not None:
             off0 = np.zeros(m.lpoints) if st.offset is None else st.offset
             off1 = off0 + delta
-        corr = _loadCorrection(m, ld, rho_top, h0, e0, sl0, factor=lf, off0=off0, off1=off1)
+        corr = _loadCorrection(m, ld, rho_top, h0, e0, sl0, factor=lf, off0=off0, off1=off1,
+                               moved=rel)
         if off1 is not None:
             st.offset = off1
         dh = dh + corr
@@ -967,7 +968,7 @@ def update_until(solution, aux):
     return ret
 
 
-def _loadCorrection(m, ld, rho_top, h0, e0, sl0, factor=1.0, off0=None, off1=None):
+def _loadCorrection(m, ld, rho_top, h0, e0, sl0, factor=1.0, off0=None, off1=None, moved=None):
     """
     Change to add to goSPL's change of the topography so that ASPECT's top
     material (density ``rho_top``) carries the real load of the interval
@@ -981,9 +982,15 @@ def _loadCorrection(m, ld, rho_top, h0, e0, sl0, factor=1.0, off0=None, off1=Non
     surface); the rest of the water's change (ASPECT's own motion) is not
     scaled. ``off0``, ``off1`` (replay): ASPECT's surface minus goSPL's
     elevation at the start and the end of the interval, so that the sea's
-    depth is measured on ASPECT's surface.
+    depth is measured on ASPECT's surface. ``moved`` (relative coupling):
+    the horizontal motion of the carried relief over the interval (its change
+    before the end-of-step update); the sea's depth at the start is measured
+    on the starting surface carried with that motion, so that moving a relief
+    ASPECT does not hold moves its water with it instead of loading ASPECT.
     """
     h1 = m.getField("elev")
+    if moved is not None:
+        h0 = h0 + moved
     sl1 = float(m.sealevel)
     e = m.getField("erodep") - e0 - m.movedErodep()
     if off0 is not None:
