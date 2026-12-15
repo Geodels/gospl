@@ -29,6 +29,7 @@ Class SPL
       ~SPL._newtonSPL
       ~SPL._getEroDepRate
       ~SPL._seaLevelFloor
+      ~SPL._snapSeaFloor
       ~SPL._glacialAbrasion
 
 Public functions
@@ -46,4 +47,5 @@ Private functions
 .. automethod:: eroder.SPL.SPL._newtonSPL
 .. automethod:: eroder.SPL.SPL._getEroDepRate
 .. automethod:: eroder.SPL.SPL._seaLevelFloor
+.. automethod:: eroder.SPL.SPL._snapSeaFloor
 .. automethod:: eroder.SPL.SPL._glacialAbrasion

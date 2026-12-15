@@ -563,8 +563,9 @@ class nlSPL(object):
         Eb = self.Eb.getArray().copy()
         self.tmp.setArray(Eb * self.dt)
         self.cumED.axpy(1.0, self.tmp)
-        self.dm.globalToLocal(self.cumED, self.cumEDLocal)
         self.hGlobal.axpy(1.0, self.tmp)
+        self._snapSeaFloor()
+        self.dm.globalToLocal(self.cumED, self.cumEDLocal)
         self.dm.globalToLocal(self.hGlobal, self.hLocal)
         self.tmp1.pointwiseMult(self.tmp, self.areaGlobal)
 

@@ -8,7 +8,7 @@ import numpy_indexed as npi
 from mpi4py import MPI
 
 from gospl import COMM, PCOMM
-from gospl.tools.constants import SEA_FLOOR_OFFSET
+from gospl.tools.constants import SEA_FLOOR_OFFSET, FILL_LEVEL_TOL
 from time import process_time
 
 if "READTHEDOCS" not in os.environ:
@@ -481,6 +481,7 @@ class SPL(object):
         ``self.hOldLocal``.
         """
 
+        self._seaFloorG = None
         sl = self.sealevel
         self.dm.globalToLocal(self.tmp, self.tmpL)
         dh = self.tmpL.getArray().copy()
@@ -506,10 +507,43 @@ class SPL(object):
 
         floor = sl - SEA_FLOOR_OFFSET - h0
         dh[on] = np.maximum(dh[on], floor[on])
+        # owned cells held at the floor: `_snapSeaFloor` puts them exactly on
+        # it once the wrapper has added the change to the elevation
+        self._seaFloorG = np.flatnonzero((on & (dh == floor))[self.glIDs])
         self.tmp.setArray(dh[self.glIDs])
         self.tmpL.set(0.0)
         self.tmp1.set(0.0)
 
+        return
+
+    def _snapSeaFloor(self):
+        """
+        Puts the cells held by `_seaLevelFloor` exactly at
+        ``sealevel - SEA_FLOOR_OFFSET``. The floored elevation ``h0 + dh``
+        (then ``Eb dt``) carries the rounding of the step-start elevation
+        ``h0``, which differs between partitions at round-off, so neighbouring
+        floored cells stood 1 ulp apart in an order that followed the
+        partition; the marine routing (`_matOcean`, every lower neighbour is a
+        receiver of equal weight) then sent the river load along different
+        paths at np=1 and np=3. Called by the SPL wrappers right after the
+        elevation and ``cumED`` updates, before their ``globalToLocal``; only cells within
+        ``FILL_LEVEL_TOL`` of the floor move, and ``cumED`` and the step
+        change ``self.tmp`` move with them. Rank-local (owned entries).
+
+        Scratch Vecs: adjusts ``self.tmp`` (the step's thickness change).
+        """
+        idx = getattr(self, "_seaFloorG", None)
+        self._seaFloorG = None
+        if idx is None or idx.size == 0:
+            return
+        target = self.sealevel - SEA_FLOOR_OFFSET
+        hG = self.hGlobal.getArray()
+        d = target - hG[idx]
+        ok = np.abs(d) <= FILL_LEVEL_TOL
+        idx, d = idx[ok], d[ok]
+        hG[idx] = target
+        self.cumED.getArray()[idx] += d
+        self.tmp.getArray()[idx] += d
         return
 
     def _getEroDepRate(self):
@@ -710,8 +744,9 @@ class SPL(object):
         Eb = self.Eb.getArray().copy()
         self.tmp.setArray(Eb * self.dt)
         self.cumED.axpy(1.0, self.tmp)
-        self.dm.globalToLocal(self.cumED, self.cumEDLocal)
         self.hGlobal.axpy(1.0, self.tmp)
+        self._snapSeaFloor()
+        self.dm.globalToLocal(self.cumED, self.cumEDLocal)
         self.dm.globalToLocal(self.hGlobal, self.hLocal)
         self.tmp1.pointwiseMult(self.tmp, self.areaGlobal)
 

@@ -2180,11 +2180,12 @@ def test_connected_sea_partition_exact(tmp_path):
     on one partition and not on another.
     Asserted: elevation within 1e-5 m, lake depth within 1e-5 m.
 
-    Two steps: by the fourth the east shore of the channel-linked bowl C
-    stands within millimetres of sea level and a land/sea flip there turns
-    round-off into decimetres at np=3 (a knife edge of the coastline, not of
-    the connected sea: AGENTS.md > Known bugs). The run had missed it by luck
-    until the dry-depression discharge fix moved it by round-off.
+    Four steps: by the fourth the east shore of the channel-linked bowl C
+    holds several cells cut to the river-incision floor (`SPL._seaLevelFloor`,
+    1 cm below sea level); they stood 1 ulp apart in a partition-dependent
+    order, and the marine routing (every lower neighbour a receiver of equal
+    weight) sent the load along different paths: 0.19 m at np=3 before
+    `SPL._snapSeaFloor` put them exactly on the floor.
     """
     import shutil
     import subprocess
@@ -2198,7 +2199,7 @@ def test_connected_sea_partition_exact(tmp_path):
         pytest.skip("mpirun not on PATH")
     if not (FIXTURES_DIR / "flatbig.npz").exists():
         pytest.skip("flatbig.npz not present")
-    name = write_landlocked_case(tmp_path, True, "par", end=1.0e4)
+    name = write_landlocked_case(tmp_path, True, "par", end=2.0e4)
     tool = Path(__file__).resolve().parents[1] / "scripts" / "ab_partition.py"
     keep = tmp_path / "ab"
     res = subprocess.run(
