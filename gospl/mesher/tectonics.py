@@ -121,6 +121,9 @@ class Tectonics(object):
         # The edge nodes the post-advection reset re-extrapolates for the
         # current velocity (`_advResetNodes`, set with the face velocities)
         self._advReset = None
+        # Edge rows of the advection operator: upwind along the edge
+        # (`_advEdgeRows`, set with the face velocities)
+        self._advEdgeUp = None
 
         return
 
@@ -526,6 +529,7 @@ class Tectonics(object):
             # (collective; flat models only, a mesh-global condition)
             if self.flatModel:
                 self._advReset = self._advResetNodes(nodeVel)
+                self._advEdgeUp = self._advEdgeRows(nodeVel)
             # The stratigraphy moves with the same node velocity.
             self._stratVel = nodeVel.copy()
             self._stratAdv = None
@@ -621,6 +625,14 @@ class Tectonics(object):
             if iioe:
                 rCoeffs[self.advectBorders, 1:] = 0.0
                 rCoeffs[self.advectBorders, 0] = 1.0
+            # The edge rows carry the field along the edge: implicit upwind
+            # from the upstream edge neighbour (`_advEdgeRows`), so the
+            # relief of an edge the motion runs along moves with it
+            if self._advEdgeUp is not None:
+                rows, cols, rate = self._advEdgeUp
+                c = rate * self.dt
+                lCoeffs[rows, 0] = 1.0 + c
+                lCoeffs[rows, 1 + cols] = -c
 
         advMat_left = self._assembleDiffMatCSR(lCoeffs)
         if iioe:
@@ -994,6 +1006,67 @@ class Tectonics(object):
         self.tmpL.set(0.0)
         self.tmp1.set(0.0)
         return ids
+
+    def _advEdgeRows(self, nodeVel):
+        """
+        Flat-model only: the edge rows of the advection operator. An edge
+        node is pinned in the operator (its interior neighbours do not feed
+        it: an outlet keeps its base level), but the motion along the edge
+        still carries the edge's own relief: each owned edge node takes, by
+        implicit first-order upwind, from its upstream edge neighbour (a
+        boundary segment away: one common neighbour), the one whose direction ``e = x_i - x_j`` best follows the velocity, at
+        rate ``(v . e) / |e|^2`` (1/yr; zero when no edge neighbour is
+        upstream, e.g. at zero velocity or motion normal to the edge). Ties
+        go to the lowest input-mesh id. Edge neighbours include ghost edge
+        nodes (``_advEdgeHalo``); owned rows only (complete
+        neighbourhoods). Rank-local.
+
+        Without it the edges along a lateral motion never moved: the relief
+        on the strip ends of a coupled 2-D ASPECT rift stayed where it was
+        while the interior moved outwards (up to 1.3 km apart in 1 Myr).
+
+        :arg nodeVel: (lpoints, 3) node velocity (m/yr), in the frame of
+            ``self.lcoords``
+        :return: ``(rows, cols, rate)``: local row ids, the neighbour column
+            (index in ``FVmesh_ngbID``) and the rate, or None if no row moves
+        """
+
+        b = np.asarray(self.advectBorders, dtype=np.int64)
+        if len(b) == 0:
+            return None
+        edge = np.zeros(self.lpoints, dtype=bool)
+        edge[self._advEdgeHalo] = True
+        ngb = np.asarray(self.FVmesh_ngbID)[b]
+        ok = ngb >= 0
+        safe = np.where(ok, ngb, 0)
+        ok &= edge[safe]
+        # only the boundary segments (one triangle on i-j, so one common
+        # neighbour), not a chord through the interior between two edges
+        allngb = np.asarray(self.FVmesh_ngbID)
+        for r in range(len(b)):
+            si = set(ngb[r][ngb[r] >= 0].tolist())
+            for k in np.where(ok[r])[0]:
+                nj = allngb[ngb[r, k]]
+                if len(si.intersection(nj[nj >= 0].tolist())) != 1:
+                    ok[r, k] = False
+        e = self.lcoords[b][:, None, :] - self.lcoords[safe]
+        el = np.linalg.norm(e, axis=2)
+        el = np.where(ok & (el > 0.0), el, 1.0)
+        vt = np.einsum("ijk,ik->ij", e, nodeVel[b]) / el      # v . e/|e|
+        vt = np.where(ok, vt, 0.0)
+        gid = np.where(ok, np.asarray(self.locIDs)[safe], np.iinfo(np.int64).max)
+        best = np.zeros(len(b), dtype=np.int64)
+        for k in range(1, ngb.shape[1]):
+            better = (vt[:, k] > vt[np.arange(len(b)), best]) | (
+                (vt[:, k] == vt[np.arange(len(b)), best])
+                & (gid[:, k] < gid[np.arange(len(b)), best]))
+            best = np.where(better, k, best)
+        idx = np.arange(len(b))
+        rate = vt[idx, best] / el[idx, best]
+        up = rate > 0.0
+        if not up.any():
+            return None
+        return b[up], best[up], rate[up]
 
     def _resetEdges(self, lvec, gvec, sentinel):
         """

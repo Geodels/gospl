@@ -697,10 +697,12 @@ def test_interp_remap_needs_interp():
     assert parser.interpRemap is None
 
 
-def _edge_reset_run(tmp_path, name, scheme, vx):
+def _edge_reset_run(tmp_path, name, scheme, vx, bc="oooo", ridge=False):
     """Flat 20 x 10 km mesh (1 km, jittered inside), open edges, a surface
     rising from 0 m on the edges to ~500 m inside, no erosion, advected for
-    5 steps of 1 kyr at ``vx`` m/yr along x. Returns (x, y, z0, z)."""
+    5 steps of 1 kyr at ``vx`` m/yr along x. Returns (x, y, z0, z).
+    ``ridge``: a ridge across the strip instead, the same along y (on the
+    north and south edges too)."""
     import h5py
     from scipy.spatial import Delaunay
     from gospl.model import Model
@@ -713,6 +715,8 @@ def _edge_reset_run(tmp_path, name, scheme, vx):
     inner = (p[:, 0] > 0) & (p[:, 0] < 20000) & (p[:, 1] > 0) & (p[:, 1] < 10000)
     p[inner] += rng.uniform(-0.25, 0.25, (inner.sum(), 2)) * 1000.0
     z = 500.0 * np.sin(np.pi * p[:, 0] / 20000.0) * np.sin(np.pi * p[:, 1] / 10000.0)
+    if ridge:
+        z = 500.0 * np.exp(-(((p[:, 0] - 8000.0) / 2500.0) ** 2))
     h = np.zeros((len(p), 3))
     h[:, 0] = vx
     np.savez(wd / "mesh.npz", v=np.column_stack([p, np.zeros(len(p))]),
@@ -720,7 +724,7 @@ def _edge_reset_run(tmp_path, name, scheme, vx):
     (wd / "in.yml").write_text(
         "name: edge reset\n"
         "domain:\n    npdata: ['mesh','v','c','z']\n    flowdir: 1\n"
-        f"    bc: 'oooo'\n    seadepo: False\n    nodep: True\n    advect: '{scheme}'\n"
+        f"    bc: '{bc}'\n    seadepo: False\n    nodep: True\n    advect: '{scheme}'\n"
         "time:\n    start: 0.\n    end: 5.e3\n    tout: 5.e3\n    dt: 1.e3\n"
         "spl:\n    K: 0.\n    d: 0.\n    m: 0.5\n"
         "diffusion:\n    hillslopeKa: 0.\n    hillslopeKm: 0.\n"
@@ -758,9 +762,10 @@ def test_edge_reset_keeps_the_base_level(tmp_path, scheme):
     is reset only where the velocity brings material in.
 
     At zero velocity nothing moves and nothing is reset: the surface is
-    unchanged. With motion along +x, the edges along the motion (north,
-    south) and the outflow edge (east) keep their 0 m base level; the inflow
-    edge (west) is re-extrapolated from inside.
+    unchanged. With motion along +x, the outflow edge (east) keeps its 0 m
+    base level, the edges along the motion (north, south) only carry what
+    enters at the west corner, and the inflow edge (west) is re-extrapolated
+    from inside.
     """
     pytest.importorskip("scipy")
     pytest.importorskip("h5py")
@@ -770,6 +775,41 @@ def test_edge_reset_keeps_the_base_level(tmp_path, scheme):
     ns = ((y == 0.0) | (y == 10000.0)) & (x > 0.0) & (x < 20000.0)
     east = x == 20000.0
     west = x == 0.0
-    assert np.abs(z[ns]).max() < 1.0e-6
+    # the north and south edges carry only what enters at the west corner
+    # (reset from inside, then moved along the edge, `_advEdgeRows`): a few
+    # metres there, nothing a few km downstream (145 m without the fix)
+    assert np.abs(z[ns]).max() < 5.0
+    assert np.abs(z[ns & (x > 5000.0)]).max() < 0.1
     assert np.abs(z[east]).max() < 1.0e-6
     assert z[west].max() > 10.0                     # reset from the relief inside
+
+
+@pytest.mark.parametrize("scheme", ["upwind", "iioe2"])
+def test_edge_relief_moves_along_the_edge(tmp_path, scheme):
+    """
+    Protects: the edge rows of the flat advection operator
+    (`Tectonics._advEdgeRows`, 2026-12-15). Edge nodes were identity rows, and
+    since the edge reset keeps the base level an outlet edge along the motion
+    is never reset, so its relief never moved: on the fixed strip ends of a
+    coupled 2-D ASPECT rift the edges stayed up to 1.3 km away from the
+    interior in 1 Myr. Now an edge node takes from its upstream edge
+    neighbour.
+
+    A ridge across a strip with fixed edges moves 1 km along x: on the north
+    and south edges its centre moves like the interior's (no motion without
+    the fix), and the base level at the ends (west and east) stays put.
+    """
+    pytest.importorskip("scipy")
+    pytest.importorskip("h5py")
+    x, y, z0, z = _edge_reset_run(tmp_path, "ridge", scheme, 0.2, bc="ffff", ridge=True)
+
+    def centre(sel):
+        return np.sum(x[sel] * z[sel]) / np.sum(z[sel])
+
+    ns = ((y == 0.0) | (y == 10000.0)) & (x > 0.0) & (x < 20000.0)
+    mid = (np.abs(y - 5000.0) < 600.0) & (x > 0.0) & (x < 20000.0)
+    c0 = np.sum(x[ns] * z0[ns]) / np.sum(z0[ns])
+    assert abs(centre(ns) - c0 - 1000.0) < 150.0
+    assert abs(centre(ns) - centre(mid)) < 150.0
+    end = (x == 20000.0) & (y > 0.0) & (y < 10000.0)    # outflow end, corners apart
+    np.testing.assert_allclose(z[end], z0[end], rtol=0.0, atol=1.0e-6)

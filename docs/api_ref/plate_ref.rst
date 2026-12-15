@@ -53,6 +53,7 @@ Class Tectonics
       ~Tectonics._iioe2MassNeutral
       ~Tectonics._advectField
       ~Tectonics._advectCarried
+      ~Tectonics._advEdgeRows
       ~Tectonics._advResetNodes
       ~Tectonics._resetEdges
 
@@ -95,5 +96,6 @@ Private functions
 .. automethod:: mesher.tectonics.Tectonics._iioe2MassNeutral
 .. automethod:: mesher.tectonics.Tectonics._advectField
 .. automethod:: mesher.tectonics.Tectonics._advectCarried
+.. automethod:: mesher.tectonics.Tectonics._advEdgeRows
 .. automethod:: mesher.tectonics.Tectonics._advResetNodes
 .. automethod:: mesher.tectonics.Tectonics._resetEdges
