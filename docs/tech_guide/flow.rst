@@ -193,7 +193,9 @@ and evaporates :math:`\mathrm{E_{sill}\,\Delta t = \sum_{pit} e_i\,\Delta t}`.
 * Otherwise the lake fills part of its depression and passes nothing downstream during the step.
 
 **Outputs.** ``FA`` is the discharge of the rivers (zero on lakes, where there is no channel flow and so no
-fluvial erosion). ``fillFA`` is the same on the rivers and, on lake cells, the water flowing into the lake
+fluvial erosion). The lake cells are those its water covers: the cells of a depression above a lake that
+fills only part of it (a partly filled or a closed lake), up to the sill, are land and keep their discharge,
+so the slopes draining into the lake erode. ``fillFA`` is the same on the rivers and, on lake cells, the water flowing into the lake
 over the step (:math:`\mathrm{V_{in}/\Delta t}`): the through-flow for a lake that spills, the evaporated
 inflow for a closed one. ``waterFill`` is the lake depth, and the run summary records the evaporated volume.
 

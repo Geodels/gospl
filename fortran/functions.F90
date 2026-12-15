@@ -629,15 +629,28 @@ subroutine striarea( v1, v2, v3, area )
   call spherical2lonlat(v2, lon2, lat2) 
   call spherical2lonlat(v3, lon3, lat3) 
   
-  ! Calculate the sides of the spherical triangle (arc lengths)
-  a = acos(sin(lat2)*sin(lat3) + cos(lat2)*cos(lat3)*cos(lon3-lon2))
-  b = acos(sin(lat1)*sin(lat3) + cos(lat1)*cos(lat3)*cos(lon3-lon1))
-  c = acos(sin(lat1)*sin(lat2) + cos(lat1)*cos(lat2)*cos(lon2-lon1))
+  ! Calculate the sides of the spherical triangle (arc lengths). The cosines
+  ! are clamped to [-1, 1]: round-off can push them just past 1 for a very
+  ! short side, and acos then gives NaN (the clamp changes nothing else)
+  a = acos(min(1.0_8, max(-1.0_8, sin(lat2)*sin(lat3) + cos(lat2)*cos(lat3)*cos(lon3-lon2))))
+  b = acos(min(1.0_8, max(-1.0_8, sin(lat1)*sin(lat3) + cos(lat1)*cos(lat3)*cos(lon3-lon1))))
+  c = acos(min(1.0_8, max(-1.0_8, sin(lat1)*sin(lat2) + cos(lat1)*cos(lat2)*cos(lon2-lon1))))
+
+  ! A degenerate triangle (a side of zero length) has zero area. It occurs
+  ! in definetin when a mesh triangle is right-angled: its circumcentre is
+  ! the midpoint of the hypotenuse, so the sub-triangle (node, midpoint,
+  ! circumcentre) is flat, and the angles below would be 0/0 = NaN, which
+  ! made the whole Voronoi area of the node NaN (a locally square Fibonacci
+  ! lattice, 2026-12-15)
+  if(sin(a)*sin(b)*sin(c) <= 0.0_8)then
+    area = 0.0_8
+    return
+  endif
 
   ! Calculate the angles of the spherical triangle
-  alpha = acos((cos(a) - cos(b)*cos(c)) / (sin(b)*sin(c)))
-  beta  = acos((cos(b) - cos(a)*cos(c)) / (sin(a)*sin(c)))
-  gamma = acos((cos(c) - cos(a)*cos(b)) / (sin(a)*sin(b)))
+  alpha = acos(min(1.0_8, max(-1.0_8, (cos(a) - cos(b)*cos(c)) / (sin(b)*sin(c)))))
+  beta  = acos(min(1.0_8, max(-1.0_8, (cos(b) - cos(a)*cos(c)) / (sin(a)*sin(c)))))
+  gamma = acos(min(1.0_8, max(-1.0_8, (cos(c) - cos(a)*cos(b)) / (sin(a)*sin(b)))))
 
   ! Calculate the spherical excess
   E = alpha + beta + gamma - pi

@@ -234,3 +234,10 @@ JACOBI_MAXIT = 500
 # along or out of the edge it keeps its value. Resetting every edge node at
 # every step lifted the base level even at zero velocity.
 INFLOW_COS = 0.5
+
+# Input-mesh check at start-up (`UnstMesh._checkMeshAreas`): a node whose
+# finite-volume (Voronoi) area is below MESH_AREA_REL_MIN times the mean area
+# (or undefined, or not positive) stops the run with an input-mesh error. Such
+# cells come from degenerate triangles; their diffusion and routing rows are
+# wrong by orders of magnitude and the run blows up a few steps later.
+MESH_AREA_REL_MIN = 1.0e-6

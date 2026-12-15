@@ -1897,3 +1897,53 @@ def test_river_incision_stops_at_sea_level(tmp_path, monkeypatch, case):
         assert np.all(h >= -120.0 - 1.5e-2), h
     finally:
         m.destroy()
+
+
+def test_enclosed_sea_sink_overflow_fills_its_depression(tmp_path, monkeypatch):
+    """
+    Protects: what a terminal sink of the marine routing receives beyond its
+    room fills the closed depression it lies in (`SEAMesh._sinkOverflowFill`)
+    instead of standing on the sink. An enclosed sea fed more than it holds
+    (a rift floor just below sea level taking the load of its flanks, with
+    `oFill: 0`) had it all on its sink cells: towers of tens of km in the
+    coupled rift of the aspect-gospl-global study (2026-12-15).
+
+    A cone with open edges, its centre 20 m below sea level (an enclosed sea
+    of 1 km radius), `oFill: 0`, K 1e-4: one step erodes far more than the
+    sea holds. Before the fix the sink took 2,555 m; now the deposit fills
+    the cone's depression flat (74 m) and the volume is conserved.
+    """
+    import h5py
+    from mpi4py import MPI
+    from gospl.model import Model
+    from _helpers import FIXTURES_DIR
+
+    d = dict(np.load(FIXTURES_DIR / "flatbig.npz"))
+    xy = d["v"][:, :2]
+    c = 0.5 * (xy.min(axis=0) + xy.max(axis=0))
+    r = np.sqrt(((xy - c) ** 2).sum(axis=1))
+    d["z"] = -20.0 + 2.0e-2 * r
+    np.savez(tmp_path / "cone.npz", **d)
+    text = (FIXTURES_DIR / "flat_wall.yml").read_text()
+    text = text.replace("['flatbig','v','c','z']", "['cone','v','c','z']")
+    text = text.replace("bc: 'wwww'", "bc: 'oooo'").replace("position: -1000.", "position: 0.")
+    text = text.replace("K: 2.e-6", "K: 1.e-4").replace("G: 1.0", "G: 0.")
+    text = text.replace("    hillslopeKm: 0.1", "    hillslopeKm: 0.1\n    oFill: 0.")
+    text = text.replace("dir: 'flat_wall'", "dir: 'cone_out'")
+    (tmp_path / "cone.yml").write_text(text)
+    monkeypatch.chdir(tmp_path)
+    m = Model("cone.yml", verbose=False, showlog=False)
+    try:
+        m.runProcesses()
+        own = m.inIDs == 1
+        ed = m.cumEDLocal.getArray()
+        dmax = MPI.COMM_WORLD.allreduce(float(ed[own].max()), op=MPI.MAX)
+        ero = MPI.COMM_WORLD.allreduce(float((-np.minimum(ed, 0.0) * m.larea)[own].sum()), op=MPI.SUM)
+        dep = MPI.COMM_WORLD.allreduce(float((np.maximum(ed, 0.0) * m.larea)[own].sum()), op=MPI.SUM)
+    finally:
+        m.destroy()
+    assert ero > 0.0
+    # the cone's relief within its sea: a fill of the depression stays well
+    # below the hundreds of metres (2.5 km before) of a sink tower
+    assert dmax < 200.0, "marine deposit of %.0f m on a sink" % dmax
+    assert abs(dep - ero) <= 1.0e-2 * ero, "deposited %.4g m3 of %.4g eroded" % (dep, ero)

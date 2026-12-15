@@ -18,7 +18,7 @@ from time import process_time
 
 from vtk.util import numpy_support  # type: ignore
 
-from gospl.tools.constants import MISSING_DATA_SENTINEL
+from gospl.tools.constants import MISSING_DATA_SENTINEL, MESH_AREA_REL_MIN
 
 if "READTHEDOCS" not in os.environ:
     from gospl._fortran import globalngbhs
@@ -165,7 +165,8 @@ class UnstMesh(object):
         t0 = process_time()
         Tmesh = self.initVoronoi(self.lcoords, self.lcells)
         larea = np.abs(self.control_volumes)
-        larea[np.isnan(larea)] = 1.0
+        cvNaN = np.isnan(larea)
+        larea[cvNaN] = 1.0
 
         # Voronoi and simplices declaration
         self.create_edges()
@@ -195,7 +196,10 @@ class UnstMesh(object):
             edges_nodes,
             cc.T,
         )
-        self.larea[np.isnan(self.larea)] = 1.0
+        # cells whose finite-volume area is not defined (checked once the
+        # areas are final, `_checkMeshAreas`)
+        self._areaNaN = np.isnan(self.larea)
+        self.larea[self._areaNaN] = 1.0
         issues = np.zeros(1)
         issues[0] = np.max(np.abs(larea - self.larea))
         COMM.Allreduce(MPI.IN_PLACE, issues, op=MPI.MAX)
@@ -212,6 +216,7 @@ class UnstMesh(object):
             )
         if issues[0] > 1.e2 and self.flatModel:
             self.larea = larea.copy()
+            self._areaNaN = cvNaN
             updatearea(larea)
 
         self.maxarea = np.zeros(1, dtype=np.float64)
@@ -664,6 +669,7 @@ class UnstMesh(object):
         self.localToGlobal(self.areaLocal, self.areaGlobal)
         self.dm.globalToLocal(self.areaGlobal, self.areaLocal)
         self.larea = self.areaLocal.getArray().copy()
+        self._checkMeshAreas()
 
         # Forcing event number
         self.bG = self.hGlobal.duplicate()
@@ -683,6 +689,43 @@ class UnstMesh(object):
             self.readStratLayers()
 
         return
+
+    def _checkMeshAreas(self):
+        """
+        Stops with an input-mesh error when a node's finite-volume (Voronoi)
+        area is not usable: not defined (NaN from ``definetin``), not
+        positive, or below ``MESH_AREA_REL_MIN`` times the mean area. Such a
+        node was given an area of 1 m2 and no neighbour links, and its
+        diffusion and routing rows are wrong by orders of magnitude: a run
+        then blows up a few steps later, far from the cause. Checked on the
+        owned nodes once the areas are final (after the halo exchange).
+        Collective: every rank takes the same decision and raises the same
+        error.
+        """
+
+        own = self.glIDs
+        area = self.larea[own]
+        tot = np.array([area.sum(), float(len(own))])
+        COMM.Allreduce(MPI.IN_PLACE, tot, op=MPI.SUM)
+        mean = tot[0] / max(tot[1], 1.0)
+        bad = (self._areaNaN[own] | ~np.isfinite(area) | (area <= 0.0)
+               | (area < MESH_AREA_REL_MIN * mean))
+        nbad = COMM.allreduce(int(bad.sum()), op=MPI.SUM)
+        if nbad == 0:
+            return
+        ids = own[bad][:10]
+        rows = [(int(self.locIDs[i]), tuple(float(c) for c in self.lcoords[i]),
+                 "NaN" if self._areaNaN[i] else "%.3g" % self.larea[i]) for i in ids]
+        rows = sorted(sum(COMM.allgather(rows), []))[:10]
+        lines = "\n".join("    input-mesh node %d at (%.6g, %.6g, %.6g): area %s"
+                          % (n, x, y, z, a) for n, (x, y, z), a in rows)
+        raise ValueError(
+            "Input mesh '%s': %d nodes have no usable finite-volume (Voronoi) area "
+            "(undefined, not positive or below %g times the mean area %.4g m2). "
+            "The mesh has degenerate triangles or nodes whose Voronoi cell "
+            "cannot be built; fix or re-generate it (first ones listed):\n%s"
+            % (self.meshFile, nbad, MESH_AREA_REL_MIN, mean, lines)
+        )
 
     def _gatherGlobalOnRoot(self, local_full):
         r"""

@@ -1676,6 +1676,7 @@ class FAMesh(object):
             nFA[localPts] = eV[eIDs][localSpill]
             ids = np.isin(self.pitIDs, np.where(eV > 0.0)[0])
             self.waterFilled[ids] = self.lFill[ids]
+            self._lakeCell[ids] = True
 
         # Update unfilled depressions volumes and assign water level in depressions
         # NOTE: the (inV > 0.0) clause excludes pits where lake-evap fully
@@ -1702,6 +1703,9 @@ class FAMesh(object):
             node_lvl = pit_fill_lvl[self.pitIDs]
             mask = in_eIDs & (self.waterFilled <= node_lvl)
             self.waterFilled[mask] = node_lvl[mask]
+            # lake cells with the tolerance of the final lake test: a cell
+            # within 1 ulp of the level is in the lake on every partition
+            self._lakeCell |= in_eIDs & (hl <= node_lvl + FILL_LEVEL_TOL)
 
         # Closed (evaporation-balanced) lakes: all their inflow evaporates, so
         # they hold no routed water, but their surface stands at the level
@@ -1715,6 +1719,7 @@ class FAMesh(object):
                 node_lvl[inpit] = pitLvl[self.pitIDs[inpit]]
                 mask = (hl < node_lvl) & (self.waterFilled < node_lvl)
                 self.waterFilled[mask] = node_lvl[mask]
+                self._lakeCell |= inpit & (hl <= node_lvl + FILL_LEVEL_TOL)
 
         # In case there is still remaining water flux to distribute downstream
         if (eV > 1.0e-3).any():  # TODO-REFACTOR: value 1e-3 (the former DEPOSIT_FLOOR) but distinct role (water-routing convergence threshold); do not replace  # mpi-lint: ok eV = inV - pitVol is global (inV Allreduced, pitVol from pitParams)
@@ -2088,6 +2093,11 @@ class FAMesh(object):
         # Volume of water flowing downstream
         self.profiler.start("flow_dist")
         self.waterFilled = hl.copy()
+        # cells a lake covers this step (set where `_distributeDownstream`
+        # raises `waterFilled` to a lake level). A dry cell keeps
+        # `waterFilled = hl`, so the level test alone cannot tell it from a
+        # cell at the lake's surface.
+        self._lakeCell = np.zeros(self.lpoints, dtype=bool)
         if (pitVol > 0.0).any():  # mpi-lint: ok pitVol is global (per-pit, from pitParams)
             FA = self.FAL.getArray().copy() * self.dt
             excess = True
@@ -2172,8 +2182,12 @@ class FAMesh(object):
             # lake cells: at (within FILL_LEVEL_TOL) or below the water level,
             # as the inclusive `<=` always meant; without the tolerance a cell
             # at the level (a spill node) was in or out of the lake on the
-            # 1-ulp fill noise, differently per partition
-            ids = (hl <= self.waterFilled + FILL_LEVEL_TOL) & (self.pitIDs > -1)
+            # 1-ulp fill noise, differently per partition. Only the cells a
+            # lake covers (`_lakeCell`): a dry cell of a depression (above a
+            # partly filled or evaporation-closed lake, below the spill) has
+            # `waterFilled = hl`, passed the level test and lost its discharge,
+            # so the slopes draining into such a lake never eroded.
+            ids = (hl <= self.waterFilled + FILL_LEVEL_TOL) & (self.pitIDs > -1) & self._lakeCell
             FA[ids] = 0.0
             self.FAL.setArray(FA)
             self.localToGlobal(self.FAL, self.FAG)

@@ -40,6 +40,7 @@ if "READTHEDOCS" not in os.environ:
     from gospl._fortran import oceansweep
     from gospl._fortran import fracsweep
     from gospl._fortran import oceansweepc
+    from gospl._fortran import getpitvol
 from gospl.flow.flowplex import csr_for_fortran
 
 MPIrank = PCOMM.Get_rank()
@@ -433,6 +434,130 @@ class SEAMesh(object):
         for c in range(out.shape[1]):
             out[:, c] = self._gravSync(out[:, c])
         return out if two else out[:, 0]
+
+    def _sinkOverflowFill(self, hl, vol, cols=None):
+        r"""
+        Fill the closed depression of each terminal sink of the marine routing
+        with what the sink receives beyond its own room, instead of stacking
+        it on the sink.
+
+        A terminal sink keeps everything that reaches it (``_distOcean``). On
+        an open ocean that is the deepest cell, with room for it, and the
+        marine diffusion spreads it. An enclosed sea that receives more than
+        it holds (a rift floor that has just subsided below sea level and
+        takes the load of its flanks) had all of it on its few sink cells:
+        towers of tens of km. The excess over the sink's clinoform room
+        (``maxDepQs``) is now laid down flat from the bottom of the closed
+        depression the sink lies in (``sedplex._bottomUpDelta``, the rule of
+        the lake infill), on the surface after the rest of the routed deposit,
+        up to the depression's sill; only what exceeds the sill volume stays
+        on the sink. The depressions are those of a fill seeded at the true
+        outlets only (the open edges of a flat model, the lowest point of a
+        closed or global mesh), so the cells below sea level are not seeds
+        and an enclosed sea is one depression with the land around it. A sink
+        in a seed region (the deepest cell of the ocean) is unchanged.
+
+        Volumes are conserved exactly per depression; the carried columns
+        (``cols``: provenance classes, lithologies) move with the overflow in
+        the composition each sink held. The depression fill overwrites the
+        pit state of the flow (``lFill``, ``pitIDs``, ``pitParams``, ...): it
+        is saved and restored. Collective when a sink overflows anywhere (one
+        reduction decides it). Scratch: ``self.tmp``, ``self.tmpL`` (through
+        the depression fill).
+
+        :arg hl: local elevation before the marine deposit (m)
+        :arg vol: routed marine deposit (m^3 per node, local, ghosts synced)
+        :arg cols: optional ``(lpoints, k)`` column volumes moved with it
+        :return: ``vol, cols`` after the overflow fill
+        """
+        sink = self.is_sink_local
+        own = self.inIDs == 1
+        over = np.zeros(self.lpoints, dtype=np.float64)
+        over[sink] = np.maximum(vol[sink] - np.maximum(self.maxDepQs[sink], 0.0), 0.0)
+        tot = COMM.allreduce(float(over[own].sum()), op=MPI.SUM)
+        if tot <= 1.0:
+            return vol, cols
+
+        keep = ("lFill", "pitIDs", "pitParams", "pitInfo", "filled_vol", "filled_lvl",
+                "flatDirs", "lspillIDs", "borders", "outEdges")
+        saved = {k: getattr(self, k) for k in keep if hasattr(self, k)}
+        saved = {k: (v.copy() if isinstance(v, np.ndarray) else v) for k, v in saved.items()}
+        try:
+            surf = hl + (vol - over) / self.larea
+            minh = COMM.allreduce(float(surf[own].min()) if own.any() else np.inf,
+                                  op=MPI.MIN)
+            if getattr(self, "_nOutletsGlobal", None) is None:
+                outl = getattr(self, "outletIDs", None)
+                n = 0 if outl is None else len(outl)
+                self._nOutletsGlobal = COMM.allreduce(n, op=MPI.SUM)
+            # the true outlets only: open edges, or the lowest point
+            level = minh - 1.0 if (self.flatModel and self._nOutletsGlobal > 0) else minh
+            self._performFilling(surf - level, level, True)
+            self._unshiftFill(surf, level)
+            self._pitInformation(surf, level, True)
+            npit = len(self.pitParams)
+            ids = self.pitParams[:, 0] > 0.0
+            dh = np.zeros((npit, 6), dtype=np.float64)
+            dh[ids, 0] = self.pitParams[ids, 1] - self.pitParams[ids, 2]
+            dh[ids, 1:] = np.expand_dims(self.pitParams[ids, 2] / 5.0, axis=1)
+            self.filled_lvl = np.cumsum(dh, axis=1)[:, 1:]
+            self.filled_vol = np.zeros((npit, 5), dtype=np.float64)
+            self.filled_vol[:, :-1] = getpitvol(
+                self.filled_lvl[:, :-1], surf, self.pitIDs, self.inIDs
+            )
+            COMM.Allreduce(MPI.IN_PLACE, self.filled_vol, op=MPI.SUM)
+            self.filled_vol[:, -1] = self.pitParams[:, 0]
+
+            # overflow per depression (owned sinks)
+            src = own & sink & (over > 0.0) & (self.pitIDs >= 0)
+            depo = np.zeros(npit, dtype=np.float64)
+            np.add.at(depo, self.pitIDs[src], over[src])
+            COMM.Allreduce(MPI.IN_PLACE, depo, op=MPI.SUM)
+            full = np.maximum(self.filled_vol[:, -1], 0.0)
+            used = np.minimum(depo, full)
+            sel = used > 0.0
+            moved = np.zeros(self.lpoints, dtype=np.float64)
+            if sel.any():  # mpi-lint: ok sel is global (depo Allreduced, full from pitParams)
+                delta = self._bottomUpDelta(surf, used, sel)
+                laid = delta * self.larea
+                # exact volume per depression (the full-pit table and the
+                # bottom-up surface differ by round-off)
+                got = np.zeros(npit, dtype=np.float64)
+                inp = own & (self.pitIDs >= 0)
+                np.add.at(got, self.pitIDs[inp], laid[inp])
+                COMM.Allreduce(MPI.IN_PLACE, got, op=MPI.SUM)
+                scale = np.zeros(npit, dtype=np.float64)
+                np.divide(used, got, out=scale, where=got > 0.0)
+                used = np.where(got > 0.0, used, 0.0)
+                inpit = self.pitIDs >= 0
+                laid[inpit] *= scale[self.pitIDs[inpit]]
+                laid[~inpit] = 0.0
+                # each sink gives the same fraction of its overflow
+                frac = np.zeros(npit, dtype=np.float64)
+                np.divide(used, depo, out=frac, where=depo > 0.0)
+                gsrc = sink & (over > 0.0) & (self.pitIDs >= 0)
+                moved[gsrc] = over[gsrc] * frac[self.pitIDs[gsrc]]
+                if cols is not None:
+                    comp = np.zeros_like(cols)
+                    okv = vol > 0.0
+                    comp[okv] = cols[okv] / vol[okv, None]
+                    pc = np.zeros((npit, cols.shape[1]), dtype=np.float64)
+                    np.add.at(pc, self.pitIDs[own & gsrc],
+                              moved[own & gsrc, None] * comp[own & gsrc])
+                    COMM.Allreduce(MPI.IN_PLACE, pc, op=MPI.SUM)
+                    share = np.zeros(self.lpoints, dtype=np.float64)
+                    uu = used[self.pitIDs[inpit]]
+                    share[inpit] = np.where(uu > 0.0, laid[inpit] / np.where(uu > 0.0, uu, 1.0), 0.0)
+                    cols = cols - moved[:, None] * comp
+                    cols[inpit] += share[inpit, None] * pc[self.pitIDs[inpit]]
+                vol = vol - moved + laid
+                reportVolume(self, "marine sink overflow fill", laid / self.larea,
+                             note="(%.3e m3 of %.3e over the sinks' room)"
+                             % (float(used.sum()), tot))
+        finally:
+            for k, v in saved.items():
+                setattr(self, k, v)
+        return vol, cols
 
     def _capPeaks(self, hl, base, vol, cols=(), recv=None):
         r"""
@@ -2454,6 +2579,12 @@ class SEAMesh(object):
                 comp = self._tracerComp(self._marDepProv, marDep)
                 provFlux = vdep[:, None] * comp
             marDep = self._distOcean(vdep, provFlux=provFlux)
+        # what a terminal sink receives beyond its room fills its closed
+        # depression instead of standing on it (enclosed seas)
+        marDep, mcols = self._sinkOverflowFill(
+            hl, marDep, self._marDepProv if tracers else None)
+        if tracers:
+            self._marDepProv = mcols
         if getattr(self, "capPeaks", False):
             # no single-node seafloor towers from the routed deposit (river
             # mouths filled to sea level, closed pits); the carried columns

@@ -36,6 +36,7 @@ Class UnstMesh
       ~UnstMesh._meshStructure
       ~UnstMesh._generateVTKmesh
       ~UnstMesh._buildMesh
+      ~UnstMesh._checkMeshAreas
       ~UnstMesh._gatherGlobalOnRoot
       ~UnstMesh._set_DMPlex_boundary_points
       ~UnstMesh._get_boundary
@@ -72,6 +73,7 @@ Private functions
 .. automethod:: mesher.unstructuredmesh.UnstMesh._meshStructure
 .. automethod:: mesher.unstructuredmesh.UnstMesh._generateVTKmesh
 .. automethod:: mesher.unstructuredmesh.UnstMesh._buildMesh
+.. automethod:: mesher.unstructuredmesh.UnstMesh._checkMeshAreas
 .. automethod:: mesher.unstructuredmesh.UnstMesh._gatherGlobalOnRoot
 .. automethod:: mesher.unstructuredmesh.UnstMesh._set_DMPlex_boundary_points
 .. automethod:: mesher.unstructuredmesh.UnstMesh._get_boundary

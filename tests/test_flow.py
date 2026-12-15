@@ -1846,3 +1846,168 @@ def test_landlocked_basin_is_a_lake(connected, tmp_path, monkeypatch):
         # without the option the deepest cell of the flat model seeds the
         # fill and every cell below sea level is marine for the hillslopes
         assert hsB == 1.0
+
+
+def test_dry_depression_cells_keep_their_discharge(tmp_path, monkeypatch):
+    """
+    Protects: the cells of a depression that a lake does not cover (above a
+    partly filled or an evaporation-closed lake, below the spill) keep their
+    discharge. The end of `flowAccumulation` zeroed the discharge where
+    `hl <= waterFilled + FILL_LEVEL_TOL` inside a depression, and a dry cell
+    keeps `waterFilled = hl`, so every slope draining into such a lake had no
+    discharge and never eroded (a rift's inner escarpments, 2026-12-15).
+
+    A bowl with open edges and the sea below it (a landlocked basin): its
+    depression is the whole bowl, up to the edges. Evaporation of 20 m/yr
+    within 3 km of the centre closes the lake there (it evaporates more than
+    the bowl's rain); the slopes beyond 5 km are dry and have no evaporation,
+    so their discharge is at least their own rain.
+    """
+    from mpi4py import MPI
+    from gospl.model import Model
+    from gospl.flow.flowplex import FAMesh
+    from _helpers import FIXTURES_DIR
+
+    d = dict(np.load(FIXTURES_DIR / "flatbig.npz"))
+    xy = d["v"][:, :2]
+    c = 0.5 * (xy.min(axis=0) + xy.max(axis=0))
+    r = np.sqrt(((xy - c) ** 2).sum(axis=1))
+    d["z"] = 100.0 + 1.0e-2 * r                   # a cone: lowest at the centre
+    np.savez(tmp_path / "bowl.npz", **d)
+    np.savez(tmp_path / "evap.npz", e=np.where(r < 3000.0, 20.0, 0.0))
+    text = (FIXTURES_DIR / "flat_wall.yml").read_text()
+    text = text.replace("['flatbig','v','c','z']", "['bowl','v','c','z']")
+    text = text.replace("bc: 'wwww'", "bc: 'oooo'").replace("position: -1000.", "position: -10000.")
+    text = text.replace("    uniform: 1.\n", "    uniform: 1.\n    evap_map: ['evap','e']\n")
+    text = text.replace("dir: 'flat_wall'", "dir: 'bowl_out'")
+    (tmp_path / "bowl.yml").write_text(text)
+    monkeypatch.chdir(tmp_path)
+    m = Model("bowl.yml", verbose=False, showlog=False)
+    try:
+        m.applyForces()
+        FAMesh.flowAccumulation(m)
+        own = m.inIDs == 1
+        h = m.hLocal.getArray()
+        fa = m.FAL.getArray()
+        rlocal = np.sqrt(((m.lcoords[:, :2] - c) ** 2).sum(axis=1))
+        # the bowl's depression: the pit of its lowest point (single-node
+        # pits of the irregular fixture mesh are full lakes at their spill)
+        hmin = MPI.COMM_WORLD.allreduce(float(h[own].min()), op=MPI.MIN)
+        at_min = own & (h <= hmin + 1.0e-9)
+        pid = MPI.COMM_WORLD.allreduce(int(m.pitIDs[at_min].max()) if at_min.any() else -1, op=MPI.MAX)
+        assert pid > -1, "the bowl's bottom is not in a depression"
+        inpit = own & (m.pitIDs == pid)
+        dry = inpit & (m.waterFilled <= 1.0e-6) & (rlocal > 5000.0)
+        wet = inpit & (m.waterFilled > 1.0e-6)
+        ndry = MPI.COMM_WORLD.allreduce(int(dry.sum()), op=MPI.SUM)
+        nwet = MPI.COMM_WORLD.allreduce(int(wet.sum()), op=MPI.SUM)
+        assert ndry > 0 and nwet > 0, "the fixture needs a closed lake and dry depression cells"
+        # own rain at least (m3/yr): the discharge of a dry cell
+        low = dry & (fa < 0.5 * m.larea * 1.0)
+        nlow = MPI.COMM_WORLD.allreduce(int(low.sum()), op=MPI.SUM)
+        assert nlow == 0, "%d of %d dry depression cells have no discharge" % (nlow, ndry)
+    finally:
+        m.destroy()
+
+
+def _fibonacci_sphere(tmp_path, n):
+    """A Fibonacci sphere of ``n`` nodes triangulated by its convex hull, flat
+    at -4000 m, and a one-step input file: ``tmp_path/fib.yml``."""
+    from scipy.spatial import ConvexHull
+
+    R = 6378137.0
+    k = np.arange(n) + 0.5
+    th = np.arccos(1.0 - 2.0 * k / n)
+    ph = np.pi * (1.0 + 5.0 ** 0.5) * k
+    v = R * np.c_[np.cos(ph) * np.sin(th), np.sin(ph) * np.sin(th), np.cos(th)]
+    cells = ConvexHull(v).simplices.astype(np.int32)
+    np.savez(tmp_path / "fib.npz", v=v, c=cells, z=np.full(n, -4000.0))
+    (tmp_path / "fib.yml").write_text("""name: fibonacci sphere
+domain:
+    npdata: ['fib','v','c','z']
+    flowdir: 5
+time:
+    start: 0.
+    end: 1.e4
+    tout: 1.e4
+    dt: 1.e4
+spl:
+    K: 1.e-6
+    d: 0.
+    m: 0.5
+sea:
+    position: 0.
+climate:
+  - start: 0.
+    uniform: 1.
+output:
+    dir: 'out'
+""")
+    return R
+
+
+@pytest.mark.slow
+def test_right_angled_triangles_have_a_voronoi_area(tmp_path, monkeypatch):
+    """
+    Protects: a node whose mesh triangles are right-angled has its full
+    finite-volume (Voronoi) area on a sphere (Fortran ``striarea``, called by
+    ``definetin``).
+
+    Silent failure prevented: a right triangle's circumcentre is the midpoint
+    of its hypotenuse, so the sub-triangle (node, edge midpoint, circumcentre)
+    that ``definetin`` adds to the node's area is flat, and the spherical
+    excess formula gave 0/0 = NaN. The node's area became NaN, then 1 m2 in
+    Python (3e9 m2 in truth), with no neighbour links: on the 163,842-node
+    Fibonacci sphere (locally square near the equator) 40 such nodes made the
+    linear hillslope matrix singular and the elevation reached 1e21 m in one
+    step, then NaN (the ASPECT plume/slab pilots, 2026-12-15). Now these
+    sub-triangles have zero area: every area is positive and they tile the
+    sphere.
+    """
+    from gospl.model import Model
+    from mpi4py import MPI
+
+    R = _fibonacci_sphere(tmp_path, 163842)
+    monkeypatch.chdir(tmp_path)
+    m = Model("fib.yml", verbose=False, showlog=False)
+    try:
+        own = m.inIDs == 1
+        area = m.larea[own]
+        amin = MPI.COMM_WORLD.allreduce(float(area.min()), op=MPI.MIN)
+        tot = MPI.COMM_WORLD.allreduce(float(area.sum()), op=MPI.SUM)
+        nnan = MPI.COMM_WORLD.allreduce(int(m._areaNaN[own].sum()), op=MPI.SUM)
+    finally:
+        m.destroy()
+    assert nnan == 0
+    assert amin > 0.5 * 4.0 * np.pi * R ** 2 / 163842
+    assert abs(tot / (4.0 * np.pi * R ** 2) - 1.0) < 1.0e-4
+
+
+def test_mesh_with_unusable_cell_areas_is_rejected(tmp_path, monkeypatch):
+    """
+    Protects: goSPL stops at start-up with an input-mesh error naming the
+    nodes when a node's finite-volume area is undefined, not positive or tiny
+    (`UnstMesh._checkMeshAreas`, `MESH_AREA_REL_MIN`).
+
+    Silent failure prevented: an undefined area was set to 1 m2 without a
+    word, and the run blew up a few steps later, far from the cause (in a
+    coupled ASPECT job it hung or inverted ASPECT's mesh).
+    """
+    from gospl.model import Model
+
+    _fibonacci_sphere(tmp_path, 3000)
+    monkeypatch.chdir(tmp_path)
+    m = Model("fib.yml", verbose=False, showlog=False)
+    try:
+        m._checkMeshAreas()                    # a good mesh passes
+        i = m.glIDs[0]
+        node = int(m.locIDs[i])
+        m._areaNaN[i] = True
+        with pytest.raises(ValueError, match="input-mesh node %d " % node):
+            m._checkMeshAreas()
+        m._areaNaN[i] = False
+        m.larea[i] = 1.0                       # tiny against ~1.7e10 m2
+        with pytest.raises(ValueError, match="no usable finite-volume"):
+            m._checkMeshAreas()
+    finally:
+        m.destroy()
