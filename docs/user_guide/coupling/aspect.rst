@@ -340,7 +340,8 @@ or exchange only changes:
 - The horizontal motion moves goSPL's whole surface, and ASPECT's surface
   does not hold all of it: goSPL carries the difference, its surface minus
   ASPECT's, with the motion (the same advection or plate interpolation as
-  its elevation, `setCarried`) and returns its change minus the change of
+  its elevation, without the re-extrapolation of a flat mesh's edge nodes,
+  `setCarried`) and returns its change minus the change of
   that carried field. The difference starts as the initial relief and gains,
   at every exchange, what goSPL changed and ASPECT did not receive: the
   part of the erosion and deposition the load correction does not pass on

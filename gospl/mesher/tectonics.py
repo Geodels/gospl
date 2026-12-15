@@ -837,9 +837,9 @@ class Tectonics(object):
         if ed0 is not None:
             self._edMoved += self.cumEDLocal.getArray() - ed0
 
-        # Fields carried with the surface (`setCarried`): advected and edge
-        # reset as the elevation. The names are the same on every rank
-        # (`setCarried` is called on all of them): collective-safe.
+        # Fields carried with the surface (`setCarried`): advected as the
+        # elevation, without its edge reset. The names are the same on every
+        # rank (`setCarried` is called on all of them): collective-safe.
         for name in sorted(self._carried):
             self._advectCarried(name, iioe, nbOut)
 
@@ -917,10 +917,12 @@ class Tectonics(object):
 
     def _advectCarried(self, name, iioe, nbOut):
         """
-        Advect one field registered with `setCarried` exactly as the
-        elevation (cached operator, then the flat-model edge reset with the
-        same sentinel), so that its difference with the elevation moves only
-        with the processes. Collective.
+        Advect one field registered with `setCarried` with the elevation's
+        cached operator, without the flat-model edge reset: the reset
+        re-extrapolates the edge nodes at every step, with or without motion,
+        and it is goSPL's own treatment of its surface (the elevation and
+        the cumulative erosion and deposition get it together), not a motion
+        of the carried field. Collective.
 
         Scratch used: ``self.tmpL`` (and ``self.tmp``/``self.tmp1`` through
         `_advectField`); ``self._carryG`` holds the field (allocated on first
@@ -937,7 +939,6 @@ class Tectonics(object):
         self.localToGlobal(self.tmpL, self._carryG)
         self._advectField(self._carryG, iioe, nbOut)
         self.dm.globalToLocal(self._carryG, self.tmpL)
-        self._resetEdges(self.tmpL, self._carryG, MISSING_DATA_SENTINEL)
         self._carried[name] = self.tmpL.getArray().copy()
 
         return
@@ -1538,8 +1539,9 @@ class Tectonics(object):
         """
         Register (or replace) a field that moves with the surface: at every
         horizontal motion (advection scheme or plate interpolation) it is
-        moved exactly as the elevation (same operator, edge reset or
-        interpolation weights), and nothing else changes it. A coupled code
+        moved as the elevation (same advection operator, without the
+        flat-model edge reset, or the same interpolation weights), and
+        nothing else changes it. A coupled code
         keeps in it the part of goSPL's elevation it does not hold (e.g. the
         relief ASPECT's relative surface does not carry,
         `gospl.coupling.aspect`): the elevation minus the field then moves

@@ -47,7 +47,7 @@ def rates_profile(p, t):
     v = np.zeros((len(p), 2))
     v[:, 0] = (0.005 + 2.0e-7 * p[:, 0]) / Y
     v[:, 1] = (1.0e-3 - 3.0e-8 * p[:, 0]) / Y
-    return v
+    return v * cfg.get("vscale", 1.0)
 
 
 W = np.array([0.0, 0.0, cfg.get("w", 2.0e-9)])         # rad/yr about z
@@ -515,6 +515,28 @@ def test_relative_offset_carried(tmp_path):
     assert np.abs(c["disp"]).max() > 1.0
     assert np.abs(c["car"] - c["z_steps"][0]).max() > 1.0     # the field moved
     np.testing.assert_allclose(c["disp"], s_gospl, rtol=0.0, atol=1.0e-9 * np.abs(ed).max())
+
+
+def test_relative_carried_still_without_motion(tmp_path):
+    """``relative=True`` on a flat mesh with ASPECT at rest: the carried
+    field (goSPL's surface minus ASPECT's) does not change between exchanges,
+    so ASPECT receives goSPL's change plus the load correction. The flat-model
+    edge reset re-extrapolates the edge nodes at every step; applied to the
+    carried field it changed it at the edges without any motion, and the
+    adapter returned that as load (2.2 % of the erosion in 500 kyr of the
+    GMD rebound example)."""
+    _flat(tmp_path)
+    y = tmp_path / "flat_advect.yml"
+    y.write_text(y.read_text().replace("K: 0.", "K: 1.e-5"))       # erosion
+    s = _script(tmp_path, "gospl_surface", input="flat_advect.yml",
+                xy_offset=(2000.0, 2000.0), profile_spacing=500.0, relative=True,
+                load=dict(top_density=3300.0, porosity=0.0, water=False))
+    c = _child(tmp_path, 1, dict(case="profile", mode="coupled", script=s, times=TIMES,
+                                 n_ranks=1, vscale=0.0, out="c.npz"))
+    assert np.abs(c["volload"]).max() > 0.0                  # it eroded
+    np.testing.assert_array_equal(c["volrel"], 0.0)
+    np.testing.assert_allclose(c["volret"], np.array(c["vol"]) + np.array(c["volload"]),
+                               rtol=1e-10, atol=1e-6)
 
 
 def test_relative_relief_restart(tmp_path):

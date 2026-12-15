@@ -179,7 +179,12 @@ its own value and ASPECT's finite elements interpolate between them.
   1 Myr, more than the erosion, and 48 m rms between a coupled run and its
   processes-off control). The adapter registers goSPL's elevation at the
   first step as a carried field (`Tectonics.setCarried`: advected with the
-  same operator and edge reset as the elevation in `_varAdvector`, or
+  same operator as the elevation in `_varAdvector`, without its edge reset
+  (third fix, 2026-12-15: the reset re-extrapolates the edge nodes at every
+  step, with or without motion, so it changed the carried field at the
+  edges and the adapter returned that as load, 2.2 % of the erosion over
+  500 kyr in the rebound example; the elevation and the cumulative erosion
+  keep it, so goSPL's change and its load correction include it together), or
   interpolated with the same weights in `_advectPlates`) and returns `dh`
   minus the change of that field. After each exchange the field becomes
   `D + (h1 - h0) - returned` (second fix, the same day): it is goSPL's
