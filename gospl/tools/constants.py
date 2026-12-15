@@ -226,3 +226,11 @@ STALL_FACTOR = 0.9
 JACOBI_QMAX = 0.5
 JACOBI_ATOL = 1.0e-7
 JACOBI_MAXIT = 500
+
+# Post-advection edge reset of a flat model (`Tectonics._advResetNodes`): an
+# outlet edge node (open or fixed boundary, the base level) is re-extrapolated
+# from its interior neighbours only where the velocity is within
+# arccos(INFLOW_COS) = 60 degrees of the inward normal (material comes in);
+# along or out of the edge it keeps its value. Resetting every edge node at
+# every step lifted the base level even at zero velocity.
+INFLOW_COS = 0.5

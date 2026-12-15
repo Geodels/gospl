@@ -9,7 +9,7 @@ from gospl import COMM, PCOMM
 from scipy import spatial
 from time import process_time
 
-from gospl.tools.constants import MISSING_DATA_SENTINEL, MISSING_LARGE_SENTINEL
+from gospl.tools.constants import INFLOW_COS, MISSING_DATA_SENTINEL, MISSING_LARGE_SENTINEL
 
 if "READTHEDOCS" not in os.environ:
     from gospl._fortran import adveciioe
@@ -118,6 +118,9 @@ class Tectonics(object):
             self._advEdgeHalo = np.where(self.tmpL.getArray() > 0.5)[0]
             self.tmpL.set(0.0)
             self.tmp1.set(0.0)
+        # The edge nodes the post-advection reset re-extrapolates for the
+        # current velocity (`_advResetNodes`, set with the face velocities)
+        self._advReset = None
 
         return
 
@@ -519,6 +522,10 @@ class Tectonics(object):
             # changed, so the cached advection operator must be rebuilt.
             getfacevelocity(self.lpoints, nodeVel)
             self._advRebuild = True
+            # the edge nodes the reset re-extrapolates for this velocity
+            # (collective; flat models only, a mesh-global condition)
+            if self.flatModel:
+                self._advReset = self._advResetNodes(nodeVel)
             # The stratigraphy moves with the same node velocity.
             self._stratVel = nodeVel.copy()
             self._stratAdv = None
@@ -943,12 +950,59 @@ class Tectonics(object):
 
         return
 
+    def _advResetNodes(self, nodeVel):
+        """
+        Flat-model only: the domain-edge nodes (owned AND ghost) that the
+        post-advection reset re-extrapolates for the node velocity
+        ``nodeVel``. The advection operator keeps the edge nodes (identity
+        rows), so the reset is what updates them, but it must not lift a
+        base level: an outlet edge node (open or fixed, `outletIDs`) is reset
+        only where the motion brings material in (velocity within 60 degrees
+        of the inward normal, `INFLOW_COS`), a wall node wherever the velocity
+        is not zero (material slides along it), and no node at zero velocity.
+        The outward normal of an edge node is its position minus the mean of
+        its neighbours. Decided on the owned nodes (complete neighbourhoods)
+        and synced to the ghosts. Collective.
+
+        Scratch Vecs: ``self.tmpL``, ``self.tmp1`` (left zeroed).
+
+        :arg nodeVel: (lpoints, 3) node velocity (m/yr), in the frame of
+            ``self.lcoords``
+        :return: local ids of the nodes to reset
+        """
+
+        flag = np.zeros(self.lpoints)
+        b = np.asarray(self.advectBorders, dtype=np.int64)
+        if len(b) > 0:
+            ngb = np.asarray(self.FVmesh_ngbID)[b]
+            ok = ngb >= 0
+            cnt = np.maximum(ok.sum(axis=1), 1)
+            xyz = self.lcoords
+            mean = np.where(ok[:, :, None], xyz[np.where(ok, ngb, 0)], 0.0).sum(axis=1) / cnt[:, None]
+            out = xyz[b] - mean
+            out /= np.maximum(np.linalg.norm(out, axis=1), 1.0e-300)[:, None]
+            v = nodeVel[b]
+            speed = np.linalg.norm(v, axis=1)
+            moving = speed > 0.0
+            inflow = np.einsum("ij,ij->i", v, out) < -INFLOW_COS * speed
+            outlet = np.isin(b, self.outletIDs)
+            flag[b[moving & np.where(outlet, inflow, True)]] = 1.0
+        self.tmpL.setArray(flag)
+        self.localToGlobal(self.tmpL, self.tmp1)
+        self.dm.globalToLocal(self.tmp1, self.tmpL)
+        ids = np.where(self.tmpL.getArray() > 0.5)[0]
+        self.tmpL.set(0.0)
+        self.tmp1.set(0.0)
+        return ids
+
     def _resetEdges(self, lvec, gvec, sentinel):
         """
-        Flat-model only: mark the (non-periodic) domain-edge nodes, owned AND
-        ghost (``_advEdgeHalo``), with ``sentinel`` and re-extrapolate them from
-        their interior neighbours with ``fitedges``, then sync the global Vec.
-        No-op on a global/sphere mesh.
+        Flat-model only: mark the domain-edge nodes to reset for the current
+        velocity (``_advReset``, see `_advResetNodes`: inflow outlet nodes and
+        moving wall nodes; every non-periodic edge node, ``_advEdgeHalo``, if
+        no velocity was set), owned AND ghost, with ``sentinel`` and
+        re-extrapolate them from their interior neighbours with ``fitedges``,
+        then sync the global Vec. No-op on a global/sphere mesh.
 
         Scratch Vecs: none (works on ``lvec``/``gvec``).
 
@@ -961,10 +1015,11 @@ class Tectonics(object):
         if not self.flatModel:
             return
 
+        reset = self._advEdgeHalo if self._advReset is None else self._advReset
         arr = lvec.getArray().copy()
         # Mark ghost edge nodes too (see `_advEdgeHalo` in __init__), so an
         # owned edge node never averages a ghost edge neighbour's raw value.
-        arr[self._advEdgeHalo] = sentinel
+        arr[reset] = sentinel
         arr = fitedges(arr)
         lvec.setArray(arr)
         self.localToGlobal(lvec, gvec)

@@ -121,6 +121,8 @@ The IIOE is formally second order accurate in space and time for 1D advection pr
 
     Similarly we consider that the advected variable at the face is defined by linear interpolation from each connected vertex.
 
+**Domain edges of a flat model.** The advection operator keeps the edge nodes as they are (identity rows), and after each step the edge nodes that need a value are re-extrapolated from their interior neighbours (a length-weighted mean): an outlet edge node (open or fixed boundary, the base level) only where the velocity points into the domain (within 60 degrees of the inward normal: material comes in from outside), a wall node wherever the velocity is not zero (material slides along it). Outlet edges along the motion or downstream of it keep their base level, and nothing is reset at zero velocity. The fields carried with the surface for a coupled code (``setCarried``) are not re-extrapolated.
+
 Two IIOE schemes are available: the first one (`iioe1`)
 uses the technique defined `here <https://www.math.sk/mikula/mo-FVCA6.pdf>`_, the second (`iioe2`) is more computationally demanding but should limit instabilities in regions with large advection velocities (see `paper <https://www.sciencedirect.com/science/article/pii/S0168927414001032>`_).
 

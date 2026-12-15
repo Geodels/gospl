@@ -695,3 +695,81 @@ def test_interp_remap_needs_interp():
     parser.input = {"domain": {"advect": "interp"}}
     parser._extraDomain2()
     assert parser.interpRemap is None
+
+
+def _edge_reset_run(tmp_path, name, scheme, vx):
+    """Flat 20 x 10 km mesh (1 km, jittered inside), open edges, a surface
+    rising from 0 m on the edges to ~500 m inside, no erosion, advected for
+    5 steps of 1 kyr at ``vx`` m/yr along x. Returns (x, y, z0, z)."""
+    import h5py
+    from scipy.spatial import Delaunay
+    from gospl.model import Model
+
+    wd = tmp_path / name
+    wd.mkdir()
+    rng = np.random.default_rng(3)
+    X, Y = np.meshgrid(np.arange(0.0, 20000.1, 1000.0), np.arange(0.0, 10000.1, 1000.0))
+    p = np.column_stack([X.ravel(), Y.ravel()])
+    inner = (p[:, 0] > 0) & (p[:, 0] < 20000) & (p[:, 1] > 0) & (p[:, 1] < 10000)
+    p[inner] += rng.uniform(-0.25, 0.25, (inner.sum(), 2)) * 1000.0
+    z = 500.0 * np.sin(np.pi * p[:, 0] / 20000.0) * np.sin(np.pi * p[:, 1] / 10000.0)
+    h = np.zeros((len(p), 3))
+    h[:, 0] = vx
+    np.savez(wd / "mesh.npz", v=np.column_stack([p, np.zeros(len(p))]),
+             c=Delaunay(p).simplices.astype(np.int64), z=z, h=h)
+    (wd / "in.yml").write_text(
+        "name: edge reset\n"
+        "domain:\n    npdata: ['mesh','v','c','z']\n    flowdir: 1\n"
+        f"    bc: 'oooo'\n    seadepo: False\n    nodep: True\n    advect: '{scheme}'\n"
+        "time:\n    start: 0.\n    end: 5.e3\n    tout: 5.e3\n    dt: 1.e3\n"
+        "spl:\n    K: 0.\n    d: 0.\n    m: 0.5\n"
+        "diffusion:\n    hillslopeKa: 0.\n    hillslopeKm: 0.\n"
+        "sea:\n    position: -1000.\n"
+        "climate:\n  - start: 0.\n    uniform: 0.\n"
+        "tectonics:\n  - start: 0.\n    end: 5.e3\n    hdisp: ['mesh','h']\n"
+        "output:\n    dir: 'out'\n"
+    )
+    cwd = os.getcwd()
+    os.chdir(wd)
+    try:
+        m = Model("in.yml", verbose=False, showlog=False)
+        try:
+            m.runProcesses()
+        finally:
+            m.destroy()
+        with h5py.File("out/h5/topology.p0.h5", "r") as f:
+            xy = f["coords"][:, :2]
+        with h5py.File("out/h5/gospl.1.p0.h5", "r") as f:
+            zz = f["elev"][:].ravel()
+        return xy[:, 0], xy[:, 1], z, zz
+    finally:
+        os.chdir(cwd)
+
+
+@pytest.mark.parametrize("scheme", ["upwind", "iioe2"])
+def test_edge_reset_keeps_the_base_level(tmp_path, scheme):
+    """
+    Protects: the post-advection edge reset of a flat model
+    (`Tectonics._advResetNodes`, 2026-12-15). It re-extrapolated EVERY edge
+    node from its interior neighbours at every step, with or without motion,
+    so an open or fixed edge (the base level) rose towards the relief next to
+    it: 0 m to ~1000 m in 1 Myr on a 10 km landscape at zero velocity, which
+    swamped any comparison of the advection schemes. Now an outlet edge node
+    is reset only where the velocity brings material in.
+
+    At zero velocity nothing moves and nothing is reset: the surface is
+    unchanged. With motion along +x, the edges along the motion (north,
+    south) and the outflow edge (east) keep their 0 m base level; the inflow
+    edge (west) is re-extrapolated from inside.
+    """
+    pytest.importorskip("scipy")
+    pytest.importorskip("h5py")
+    x, y, z0, z = _edge_reset_run(tmp_path, "still", scheme, 0.0)
+    np.testing.assert_allclose(z, z0, rtol=0.0, atol=1.0e-6)
+    x, y, z0, z = _edge_reset_run(tmp_path, "moving", scheme, 0.2)   # 1 km in 5 kyr
+    ns = ((y == 0.0) | (y == 10000.0)) & (x > 0.0) & (x < 20000.0)
+    east = x == 20000.0
+    west = x == 0.0
+    assert np.abs(z[ns]).max() < 1.0e-6
+    assert np.abs(z[east]).max() < 1.0e-6
+    assert z[west].max() > 10.0                     # reset from the relief inside
