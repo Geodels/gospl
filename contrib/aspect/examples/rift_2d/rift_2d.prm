@@ -68,6 +68,9 @@ end
 # `MPI ranks for goSPL` ranks, with the module of gospl_surface.py.
 subsection Mesh deformation
   set Mesh deformation boundary indicators = top: gospl
+  # the side walls' mesh slides vertically with the surface (as in ASPECT's
+  # continental_extension cookbook): without it the two top corners stay at 0 m
+  set Additional tangential mesh velocity boundary indicators = left, right
   subsection goSPL
     set Script path = ./
     set Script name = gospl_surface

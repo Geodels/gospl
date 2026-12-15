@@ -568,7 +568,10 @@ Both are in ``contrib/aspect/examples`` in the goSPL repository:
 
 - ``rift_2d``: ASPECT's 2-D rift test (a 200 km x 100 km lithosphere
   extending at 1 cm/yr) with goSPL on a 200 km x 20 km strip along the
-  profile, on 1 rank:
+  profile, on 1 rank. The side walls' mesh slides vertically with the
+  surface (``Additional tangential mesh velocity boundary indicators = left,
+  right``, as in ASPECT's ``continental_extension`` cookbook); without it the
+  two top corners stay at 0 m while the flanks rise:
 
   .. code-block:: bash
 
@@ -814,8 +817,9 @@ goes in ``$HOME/coupling``; ``<project>`` is your NCI project code.
 The rift example on Gadi
 ^^^^^^^^^^^^^^^^^^^^^^^^
 
-A coupled run of ``contrib/aspect/examples/rift_2d`` as it is in the
-repository: ASPECT 3.2.0-pre (``fb0a70cde``) with deal.II
+A coupled run of ``contrib/aspect/examples/rift_2d`` with the two top
+corners of ASPECT's box held at 0 m (no tangential mesh velocity on the side
+walls): ASPECT 3.2.0-pre (``fb0a70cde``) with deal.II
 9.8.0, Trilinos 16.2.2 and p4est 2.8.7, optimized build, on 4 ranks of a
 Gadi node, goSPL on the first of them. ASPECT's 200 x 100 km box extends at
 1 cm/yr for 1 Myr (50 steps of 20 kyr); goSPL runs its 5 kyr steps on a 200 x
