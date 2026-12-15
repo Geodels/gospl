@@ -25,6 +25,7 @@ Class Model
       ~Model.getOwnedNodes
       ~Model.getField
       ~Model.localFromOwned
+      ~Model.shiftElevation
       ~Model.destroy
 
    .. rubric:: Private Methods
@@ -45,6 +46,7 @@ Public functions
 .. automethod:: model.Model.getOwnedNodes
 .. automethod:: model.Model.getField
 .. automethod:: model.Model.localFromOwned
+.. automethod:: model.Model.shiftElevation
 .. automethod:: model.Model.destroy
 
 

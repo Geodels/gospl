@@ -120,7 +120,7 @@ _DEFAULTS = dict(input=None, datum=0.0, xy_offset=(0.0, 0.0), outer_radius=None,
                  smoothing=None, exchange=None, time_offset=0.0, profile_axis="x",
                  profile_spacing=None, verbose=False, fields_hook=None, relative=False,
                  spinup=0.0, load=None, record=None, replay=None, load_factor=1.0,
-                 advect_relief=False)
+                 advect_relief=False, smooth_motion=False)
 _LOAD = dict(top_density=None, grain_density=2650.0, porosity=0.4, eroded_density=2650.0,
              water_density=1030.0, water=True)
 _cfg = dict(_DEFAULTS)
@@ -166,6 +166,16 @@ def configure(**options):
         shift of a relief it does not hold as a surface load: 150 to 170 m
         rms on land over 1 Myr on the 10 km Earth, more than the erosion).
         For comparison with runs made without the carried field
+    :arg smooth_motion: ``relative=True`` with ``smoothing`` only: goSPL's
+        own surface takes the tectonic change (ASPECT's uplift and the
+        horizontal motion of ASPECT's surface) smoothed as it is returned,
+        so goSPL's elevation minus the carried field stays ASPECT's surface
+        at goSPL's nodes, and only goSPL's relief (carried field) and its
+        erosion and deposition have structure below the exchange spacing.
+        Without it, the tectonic change below the exchange spacing, which
+        ASPECT never sees and nothing removes when the processes are weak,
+        accumulates where the surface velocity converges (a trench) into
+        ridges and troughs of km amplitude
     :arg spinup: ASPECT time (years) until which goSPL is frozen and ASPECT's
         surface moves with ASPECT's vertical velocity (a free surface), to
         let its dynamic topography settle; goSPL time = ASPECT time - spinup
@@ -846,7 +856,8 @@ def update_until(solution, aux):
     sl0 = float(m.sealevel)
     ld = _cfg["load"]
     lf = float(_cfg["load_factor"])
-    if ld is not None or lf != 1.0:
+    smo = bool(_cfg["smooth_motion"]) and r0 is not None and bool(_cfg["smoothing"])
+    if ld is not None or lf != 1.0 or smo:
         m.movedErodep()                 # starts (or resets) the record
     fields = None
     # up, hd: this ASPECT's rates (the motion returned to ASPECT); upg, hdg:
@@ -881,11 +892,26 @@ def update_until(solution, aux):
         m.advance(target)
         m.flushTectonics()
     phase("change returned to ASPECT")
+    # erosion/deposition moved by the horizontal motion over the interval
+    # (read once: each call resets the record)
+    edm = m.movedErodep() if (ld is not None or lf != 1.0 or smo) else None
     dh = m.getField("elev") - h0
     rel = None
     if r0 is not None:
         rel = m.getCarried(_RELIEF) - r0
         dh = dh - rel
+    if smo and nstep >= 1:
+        # goSPL's surface takes the tectonic change of ASPECT's part of it
+        # (goSPL's change minus the advection of the carried field and the
+        # erosion and deposition of the processes) smoothed, as ASPECT
+        # receives it: its part below the exchange spacing is not resolved
+        # by ASPECT's velocity and grows without bound where the surface
+        # velocity converges (a trench). The returned change is unchanged
+        # (smoothed below), so the carried field then gains only the
+        # unsmoothed part of the erosion and deposition. Volume kept
+        # (conservative smoothing).
+        tec = dh - (m.getField("erodep") - e0 - edm)
+        m.shiftElevation(st.smooth(tec) - tec)
     if free > 0.0:
         dh = dh + up * free
     delta = None
@@ -928,7 +954,7 @@ def update_until(solution, aux):
             off0 = np.zeros(m.lpoints) if st.offset is None else st.offset
             off1 = off0 + delta
         corr = _loadCorrection(m, ld, rho_top, h0, e0, sl0, factor=lf, off0=off0, off1=off1,
-                               moved=rel)
+                               moved=rel, edm=edm)
         if off1 is not None:
             st.offset = off1
         dh = dh + corr
@@ -936,7 +962,7 @@ def update_until(solution, aux):
     elif lf != 1.0 and nstep >= 1:
         # without load densities: goSPL's erosion and deposition (their
         # horizontal motion excluded) scaled by load_factor
-        corr = (lf - 1.0) * (m.getField("erodep") - e0 - m.movedErodep())
+        corr = (lf - 1.0) * (m.getField("erodep") - e0 - edm)
         dh = dh + corr
         vol_load = st.volume(corr[st.own])
     if _cfg["smoothing"]:
@@ -968,7 +994,8 @@ def update_until(solution, aux):
     return ret
 
 
-def _loadCorrection(m, ld, rho_top, h0, e0, sl0, factor=1.0, off0=None, off1=None, moved=None):
+def _loadCorrection(m, ld, rho_top, h0, e0, sl0, factor=1.0, off0=None, off1=None, moved=None,
+                    edm=None):
     """
     Change to add to goSPL's change of the topography so that ASPECT's top
     material (density ``rho_top``) carries the real load of the interval
@@ -992,7 +1019,7 @@ def _loadCorrection(m, ld, rho_top, h0, e0, sl0, factor=1.0, off0=None, off1=Non
     if moved is not None:
         h0 = h0 + moved
     sl1 = float(m.sealevel)
-    e = m.getField("erodep") - e0 - m.movedErodep()
+    e = m.getField("erodep") - e0 - (m.movedErodep() if edm is None else edm)
     if off0 is not None:
         h0 = h0 + off0
         h1 = h1 + off1

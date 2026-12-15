@@ -733,6 +733,23 @@ class Model(
             raise KeyError("getField: unknown field %r (one of %s)" % (name, ", ".join(vecs)))
         return getattr(self, vecs[name]).getArray().copy()
 
+    def shiftElevation(self, dz):
+        """
+        Add ``dz`` (m, local array, ghost rows equal to their owners') to the
+        elevation, between steps, without counting it as erosion or
+        deposition: a change of the surface made by a coupled code (e.g. the
+        smoothed tectonic change of `gospl.coupling.aspect`,
+        ``smooth_motion``). Rank-local.
+
+        :arg dz: ``(lpoints,)`` array
+        """
+        dz = np.asarray(dz, dtype=np.float64)
+        if dz.shape != (self.lpoints,):
+            raise ValueError("shiftElevation: expected %d local values, got %s"
+                             % (self.lpoints, dz.shape))
+        self.hLocal.setArray(self.hLocal.getArray() + dz)
+        self.localToGlobal(self.hLocal, self.hGlobal)
+
     def localFromOwned(self, values):
         """
         Local array (``lpoints`` rows, the layout of `setTectonics`) from

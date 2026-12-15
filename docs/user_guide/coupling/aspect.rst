@@ -234,6 +234,12 @@ and the ASPECT parameter file selects the plugin:
      - ``relative=True`` only: also return the horizontal motion of goSPL's
        whole relief (default ``False``). See *Relief that ASPECT does not
        support*
+   * - ``smooth_motion``
+     - ``relative=True`` with ``smoothing`` only: goSPL's own surface takes
+       the tectonic change (ASPECT's uplift and the horizontal motion of
+       ASPECT's surface) smoothed as it is returned to ASPECT (default
+       ``False``). Recommended where the surface velocity converges (a
+       trench); see *Relief that ASPECT does not support*
    * - ``spinup``
      - ASPECT time (years, default 0) until which goSPL is frozen and
        ASPECT's surface moves with ASPECT's own vertical velocity (a free
@@ -356,6 +362,28 @@ or exchange only changes:
   with the checkpoints (``aspect_adapter_relief.npy``); a run restarted from
   a checkpoint without it takes goSPL's elevation at the restart as that
   field.
+- goSPL moves its surface with ASPECT's surface velocity, which ASPECT only
+  resolves at its own surface spacing. Where that velocity converges onto a
+  point where it stops (a trench, where the plate's horizontal velocity
+  changes sign within a few km), the part of the tectonic change below the
+  exchange spacing piles up there: ASPECT never receives it (the returned
+  change is smoothed), its load cannot relax it, and weak surface processes
+  do not remove it. It grows into ridges and troughs of km amplitude in
+  goSPL's surface, held in the carried field, while ASPECT's surface stays
+  a smooth slope. An exact fine-grid solution of the same surface motion
+  builds the same ridges: they come from the velocity field, not from the
+  advection scheme (``iioe2``, less diffusive than ``upwind``, makes them
+  larger), and a finer exchange profile does not remove them, since the
+  velocity is still ASPECT's. ``smooth_motion=True`` lets goSPL's surface
+  take the tectonic change smoothed as it is returned (goSPL's change minus
+  the advection of the carried field and minus its erosion and deposition),
+  so goSPL's surface minus the carried field stays ASPECT's surface at
+  goSPL's nodes and only goSPL's relief, erosion and deposition hold
+  detail below the exchange spacing. The returned change and the volume
+  are unchanged. On the 625 m strip of the Andean margin example (exchange
+  every 3,125 m, processes off, 1 Myr) it brings the second-difference
+  roughness of goSPL's surface near the trench from 81 m to 11 m (ASPECT's
+  17 m) and goSPL's departure from ASPECT's surface from 478 m to 54 m rms.
 - A flat surface is not in balance with the mantle below either: the dynamic
   topography grows on it over the relaxation time of the surface (about
   10 kyr per 10\ :sup:`21` Pa s over 1,000 km). goSPL would take that

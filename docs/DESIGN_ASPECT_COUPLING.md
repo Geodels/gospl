@@ -207,6 +207,25 @@ its own value and ASPECT's finite elements interpolate between them.
   `test_relative_offset_carried` (erosion and load correction: ASPECT's
   surface = goSPL's elevation minus the carried field after every exchange;
   red with the first version), `test_relative_relief_restart`.
+- `smooth_motion=True` (relative coupling with `smoothing`, 2026-12-16):
+  after goSPL's steps of an exchange, the tectonic change of ASPECT's part
+  of goSPL's surface, `tec = (h1 - h0) - rel - (erodep change - moved
+  erodep)`, is replaced by its smoothed form (`Model.shiftElevation(S(tec) -
+  tec)`, the same conservative `(I - L^2 lap)` smoothing as the returned
+  change). Cause: at the trench of the coupled Andes and subduction runs
+  the surface velocity converges onto a stagnation point (+4 to -3 cm/yr
+  within ~5 km); the tectonic change below the exchange spacing piled up
+  there into km ridges and troughs in the carried field (goSPL 2.5 km
+  ridge between ~10 km troughs vs ASPECT's smooth slope; 400-600 m rms
+  departure within 30 km of the trench), present with processes off, as in
+  the exact fine-grid kinematics of the same velocity. Not the smoothing,
+  the carried field, the profile spacing (1562.5 m the same) or goSPL's
+  dt; `iioe2` worse (166 vs 81 m roughness). Mock replay of the Andes
+  run's surface velocities: roughness 81 -> 11 m (ASPECT 17), departure
+  478 -> 54 m rms, ASPECT's surface within 10 m, volume kept. Opt-in
+  (default `False`, byte-identical). Guards: `test_relative_smooth_motion`
+  (flat start, no erosion, a converging velocity: carried field 708 m
+  without, 2e-13 m with), `test_relative_smooth_motion_partition` (np=2).
 - Checks: goSPL flexure must be off (ASPECT carries the load; on both it is
   counted twice); the goSPL mesh must cover ASPECT's surface (box) or be
   global (shell); horizontal motion needs `advect` in the goSPL input

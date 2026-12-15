@@ -50,6 +50,17 @@ def rates_profile(p, t):
     return v * cfg.get("vscale", 1.0)
 
 
+def rates_trench(p, t):
+    # surface velocity converging on a trench at x = 12 km (ASPECT frame):
+    # 4 cm/yr from the left, -2 cm/yr from the right, the vertical velocity
+    # a bump of 1 cm/yr at the stagnation point
+    x = p[:, 0]
+    v = np.zeros((len(p), 2))
+    v[:, 0] = np.interp(x, [11.0e3, 13.0e3], [0.04, -0.02]) / Y
+    v[:, 1] = 0.01 * np.maximum(0.0, 1.0 - np.abs(x - 12.0e3 - 1.0e3 / 3.0) / 2.0e3) / Y
+    return v
+
+
 W = np.array([0.0, 0.0, cfg.get("w", 2.0e-9)])         # rad/yr about z
 VR = cfg.get("vr", 2.0e-3)
 
@@ -79,6 +90,8 @@ if mode == "coupled":
 
     vel = {"box": rates_box, "interp": rates_box, "profile": rates_profile,
            "sphere": rates_sphere}[case]
+    if cfg.get("vel") == "trench":
+        vel = rates_trench
     times = np.array(cfg["times"]) * Y
     if case == "sphere":
         surf = ma.sphere_surface(800, 6371.0e3)
@@ -560,6 +573,56 @@ def test_relative_carried_still_without_motion(tmp_path):
     np.testing.assert_array_equal(c["volrel"], 0.0)
     np.testing.assert_allclose(c["volret"], np.array(c["vol"]) + np.array(c["volload"]),
                                rtol=1e-10, atol=1e-6)
+
+
+def _trench_run(tmp_path, smooth, n_ranks, tag="c"):
+    """Relative coupling on a flat start without erosion, the mock ASPECT's
+    surface velocity converging on a trench (`rates_trench`), 200 kyr."""
+    _flat(tmp_path, scheme="upwind")
+    d = dict(np.load(tmp_path / "flat_advect.npz"))
+    d["z"] = np.zeros_like(d["z"])
+    np.savez(tmp_path / "flat_advect.npz", **d)
+    s = _script(tmp_path, "gs_" + tag, input="flat_advect.yml",
+                xy_offset=(2000.0, 2000.0), profile_spacing=2000.0, smoothing=2000.0,
+                relative=True, smooth_motion=smooth)
+    times = [k * 5.0e3 for k in range(41)]
+    y = tmp_path / "flat_advect.yml"
+    y.write_text(y.read_text().replace("end: 1.e4", "end: 2.e5").replace("tout: 1.e4", "tout: 2.e5"))
+    return _child(tmp_path, n_ranks, dict(case="profile", mode="coupled", script=s, times=times,
+                                          n_ranks=n_ranks, vel="trench", out=tag + ".npz"))
+
+
+@pytest.mark.parametrize("smooth", [False, True])
+def test_relative_smooth_motion(tmp_path, smooth):
+    """``relative=True`` with ``smooth_motion``: where the surface velocity
+    converges (a trench), the tectonic change below the exchange spacing,
+    which ASPECT never receives, piles up at the stagnation point into the
+    carried field (the km-scale wiggles at the trench of the coupled Andes
+    and subduction runs); with ``smooth_motion`` goSPL's surface takes the
+    tectonic change smoothed as it is returned, so on a flat start without
+    erosion the carried field stays zero. The returned volume is goSPL's."""
+    c = _trench_run(tmp_path, smooth, 1)
+    amp = np.abs(c["dh"]).max()
+    assert amp > 300.0                       # the trench moved ASPECT's surface
+    car = np.abs(c["car"]).max()
+    if smooth:
+        assert car < 1.0e-6 * amp
+    else:
+        assert car > 0.3 * amp
+    np.testing.assert_allclose(c["volret"], c["vol"], rtol=1e-8, atol=1e-6 * amp * 16.0e3 ** 2)
+
+
+@pytest.mark.mpi
+def test_relative_smooth_motion_partition(tmp_path):
+    """``smooth_motion`` at np=2 (the smoothing is a collective solve, the
+    elevation shift rank-local on halo-synced values): the carried field
+    stays zero and goSPL's surface is np=1's."""
+    one = _trench_run(tmp_path, True, 1, tag="one")
+    two = _trench_run(tmp_path, True, 2, tag="two")
+    amp = np.abs(one["dh"]).max()
+    assert amp > 300.0
+    assert np.abs(two["car"]).max() < 1.0e-6 * amp
+    np.testing.assert_allclose(two["z"], one["z"], rtol=0, atol=1.0e-6 * amp)
 
 
 def test_relative_relief_restart(tmp_path):
