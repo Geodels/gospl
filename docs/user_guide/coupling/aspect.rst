@@ -197,13 +197,17 @@ and the ASPECT parameter file selects the plugin:
        by linear weights. Set the spacing to that of ASPECT's surface
        vertices (not of the nodes of its quadratic elements): ASPECT's
        surface follows its vertices, linearly between them, and only on that
-       grid does the returned profile hold goSPL's volume
+       grid does the returned profile hold goSPL's volume. ``"aspect"``: the
+       profile points are ASPECT's surface vertices themselves, also on a
+       graded mesh (recommended; see *ASPECT's surface spacing* below)
    * - ``smoothing``
      - length (m) over which the returned change is smoothed, about ASPECT's
        surface spacing when goSPL's mesh is much finer (ASPECT gives each of
        its surface nodes the change at the nearest goSPL node), or to keep
        out of ASPECT's load the wavelengths its elements cannot resolve; the
-       smoothing keeps the volume of the change, open edges included
+       smoothing keeps the volume of the change, open edges included.
+       ``"aspect"``: at each goSPL node, the spacing of ASPECT's surface
+       vertices there (recommended; see *ASPECT's surface spacing* below)
    * - ``exchange``
      - spherical shell or 3-D box: spacing (m) of the points where ASPECT is
        evaluated, instead of every goSPL node (default). Set it to about
@@ -319,6 +323,42 @@ the fields on goSPL's local nodes:
 ``model.sedfacVal`` multiplies goSPL's erodibility ``K`` node by node (leave
 the ``sedfactor`` block out of the goSPL input: its maps would replace it at
 every step). A rock-type compositional field can set it the same way.
+
+ASPECT's surface spacing
+^^^^^^^^^^^^^^^^^^^^^^^^
+
+``smoothing`` and, on a 2-D box, ``profile_spacing`` should match the spacing
+:math:`\Delta` of ASPECT's surface vertices. The smoothing solves
+:math:`(I - L^2\nabla^2)\,s = \Delta h`, which keeps a fraction
+:math:`1/(1 + (2\pi L/\lambda)^2)` of a wavelength :math:`\lambda`. With
+:math:`L = \Delta` the wavelengths ASPECT's surface cannot carry are removed
+(9 % of :math:`2\Delta` kept, 29 % of :math:`4\Delta`) and the resolved ones
+kept (72 % of :math:`10\Delta`, 91 % of :math:`20\Delta`). A much larger
+length also blurs real loads (22 % of :math:`10\Delta` kept at
+:math:`L = 3\Delta`). Without smoothing, when goSPL's mesh is much finer
+than ASPECT's surface, each ASPECT node takes the change at its nearest goSPL
+node, a noisy load. When goSPL's mesh is not finer than ASPECT's surface,
+leave ``smoothing`` unset.
+
+ASPECT has no parameter for :math:`\Delta`: it follows from the geometry
+and the refinement. On a box, :math:`\Delta` = ``X extent`` / (``X
+repetitions`` :math:`\times 2^n`), with :math:`n` the refinement level
+reached at the top (``Initial global refinement`` plus the adaptive levels
+of the top cells): the Andean margin example has 800 km in 8 repetitions and
+level 5 at the top, :math:`\Delta` = 3,125 m. On a shell or a mesh refined
+during the run it is easier to let goSPL measure it:
+``smoothing="aspect"`` and ``profile_spacing="aspect"`` read ASPECT's
+surface nodes, which the ``gospl`` plugin sends at set-up and after each
+mesh refinement, with the degree :math:`p` of ASPECT's mesh deformation
+elements (ASPECT's ``Stokes velocity polynomial degree``, 2 by default):
+these nodes are the support points of the elements, :math:`1/p` of a cell
+apart. On a 2-D box the profile points are then the vertices (every
+:math:`p`-th node along the surface, graded meshes included) and the
+smoothing length at a goSPL node the length of the vertex interval around
+it; on a box or a shell it is :math:`p` times the distance between the
+ASPECT surface nodes nearest to the node. A refined region (a trench, a rift
+axis) gets its own shorter length. A plugin built before it sent the degree
+is read as degree 2, with a message in the log.
 
 Relief that ASPECT does not support
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

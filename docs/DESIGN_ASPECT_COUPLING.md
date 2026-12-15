@@ -226,6 +226,24 @@ its own value and ASPECT's finite elements interpolate between them.
   (default `False`, byte-identical). Guards: `test_relative_smooth_motion`
   (flat start, no erosion, a converging velocity: carried field 708 m
   without, 2e-13 m with), `test_relative_smooth_motion_partition` (np=2).
+- `smoothing="aspect"`, `profile_spacing="aspect"` (2026-12-16): ASPECT's
+  surface spacing from the nodes the plugin sends (`set_mesh_information`,
+  with the mesh deformation degree p, a new key of the plugin; an older
+  build is read as p = 2 with a message). 2-D box: the vertices are every
+  p-th sorted node, the profile points are those vertices (hat weights on
+  unequal intervals, `_setupProfile`) and the smoothing length at a goSPL
+  node is the vertex interval around it, linear between interval midpoints
+  (`_State.aspectSpacing`); box and shell: p times the nearest-neighbour
+  distance of the ASPECT node nearest to the goSPL node. The smoothing
+  operator takes one length per node (`sethillslopecoeff` averages the two
+  nodes of a face, so it stays conservative); it is rebuilt, and the
+  profile set up again, when a mesh refinement changes the nodes. Numbers
+  set by hand keep the earlier code path (bitwise). Guards:
+  `test_profile_spacing_from_aspect` (equal to the hand-set 1000 m, with
+  and without the degree), `test_profile_spacing_from_aspect_graded`
+  (2000/1000/500 m cells: vertices, returned volume, local length),
+  `test_smoothing_from_aspect_3d` (box equal to `smoothing=4000`; shell
+  length within the lattice spacing), `test_aspect_spacing_options_checked`.
 - Checks: goSPL flexure must be off (ASPECT carries the load; on both it is
   counted twice); the goSPL mesh must cover ASPECT's surface (box) or be
   global (shell); horizontal motion needs `advect` in the goSPL input
@@ -475,7 +493,7 @@ libraries`. It differs from ASPECT's `landlab` plugin (ASPECT `4f97e03`) in:
 | the additional quantities are evaluated on every rank, before the branch on the goSPL ranks | `RemotePointEvaluation::process_and_evaluate` is collective over ASPECT's communicator; `landlab` calls it on its own ranks only, so `List of additional ASPECT quantities = strain rate` hangs a run on several ASPECT ranks (also with one Landlab rank) |
 | a destructor calling the module's `finalize()`, releasing the module and freeing the communicator | `main.cc` finalises Python after MPI: goSPL's PETSc objects need releasing while MPI runs |
 | its own numpy C API table (`GOSPL_ARRAY_API`), imported in `initialize` | numpy's C API is initialised per shared object |
-| `set_mesh_information` receives ASPECT's surface nodes (`surface points`, flat, and `dimension`), gathered on every rank before the branch on goSPL's ranks; `landlab` passes `None` | `configure(exchange="aspect")`: goSPL evaluates ASPECT at its nodes, so the nearest-point mapping of `ParallelUnstructuredInterface` is exact |
+| `set_mesh_information` receives ASPECT's surface nodes (`surface points`, flat, `dimension`, and `degree`, the degree of the mesh deformation elements, whose support points the nodes are), gathered on every rank before the branch on goSPL's ranks; `landlab` passes `None` | `configure(exchange="aspect")`: goSPL evaluates ASPECT at its nodes, so the nearest-point mapping of `ParallelUnstructuredInterface` is exact; `smoothing="aspect"` and `profile_spacing="aspect"`: ASPECT's vertex spacing (support points 1/degree of a cell apart; an older plugin without `degree` is read as 2) |
 | checkpoints in `gospl_checkpoints/`, subsection `goSPL`, defaults `Script path = ./`, `Script name = gospl_surface`; no paths into ASPECT's source tree | an external plugin |
 
 One patch to ASPECT itself is recommended for long runs with the stabilized

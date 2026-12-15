@@ -313,9 +313,14 @@ namespace aspect
           // evaluation point of each surface DoF (set_evaluation_points) is
           // its own node and not a neighbour of another lattice.
           std::vector<double> surface_nodes;
+          // degree of the mesh deformation elements: their support points
+          // are 1/degree of a cell apart (goSPL's smoothing="aspect" and
+          // profile_spacing="aspect" recover ASPECT's vertex spacing)
+          unsigned int surface_degree = 1;
           {
             const DoFHandler<dim> &mesh_dof_handler
               = this->get_mesh_deformation_handler().get_mesh_deformation_dof_handler();
+            surface_degree = mesh_dof_handler.get_fe().degree;
             ComponentMask first_component(dim, false);
             first_component.set(0, true);
             const IndexSet boundary_dofs
@@ -360,6 +365,9 @@ namespace aspect
             PyObject *pDim = PyLong_FromLong(dim);
             PyDict_SetItemString(pInfo, "dimension", pDim);
             Py_DECREF(pDim);
+            PyObject *pDeg = PyLong_FromLong(surface_degree);
+            PyDict_SetItemString(pInfo, "degree", pDeg);
+            Py_DECREF(pDeg);
             PyObject *pArgs = PyTuple_Pack(1, pInfo);
             PyObject *pValue = call_gospl(pModule, "set_mesh_information", pArgs);
             Py_DECREF(pArgs);

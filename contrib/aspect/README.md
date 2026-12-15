@@ -21,7 +21,10 @@ Python module functions. Compared with `landlab`:
   own ranks only (a hang with ASPECT on several ranks);
 - the module's `finalize()` is called when the simulator is destroyed, while
   MPI still runs (goSPL releases its PETSc objects cleanly);
-- it needs `ASPECT_WITH_PYTHON` only (not `ASPECT_WITH_LANDLAB`).
+- it needs `ASPECT_WITH_PYTHON` only (not `ASPECT_WITH_LANDLAB`);
+- it sends ASPECT's surface nodes and the degree of its mesh deformation
+  elements to `set_mesh_information` (goSPL's `exchange="aspect"`,
+  `smoothing="aspect"` and `profile_spacing="aspect"`).
 
 Design and limits: `docs/DESIGN_ASPECT_COUPLING.md`; user guide: the page
 *Coupling with ASPECT* of the section *Coupling with other models*.

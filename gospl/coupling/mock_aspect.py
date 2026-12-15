@@ -76,7 +76,7 @@ def sphere_surface(n, radius):
 def run(script, velocity, times, surface, dim=3, spherical=False, n_ranks=1,
         module=None, finalize=True, world=None, on_step=None, checkpoint_at=None,
         resume=None, checkpoint_dir="gospl_checkpoints", fields=None, mesh_info=True,
-        module_state=True):
+        module_state=True, mesh_degree=None):
     """
     Drive the module through ASPECT's calls.
 
@@ -112,6 +112,10 @@ def run(script, velocity, times, surface, dim=3, spherical=False, n_ranks=1,
         sent as zeros unless given here
     :arg mesh_info: send the surface nodes to ``set_mesh_information``
         (the ``gospl`` plugin), or ``None`` (``landlab``)
+    :arg mesh_degree: degree of ASPECT's mesh deformation elements sent with
+        the surface nodes (the ``gospl`` plugin sends it; ``None``: not sent,
+        as an older build): ``surface`` is then read as their support
+        points, ``degree + 1`` per cell
     :arg checkpoint_dir: the checkpoint folder the plugin passes to the
         module (``<ASPECT output>/gospl_checkpoints/`` with the ``gospl``
         plugin, ``landlab_checkpoints/`` with ``landlab``)
@@ -143,6 +147,8 @@ def run(script, velocity, times, surface, dim=3, spherical=False, n_ranks=1,
             info = {"surface points": np.ascontiguousarray(np.asarray(surface, dtype=np.float64)
                                                            .ravel()),
                     "dimension": dim}
+            if mesh_degree is not None:
+                info["degree"] = int(mesh_degree)
         mod.set_mesh_information(info)
         gx = np.asarray(mod.get_grid_x(dim), dtype=np.float64)
         cols = [gx]

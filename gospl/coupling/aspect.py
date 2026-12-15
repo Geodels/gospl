@@ -72,7 +72,8 @@ Conventions:
   the points ASPECT's surface follows).
 - ASPECT gives each of its surface nodes the change at the nearest goSPL
   node. When goSPL's mesh is much finer than ASPECT's surface, set
-  ``smoothing`` (m, about ASPECT's surface spacing): the change is smoothed
+  ``smoothing`` (m, about ASPECT's surface spacing, or ``"aspect"``: that
+  spacing, measured from ASPECT's surface nodes): the change is smoothed
   (``(I - L^2 lap) s = dh``, volume-conserving)
   before it is returned; and, on a shell or a 3-D box, ``exchange`` (m,
   about ASPECT's surface spacing): ASPECT is evaluated at points of that
@@ -135,7 +136,11 @@ def configure(**options):
     :arg datum: goSPL elevation of ASPECT's undeformed top surface (m)
     :arg xy_offset: box: ASPECT x, y minus goSPL x, y (m)
     :arg outer_radius: spherical shell: ASPECT's outer radius (m, required)
-    :arg smoothing: length (m) over which the returned change is smoothed
+    :arg smoothing: length (m) over which the returned change is smoothed,
+        or ``"aspect"``: at each goSPL node, the spacing of ASPECT's surface
+        vertices there (measured from the surface nodes the ``gospl`` plugin
+        sends, `set_mesh_information`; graded and refined meshes get their
+        local spacing, updated after a mesh refinement)
     :arg exchange: spacing (m) of the points where ASPECT is evaluated, on a
         spherical shell or a 3-D box (default: every goSPL node), or
         ``"aspect"``: ASPECT's own surface nodes (the support points of its
@@ -226,7 +231,10 @@ def configure(**options):
         default the mean goSPL node spacing). Set it to the spacing of
         ASPECT's surface vertices (not of the nodes of its quadratic
         elements): ASPECT's surface follows its vertices, linearly between
-        them, and the profile's volume is goSPL's only on that grid
+        them, and the profile's volume is goSPL's only on that grid. Or
+        ``"aspect"``: the profile points are ASPECT's surface vertices
+        themselves (from the surface nodes the ``gospl`` plugin sends; also
+        on a graded mesh)
     :arg verbose: goSPL verbose output and a line per coupling step
     :arg fields_hook: ``f(model, fields)``, called at each ASPECT step before
         goSPL runs, with ``fields`` a dict of ASPECT's other solution fields on
@@ -257,6 +265,13 @@ def configure(**options):
         if not np.isfinite(f) or f < 0.0:
             raise ValueError("configure(load_factor=...): a finite number >= 0")
         options = dict(options, load_factor=f)
+    for key in ("smoothing", "profile_spacing"):
+        v = options.get(key)
+        if isinstance(v, str):
+            if v != "aspect":
+                raise ValueError("configure(%s=...): a length in m, None or 'aspect'" % key)
+        elif v is not None and not (np.isfinite(float(v)) and float(v) > 0.0):
+            raise ValueError("configure(%s=...): a length in m > 0, None or 'aspect'" % key)
     _cfg.update(options)
 
 
@@ -332,20 +347,32 @@ class _State(object):
         lo = self.comm.allreduce(float(uo.min()), op=MPI.MIN)
         hi = self.comm.allreduce(float(uo.max()), op=MPI.MAX)
         sp = _cfg["profile_spacing"]
-        if sp is None:
-            tot = self.comm.allreduce(np.array([self.area.sum(), float(len(self.own))]), op=MPI.SUM)
-            sp = float(np.sqrt(tot[0] / tot[1]))
-        nb = max(2, int(round((hi - lo) / sp)) + 1)
-        self.centres = np.linspace(lo, hi, nb)
-        width = self.centres[1] - self.centres[0]
-        # each node's change is shared between its two nearest profile points
-        # by the linear (hat) weights: the volume of the returned profile,
-        # linear between points, is goSPL's, and a point weighs the nodes on
-        # both sides of it (a bin mean takes the nodes nearest to it only:
-        # on a staggered strip mesh, one sublattice at every other point)
-        uw = np.clip((uo - lo) / width, 0.0, nb - 1.0)
-        self.hat0 = np.minimum(np.floor(uw).astype(int), nb - 2)
-        self.hatT = uw - self.hat0
+        if sp == "aspect":
+            # ASPECT's surface vertices (the same on every rank)
+            self.centres = _aspectVertices()[0]
+            nb = len(self.centres)
+            # hat weights on the (possibly graded) vertices
+            c = self.centres
+            k = np.clip(np.searchsorted(c, uo, side="right") - 1, 0, nb - 2)
+            self.hat0 = k
+            self.hatT = np.clip((uo - c[k]) / (c[k + 1] - c[k]), 0.0, 1.0)
+        else:
+            if sp is None:
+                tot = self.comm.allreduce(np.array([self.area.sum(), float(len(self.own))]),
+                                          op=MPI.SUM)
+                sp = float(np.sqrt(tot[0] / tot[1]))
+            nb = max(2, int(round((hi - lo) / sp)) + 1)
+            self.centres = np.linspace(lo, hi, nb)
+            width = self.centres[1] - self.centres[0]
+            # each node's change is shared between its two nearest profile
+            # points by the linear (hat) weights: the volume of the returned
+            # profile, linear between points, is goSPL's, and a point weighs
+            # the nodes on both sides of it (a bin mean takes the nodes
+            # nearest to it only: on a staggered strip mesh, one sublattice at
+            # every other point)
+            uw = np.clip((uo - lo) / width, 0.0, nb - 1.0)
+            self.hat0 = np.minimum(np.floor(uw).astype(int), nb - 2)
+            self.hatT = uw - self.hat0
         self.binArea = self.comm.allreduce(self._hatSum(self.area), op=MPI.SUM)
         # the profile points belong to goSPL's first rank
         self.points = self.centres[:, None] if self.comm.Get_rank() == 0 else np.zeros((0, 1))
@@ -587,8 +614,11 @@ class _State(object):
         from gospl import PCOMM
 
         m = self.model
-        L = float(_cfg["smoothing"])
         if self._mat is None:
+            if _cfg["smoothing"] == "aspect":
+                L = self.aspectSpacing()
+            else:
+                L = np.full(m.lpoints, float(_cfg["smoothing"]))
             # the operator of the linear hillslope diffusion, without its
             # fixed outlet rows (`_buildDiffMat` holds a flat mesh's open
             # edges): the smoothing only spreads the change, so it keeps its
@@ -596,8 +626,7 @@ class _State(object):
             # towards a strip's open ends, 4 % of the rebound example's mean)
             from gospl._fortran import sethillslopecoeff
 
-            self._mat = m._assembleDiffMat(sethillslopecoeff(m.lpoints,
-                                                             np.full(m.lpoints, L * L)))
+            self._mat = m._assembleDiffMat(sethillslopecoeff(m.lpoints, L * L))
             ksp = petsc4py.PETSc.KSP().create(PCOMM)
             ksp.setType("fgmres")
             ksp.getPC().setType("bjacobi")
@@ -619,6 +648,34 @@ class _State(object):
         m.tmp1.set(0.0)
         m.tmpL.set(0.0)
         return out
+
+    def aspectSpacing(self):
+        """Spacing (m) of ASPECT's surface vertices at goSPL's local nodes
+        (ghost rows equal to their owners': from the coordinates only): on a
+        2-D box the length of the vertex interval around each node (linear
+        between interval midpoints); on a box or a shell the degree of
+        ASPECT's mesh deformation elements times the distance from the
+        ASPECT surface node nearest to the goSPL node to its own nearest
+        neighbour (the support points of degree-p elements are 1/p of a cell
+        apart)."""
+        from scipy.spatial import cKDTree
+
+        m = self.model
+        if self.geom == "profile":
+            v = _aspectVertices()[0]
+            u = m.lcoords[:, self.axis] + float(np.asarray(_cfg["xy_offset"])[self.axis])
+            return np.interp(u, 0.5 * (v[1:] + v[:-1]), np.diff(v))
+        nodes, deg = _aspectNodes, _aspectDegree()
+        if self.geom == "sphere":
+            key = nodes / np.linalg.norm(nodes, axis=1)[:, None] * self.Ra
+            nkey = self.unit * self.Ra
+        else:
+            off = np.asarray(_cfg["xy_offset"], dtype=np.float64)
+            key = nodes[:, :2]
+            nkey = m.lcoords[:, :2] + off
+        tree = cKDTree(key)
+        nn = tree.query(key, k=2)[0][:, 1]
+        return deg * nn[tree.query(nkey)[1]]
 
     def volume(self, f_own):
         from mpi4py import MPI
@@ -714,6 +771,9 @@ def _model(restart=None):
 
 
 _aspectNodes = None
+# degree of ASPECT's mesh deformation elements (None: not sent by the plugin)
+_aspectDeg = None
+_degreeWarned = False
 
 
 def set_mesh_information(info):
@@ -724,7 +784,7 @@ def set_mesh_information(info):
     ``configure(exchange="aspect")``; ``None`` otherwise (ASPECT's
     ``landlab`` plugin, older builds of ``gospl``). If the nodes change (a
     mesh refinement), the exchange is built again."""
-    global _aspectNodes
+    global _aspectNodes, _aspectDeg
     st = _model()
     if isinstance(info, dict) and "surface points" in info:
         dim = int(info.get("dimension", 3))
@@ -734,9 +794,47 @@ def set_mesh_information(info):
             nodes = np.column_stack([nodes, np.zeros(len(nodes))])
         changed = _aspectNodes is None or not np.array_equal(_aspectNodes, nodes)
         _aspectNodes = nodes
-        if changed and st.dim is not None and _cfg["exchange"] == "aspect":
-            st._setupCoarse("aspect")
+        _aspectDeg = int(info["degree"]) if "degree" in info else None
+        if changed and st.dim is not None:
+            if _cfg["exchange"] == "aspect" and st.geom != "profile":
+                st._setupCoarse("aspect")
+            if _cfg["profile_spacing"] == "aspect" and st.geom == "profile":
+                st._setupProfile()
+            if _cfg["smoothing"] == "aspect":
+                st.destroy()            # rebuilt with the new spacing
     return None
+
+
+def _aspectDegree():
+    """Degree of ASPECT's mesh deformation elements (the ``gospl`` plugin
+    sends it; ASPECT's default Stokes velocity degree, 2, when an older
+    build does not)."""
+    global _degreeWarned
+    if _aspectDeg is not None:
+        return _aspectDeg
+    if not _degreeWarned and _model().comm.Get_rank() == 0:
+        print("[gospl-aspect] the gospl plugin did not send the degree of ASPECT's surface "
+              "elements: taken as 2 (ASPECT's default Stokes velocity degree; rebuild the "
+              "plugin, contrib/aspect, to send it)", flush=True)
+    _degreeWarned = True
+    return 2
+
+
+def _aspectVertices():
+    """2-D box: ASPECT's surface vertices along the profile (x, ASPECT's
+    frame, sorted) and the degree of its elements. Each surface cell holds
+    ``degree + 1`` support points, its two vertices at the ends, so the
+    vertices are every ``degree``-th of the sorted nodes."""
+    if _aspectNodes is None:
+        raise ValueError("configure(profile_spacing='aspect' or smoothing='aspect'): ASPECT's "
+                         "plugin did not send its surface nodes (use the gospl plugin, "
+                         "contrib/aspect)")
+    deg = _aspectDegree()
+    x = np.unique(_aspectNodes[:, 0])
+    if (len(x) - 1) % deg != 0:
+        raise ValueError("ASPECT's %d surface nodes along the profile do not make cells of "
+                         "degree %d" % (len(x), deg))
+    return x[::deg], deg
 
 
 def get_grid_x(dim):

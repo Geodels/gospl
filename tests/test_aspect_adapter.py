@@ -98,6 +98,9 @@ if mode == "coupled":
         dim, sph = 3, True
     elif case == "profile":
         surf = ma.profile_surface(2000.0, 18000.0, 33, 30.0e3)
+        if cfg.get("surf_x") is not None:
+            sx = np.asarray(cfg["surf_x"], dtype=np.float64)
+            surf = np.column_stack([sx, np.full(len(sx), 30.0e3)])
         dim, sph = 2, False
     else:
         surf = ma.box_surface(2000.0, 18000.0, 2000.0, 18000.0, 9, 9, 30.0e3)
@@ -111,7 +114,8 @@ if mode == "coupled":
     res = ma.run(cfg["script"], vel, times, surf, dim=dim, spherical=sph,
                  n_ranks=cfg["n_ranks"], finalize=False, on_step=on_step,
                  checkpoint_at=cfg.get("checkpoint_at"), resume=cfg.get("resume"),
-                 module_state=cfg.get("module_state", True))
+                 module_state=cfg.get("module_state", True),
+                 mesh_degree=cfg.get("degree"), mesh_info=cfg.get("mesh_info", True))
     out = {}
     if world.Get_rank() < cfg["n_ranks"]:
         import gospl
@@ -120,6 +124,8 @@ if mode == "coupled":
         area = gather_fields(m, gospl.COMM, m.larea)[0]
         car = m.getCarried(A._RELIEF)
         car = gather_fields(m, gospl.COMM, car)[0] if car is not None else None
+        spc = (gather_fields(m, gospl.COMM, A._st.aspectSpacing())[0]
+               if cfg.get("spacing") else None)
         hist = A._st.history
         npts = gospl.COMM.allreduce(len(A._st.points))
         if case == "sphere" and not A._st.coarse:
@@ -145,6 +151,8 @@ if mode == "coupled":
                        disp_steps=np.array([h["displacement"] for h in res["history"]]))
             if car is not None:
                 out["car"] = car
+            if spc is not None:
+                out["L"] = spc
             if case == "sphere" and not A._st.coarse:
                 out["herr"] = max(e[0] for e in errs)
                 out["uerr"] = max(e[1] for e in errs)
@@ -325,6 +333,112 @@ def test_profile_coupling(tmp_path):
     # a bin mean (each node to its nearest point only) differs
     b = np.rint(u).astype(int)
     assert np.abs(c["dh"] - np.bincount(b, a * dz, nb) / np.bincount(b, a, nb)).max() > 1e-6
+
+
+@pytest.mark.parametrize("degree", [2, None])
+def test_profile_spacing_from_aspect(tmp_path, degree):
+    """``profile_spacing="aspect"`` and ``smoothing="aspect"`` on a 2-D box:
+    the 33 surface nodes the plugin sends (500 m apart) are the support
+    points of degree-2 elements, so ASPECT's vertices are 1000 m apart; the
+    run equals the one with both set by hand to 1000 m. ``degree=None``: an
+    older plugin that does not send the degree, taken as 2 (ASPECT's
+    default)."""
+    _flat(tmp_path)
+    runs = {}
+    for tag, opts in (("hand", dict(profile_spacing=1000.0, smoothing=1000.0)),
+                      ("auto", dict(profile_spacing="aspect", smoothing="aspect"))):
+        s = _script(tmp_path, "gs_" + tag, input="flat_advect.yml",
+                    xy_offset=(2000.0, 2000.0), **opts)
+        runs[tag] = _child(tmp_path, 1, dict(case="profile", mode="coupled", script=s,
+                                             times=TIMES, n_ranks=1, degree=degree,
+                                             spacing=tag == "auto", out=tag + ".npz"))
+    hand, auto = runs["hand"], runs["auto"]
+    np.testing.assert_allclose(auto["centres"], hand["centres"], rtol=0, atol=1e-9)
+    np.testing.assert_allclose(auto["L"], 1000.0, rtol=1e-12)
+    assert np.abs(hand["dh"]).max() > 1.0
+    np.testing.assert_allclose(auto["dh"], hand["dh"], rtol=0, atol=1e-9 * np.abs(hand["dh"]).max())
+    np.testing.assert_allclose(auto["z"], hand["z"], rtol=0, atol=1e-9)
+
+
+def test_profile_spacing_from_aspect_graded(tmp_path):
+    """``profile_spacing="aspect"`` on a graded ASPECT surface (cells of
+    2000 m, then 1000 m, then 500 m, degree 2): the profile points are the
+    vertices, the hat weights follow the unequal intervals so the returned
+    volume is goSPL's, and ``smoothing="aspect"`` takes each node's local
+    vertex spacing."""
+    _flat(tmp_path)
+    verts = np.concatenate([np.arange(2000.0, 8000.0, 2000.0), np.arange(8000.0, 13000.0, 1000.0),
+                            np.arange(13000.0, 18000.1, 500.0)])
+    sx = np.unique(np.concatenate([verts, 0.5 * (verts[1:] + verts[:-1])]))
+    s = _script(tmp_path, "gospl_surface", input="flat_advect.yml", xy_offset=(2000.0, 2000.0),
+                profile_spacing="aspect", smoothing="aspect")
+    c = _child(tmp_path, 1, dict(case="profile", mode="coupled", script=s, times=TIMES,
+                                 n_ranks=1, degree=2, surf_x=sx.tolist(), spacing=True,
+                                 out="c.npz"))
+    np.testing.assert_array_equal(c["centres"], verts)
+    vol, ret = np.asarray(c["vol"]), np.asarray(c["volret"])
+    moved = np.abs(vol) > 0
+    assert moved.any()
+    np.testing.assert_allclose(ret[moved], vol[moved], rtol=1e-10)
+    x = np.load(tmp_path / "flat_advect.npz")["v"][:, 0] + 2000.0
+    L = c["L"]
+    np.testing.assert_allclose(L[x < 7000.0], 2000.0)
+    np.testing.assert_allclose(L[(x > 9000.0) & (x < 12000.0)], 1000.0)
+    np.testing.assert_allclose(L[x > 13500.0], 500.0)
+
+
+@pytest.mark.parametrize("case", ["box", "sphere"])
+def test_smoothing_from_aspect_3d(tmp_path, case):
+    """``smoothing="aspect"`` on a 3-D box (a 9 x 9 grid of surface nodes
+    2000 m apart, degree 2: vertices 4000 m apart) and a shell (800 nodes
+    sent, degree 1): the smoothing length is the degree times the distance
+    between ASPECT's surface nodes, and the box run equals the one with
+    ``smoothing=4000``."""
+    if case == "box":
+        _flat(tmp_path)
+        base = dict(input="flat_advect.yml", xy_offset=(2000.0, 2000.0))
+        deg, hand = 2, 4000.0
+    else:
+        _sphere(tmp_path)
+        yml = tmp_path / "sph.yml"
+        yml.write_text(yml.read_text().replace("    K: 1.e-6", "    K: 0."))
+        base = dict(input="sph.yml", outer_radius=6371.0e3)
+        deg, hand = 1, None
+    s = _script(tmp_path, "gs_auto", smoothing="aspect", **base)
+    auto = _child(tmp_path, 1, dict(case=case, mode="coupled", script=s, times=TIMES, n_ranks=1,
+                                    degree=deg, spacing=True, out="auto.npz"))
+    L = auto["L"]
+    if case == "box":
+        np.testing.assert_allclose(L, hand, rtol=1e-12)
+        s = _script(tmp_path, "gs_hand", smoothing=hand, **base)
+        ref = _child(tmp_path, 1, dict(case=case, mode="coupled", script=s, times=TIMES,
+                                       n_ranks=1, out="hand.npz"))
+        np.testing.assert_allclose(auto["z"], ref["z"], rtol=0, atol=1e-9)
+        np.testing.assert_allclose(auto["disp"], ref["disp"], rtol=0, atol=1e-9)
+    else:
+        # 800 quasi-uniform nodes on the sphere: about sqrt(4 pi R^2 / 800)
+        # apart (Fibonacci lattice nearest neighbours, 0.85-1.0 of it)
+        d = np.sqrt(4.0 * np.pi * 6371.0e3 ** 2 / 800.0)
+        assert 0.7 * d < L.min() and L.max() < 1.1 * d
+
+
+def test_aspect_spacing_options_checked(tmp_path):
+    """``smoothing``/``profile_spacing`` take a positive length, None or
+    'aspect'; ``"aspect"`` without the plugin's surface nodes stops with a
+    message."""
+    import gospl.coupling.aspect as A
+
+    for bad in ("auto", -1.0, 0.0):
+        with pytest.raises(ValueError):
+            A.configure(smoothing=bad)
+        with pytest.raises(ValueError):
+            A.configure(profile_spacing=bad)
+    _flat(tmp_path)
+    s = _script(tmp_path, "gs", input="flat_advect.yml", xy_offset=(2000.0, 2000.0),
+                profile_spacing="aspect")
+    with pytest.raises(AssertionError, match="did not send its surface nodes"):
+        _child(tmp_path, 1, dict(case="profile", mode="coupled", script=s, times=TIMES,
+                                 n_ranks=1, mesh_info=False, out="c.npz"))
 
 
 def _sphere(tmp):
