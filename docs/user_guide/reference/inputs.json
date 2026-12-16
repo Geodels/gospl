@@ -493,7 +493,7 @@
     "key": "pitInletBias",
     "unit": "- (0 to 1)",
     "default": "0.10 (0.50 when the diffusion block is absent)",
-    "meaning": "Fraction of each pit deposit concentrated at its inlets (delta seed); the rest fills from the bottom.",
+    "meaning": "Fraction of each pit deposit concentrated at its inlets (delta seed), where the rivers reach the water: the rim of a spilling lake, the shoreline of a lake below its spill level; the rest fills from the bottom. No inlet pile in a depression without water.",
     "range": "0 to 0.5 (example 0.4)",
     "resolution": "none",
     "notes": "Clamped to [0, 1]. Code default differs with and without the block (0.10 vs 0.50). Different from strata: pitInletBias (per fraction, dual lithology)."

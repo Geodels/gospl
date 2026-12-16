@@ -1823,6 +1823,85 @@ def test_large_lake_fill_spreads_below_the_surface(tmp_path, nproc):
     assert r.returncode == 0 and (tmp_path / "ok").exists(), r.stdout[-3000:] + r.stderr[-3000:]
 
 
+_LOW_LAKE_CHILD = _LARGE_LAKE_CHILD.split("MPI.COMM_WORLD.Barrier()")[0] + r"""MPI.COMM_WORLD.Barrier()
+model = Model("basin.yml", verbose=False, showlog=False)
+try:
+    model.applyForces()
+    model.flowAccumulation()                   # receivers for the inlets
+    model.fillElevation(sed=True)
+    hl = model.hLocal.getArray().copy()
+    own = model.inIDs == 1
+    p = int(np.argmax(model.pitParams[:, 0]))
+    vol = model.pitParams[p, 0]
+    inp = model.pitIDs == p
+    model.nl_pit_inlet_bias = 0.8
+    sel = np.zeros(len(model.pitParams), dtype=bool)
+    sel[p] = True
+    LW = 400.0                                 # floor ~200 m, rim 1000 m
+    for case in ("lake", "dry"):
+        if case == "lake":
+            model._waterSurf = np.where(inp & (hl < LW), LW, hl)
+        else:
+            model._waterSurf = hl.copy()
+        for FRAC in (1.0e-3, 2.0e-2):
+            depo = np.zeros(len(model.pitParams))
+            depo[p] = FRAC * vol
+            delta = model._diffuseLargePit(hl, depo, sel)
+            got = COMM.allreduce(float(model.larea[own] @ delta[own]))
+            assert abs(got - depo[p]) <= 1.0e-9 * depo[p], (case, FRAC, got / depo[p])
+            if case == "lake":
+                # nothing on the dry slopes, nothing above the water
+                top = np.maximum(LW, hl)
+                above = COMM.allreduce(float(np.max((hl + delta - top)[own & inp], initial=-np.inf)),
+                                       op=MPI.MAX)
+                assert above <= 1.0e-9, (case, FRAC, above)
+            else:
+                # bottom-up only: nothing on the upper half of the basin
+                rim = COMM.allreduce(float(np.max(delta[own & inp & (hl > 600.0)], initial=0.0)),
+                                     op=MPI.MAX)
+                assert rim <= 1.0e-9, (case, FRAC, rim)
+finally:
+    model.destroy()
+if MPI.COMM_WORLD.rank == 0:
+    open("ok", "w").write("ok")
+"""
+
+
+@pytest.mark.parametrize("nproc", [1, pytest.param(3, marks=pytest.mark.mpi)])
+def test_large_pit_deposit_stays_in_its_lake(tmp_path, nproc):
+    """
+    Protects: `SEDMesh._diffuseLargePit` with a lake below the spill level
+    of its depression (`_pitWaterState`, shoreline inlets of
+    `_identifyPitInlets`), and a dry depression, at np=1 and np=3.
+
+    Silent failure prevented (2026-12-16, the rift of a coupled ASPECT run):
+    a closed rift whose evaporating lake stood 4.7 km below the crests (the
+    spill level) took its inlets on the rim, so `pitInletBias` (0.8) put
+    80 % of every deposit on the top of the border scarps, 125 m a step,
+    far above the water; ASPECT's outward motion then carried the pile onto
+    the shoulders as km-thick wedges.
+
+    Invariant: in a basin with its floor at ~200 m and its rim at 1000 m,
+    with the water at 400 m and `pitInletBias` 0.8, the deposit (1e-3 and
+    2e-2 of the basin volume) keeps its volume to 1e-9 and nothing lies
+    above the water; with no water at all, nothing lands above 600 m.
+    """
+    import shutil
+    import subprocess
+    import sys
+
+    from _helpers import MPI_TIMEOUT, mpi_child_env
+
+    if nproc > 1 and shutil.which("mpirun") is None:
+        pytest.skip("mpirun not on PATH")
+    (tmp_path / "child.py").write_text(_LOW_LAKE_CHILD)
+    cmd = ([sys.executable] if nproc == 1 else
+           ["mpirun", "-n", str(nproc), sys.executable]) + ["child.py"]
+    r = subprocess.run(cmd, cwd=tmp_path, env=mpi_child_env(), capture_output=True,
+                       text=True, timeout=MPI_TIMEOUT)
+    assert r.returncode == 0 and (tmp_path / "ok").exists(), r.stdout[-3000:] + r.stderr[-3000:]
+
+
 # ---------------------------------------------------------------------------
 # River incision stops at sea level (SPL._seaLevelFloor, 2026-12-13)
 # ---------------------------------------------------------------------------

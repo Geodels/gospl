@@ -19,6 +19,7 @@ if "READTHEDOCS" not in os.environ:
     from gospl._fortran import sedsweep
     from gospl._fortran import sedsweepc
 from gospl.flow.flowplex import csr_for_fortran
+from gospl.tools.constants import FILL_LEVEL_TOL
 
 MPIrank = PCOMM.Get_rank()
 
@@ -1389,12 +1390,20 @@ class SEDMesh(object):
             tilt[bad] = 0.0
         return delta + tilt
 
-    def _identifyPitInlets(self):
+    def _identifyPitInlets(self, wet=None, low=None):
         """
         Identify cells that receive flow from a donor outside their own pit.
         These are the natural inlets where upstream sediment enters a
         depression, used as the initial-pile location for the non-linear
         diffusion path in large/deep partially-filled pits.
+
+        With ``wet`` (lake cells, per node) and ``low`` (per pit: its water
+        stands below the spill level), the inlets of a ``low`` pit are its
+        lake cells that receive flow from a dry cell (inside or outside the
+        pit): the shoreline where the rivers reach the water. The rim of such
+        a depression lies above the water, often far above it (a closed basin
+        where evaporation keeps the lake low), and a pile there built
+        stratigraphy on dry slopes.
 
         Donors are OWNED nodes only: a ghost's initial receivers (``rcvIDi``)
         come from its truncated local neighbourhood and can be wrong, and an
@@ -1426,6 +1435,11 @@ class SEDMesh(object):
         dst_in_pit = dst_pit >= 0
         cross_pit = src_pit != dst_pit
         owned_src = self.inIDs[src] == 1
+        if wet is not None and low is not None and low.any():
+            dlow = np.zeros(dst.size, dtype=bool)
+            dlow[dst_in_pit] = low[dst_pit[dst_in_pit]]
+            shore = wet[dst] & ~wet[src]
+            cross_pit = np.where(dlow, shore, cross_pit)
         inlet_edges = dst_in_pit & cross_pit & owned_src
 
         cnt = np.zeros(self.lpoints, dtype=np.float64)
@@ -1435,6 +1449,40 @@ class SEDMesh(object):
         self.localToGlobal(self.tmpL, self.tmp, addv=petsc4py.PETSc.InsertMode.ADD_VALUES)
         self.dm.globalToLocal(self.tmp, self.tmpL)
         return self.tmpL.getArray() > 0.5
+
+    def _pitWaterState(self, hl):
+        """
+        Water in each depression, from the water surface of the step's last
+        flow accumulation (`flowplex`, ``self._waterSurf``).
+
+        :arg hl: local elevation prior deposition
+
+        :return: ``wet`` (per node: a pit cell under water), ``low`` (per pit:
+            it holds water whose surface stands more than ``FILL_LEVEL_TOL``
+            below the spill level, a lake closed by evaporation or still
+            filling), ``dry`` (per pit: no cell under water) and ``level`` (per
+            pit: the water surface, -inf without water). ``None, None, None,
+            None`` before any flow accumulation. Collective (three
+            reductions).
+        """
+
+        ws = getattr(self, "_waterSurf", None)
+        have = COMM.allreduce(ws is not None and len(ws) == self.lpoints, op=MPI.LAND)
+        if not have:  # mpi-lint: ok `have` is reduced with LAND, the same on every rank
+            return None, None, None, None
+        num_pits = len(self.pitParams)
+        inp = self.pitIDs >= 0
+        wet = inp & (ws > hl + FILL_LEVEL_TOL)
+        own = wet & (self.inIDs == 1)
+        nwet = wsum(self.pitIDs[own], np.ones(int(own.sum())), num_pits)
+        COMM.Allreduce(MPI.IN_PLACE, nwet, op=MPI.SUM)
+        # per pit: [water surface, gap below the spill level], maxima
+        mx = np.full((2, num_pits), -np.inf)
+        np.maximum.at(mx[0], self.pitIDs[own], ws[own])
+        np.maximum.at(mx[1], self.pitIDs[own], (self.lFill - ws)[own])
+        COMM.Allreduce(MPI.IN_PLACE, mx, op=MPI.MAX)
+        low = (nwet > 0) & (mx[1] > FILL_LEVEL_TOL)
+        return wet, low, nwet == 0, mx[0]
 
     def _diffuseLargePit(self, hl, depo, pit_select):
         """
@@ -1461,8 +1509,17 @@ class SEDMesh(object):
         # Build node-level mask for selected pits
         sel_node = np.isin(self.pitIDs, active)
 
+        # Water in the pits: a lake below its spill level gets its inlets at
+        # its shoreline and no deposit above its surface; a dry pit fills
+        # bottom-up (no inlet pile). Without a flow accumulation (wet None)
+        # every pit keeps the rim inlets.
+        wet, low, dry, lake_lvl = self._pitWaterState(hl)
+        if wet is None:
+            low = np.zeros(num_pits, dtype=bool)
+            dry = np.zeros(num_pits, dtype=bool)
+
         # Identify inlets among selected pits
-        inlet_mask = self._identifyPitInlets() & sel_node
+        inlet_mask = self._identifyPitInlets(wet=wet, low=low) & sel_node
 
         # Per-pit inlet count (globally)
         inlet_count = np.zeros(num_pits, dtype=np.float64)
@@ -1477,8 +1534,8 @@ class SEDMesh(object):
         # Pits in the active set that have no detected inlet on any rank
         # (rare; can happen for orphan basins with all-flat boundaries) fall
         # back to the highest in-pit cell as a one-cell pile.
-        no_inlet = active[inlet_count[active] == 0]
-        if no_inlet.size > 0:  # mpi-lint: ok no_inlet from active and the Allreduced inlet_count
+        no_inlet = active[(inlet_count[active] == 0) & ~dry[active]]
+        if no_inlet.size > 0:  # mpi-lint: ok no_inlet from active, the Allreduced inlet_count and dry
             # Batched two-step reduction so the cost is independent of
             # len(no_inlet). Step 1 finds the global max elevation per pit;
             # step 2 finds which rank held that max (lowest rank wins ties).
@@ -1490,9 +1547,10 @@ class SEDMesh(object):
             local_top_elev = np.full(num_pits, -np.inf, dtype=np.float64)
             local_top_idx = np.full(num_pits, -1, dtype=np.int64)
             for p in no_inlet:
-                pit_local = np.where(
-                    (self.pitIDs == p) & (self.inIDs == 1)
-                )[0]
+                cand = (self.pitIDs == p) & (self.inIDs == 1)
+                if low[p]:
+                    cand &= wet                # the highest cell under water
+                pit_local = np.where(cand)[0]
                 if pit_local.size > 0:
                     k = np.argmax(hl[pit_local])
                     local_top_elev[p] = hl[pit_local[k]]
@@ -1536,6 +1594,7 @@ class SEDMesh(object):
         # blocky artefact produced by a pure inlet-point pile. The fraction
         # is configurable via the `nlPitInletBias` YAML key (clamped [0, 1]).
         bias_frac = self.nl_pit_inlet_bias
+        bias_p = np.where(dry, 0.0, bias_frac)       # dry pits: bottom-up only
 
         # Target lake water level per active pit: the level at which the
         # bottom-up fill holds depo, solved by _pitLevelExact from the table
@@ -1576,7 +1635,7 @@ class SEDMesh(object):
         denom_node = denom[pit_safe]
         ok = (denom_node > 0) & sel_node
         delta_init[ok] = (
-            (1.0 - bias_frac)
+            (1.0 - bias_p[pit_safe[ok]])
             * depo[pit_safe[ok]]
             * water_depth[ok]
             / np.maximum(denom_node[ok], 1e-30)
@@ -1585,7 +1644,7 @@ class SEDMesh(object):
         # Inlet bias: bias_frac * depo[p] / (n_inlets * area). For pits where
         # the bathymetric baseline is degenerate (denom == 0) fall back to
         # the original inlet-only behaviour so all the volume is still placed.
-        bias_at_inlet = np.where(denom > 0, bias_frac, 1.0)
+        bias_at_inlet = np.where(denom > 0, bias_p, 1.0)
         if inlet_mask.any():
             iIDs = np.where(inlet_mask)[0]
             for c in iIDs:
@@ -1632,8 +1691,15 @@ class SEDMesh(object):
         # the lake with it (+7.7 m in 70 kyr; 2026-12-05). What lies above
         # the surface is laid down bottom-up on the deposited surface at its
         # exact level, so each pit keeps its volume. Collective.
+        # A lake standing below its spill level (closed by evaporation, or
+        # still filling) caps the deposit at its water surface instead: above
+        # it lie the dry slopes of the depression (2026-12-16).
         owned = (self.inIDs == 1) & sel_node
         over = np.maximum(hl + delta_smooth - self.lFill, 0.0)
+        if low.any():
+            nlow = sel_node & low[pit_safe]
+            cap = np.maximum(np.minimum(lake_lvl[pit_safe], self.lFill), hl)
+            over = np.where(nlow, np.maximum(hl + delta_smooth - cap, 0.0), over)
         over[~sel_node] = 0.0
         excess = wsum(self.pitIDs[owned], (over * self.larea)[owned], num_pits)
         COMM.Allreduce(MPI.IN_PLACE, excess, op=MPI.SUM)

@@ -33,6 +33,7 @@ Class SEDMesh
       ~SEDMesh._spillCoords
       ~SEDMesh._addPitMicroTilt
       ~SEDMesh._identifyPitInlets
+      ~SEDMesh._pitWaterState
       ~SEDMesh._diffuseLargePit
       ~SEDMesh._pitFineFraction
       ~SEDMesh._pitProvFraction
@@ -61,6 +62,7 @@ Private functions
 .. automethod:: sed.sedplex.SEDMesh._spillCoords
 .. automethod:: sed.sedplex.SEDMesh._addPitMicroTilt
 .. automethod:: sed.sedplex.SEDMesh._identifyPitInlets
+.. automethod:: sed.sedplex.SEDMesh._pitWaterState
 .. automethod:: sed.sedplex.SEDMesh._diffuseLargePit
 .. automethod:: sed.sedplex.SEDMesh._pitFineFraction
 .. automethod:: sed.sedplex.SEDMesh._pitProvFraction

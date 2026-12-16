@@ -2226,6 +2226,11 @@ class FAMesh(object):
         if getattr(self, "gwRiverLoad", False):
             self._soluteSurf = self.waterFilled.copy()
 
+        # Keep the water surface (m): the large-depression deposit
+        # (`sedplex._diffuseLargePit`) puts its inlet pile at the shoreline of
+        # a lake that stands below its spill level, not on the depression's rim.
+        self._waterSurf = self.waterFilled.copy()
+
         # Get water level
         self.waterFilled -= hl
         self.profiler.stop("flow_dist")

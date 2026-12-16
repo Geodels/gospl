@@ -116,13 +116,13 @@ When a depression is *both* large in volume (``volume >= nlPitVolume``) and deep
 
       \mathrm{\delta_i^{bath}} = \mathrm{(1 - b)\; \frac{V_s^{in}\; w_i}{\sum_j w_j \Omega_j},\quad w_i = \max(0,\; \eta^t - \eta_i)}
 
-2. An **inlet bias** that concentrates the remaining fraction :math:`\mathrm{b}` of the volume at the cells where flow enters the depression from outside (the natural delta-formation cells):
+2. An **inlet bias** that concentrates the remaining fraction :math:`\mathrm{b}` of the volume at the inlets, the cells where the rivers reach the water (the natural delta-formation cells). When the lake reaches the spill level, these are the depression's cells that receive flow from outside it. When the water stands below the spill level (a lake closed by evaporation, or one that has not filled yet), they are the lake cells that receive flow from a dry cell: the shoreline, not the rim of the depression, which can lie far above the water. A depression with no water at all fills bottom-up only (:math:`\mathrm{b = 0}`):
 
    .. math::
 
       \mathrm{\delta_c^{inlet}} = \mathrm{\frac{b\; V_s^{in}}{n_{\text{inlets}}\; \Omega_c}}
 
-The combined initial pile is then passed through the marine-style non-linear diffusion solver (with coefficient ``nlPitK``), restricted to the in-pit cells, so neither contribution can spill out of the basin. A per-pit mass rescale absorbs any boundary drift introduced by the diffusion. Finally the deposit is capped at the lake surface (:math:`\mathrm{\eta_i + \delta_i \le \eta^f_i}`, the depression-filled surface): what the inlet pile and the diffusion put above the water is laid down bottom-up on the deposited surface, at the level that holds that volume, so each depression keeps its volume.
+The combined initial pile is then passed through the marine-style non-linear diffusion solver (with coefficient ``nlPitK``), restricted to the in-pit cells, so neither contribution can spill out of the basin. A per-pit mass rescale absorbs any boundary drift introduced by the diffusion. Finally the deposit is capped at the lake surface (:math:`\mathrm{\eta_i + \delta_i \le \eta^w_i}`, with :math:`\mathrm{\eta^w}` the depression-filled surface :math:`\mathrm{\eta^f}`, or the water surface of the step's flow accumulation when the water stands below the spill level, in which case the dry cells of the depression receive nothing): what the inlet pile and the diffusion put above the water is laid down bottom-up on the deposited surface, at the level that holds that volume, so each depression keeps its volume. That level rises above the water only once the sediment has filled the lake.
 
 The target level :math:`\mathrm{\eta^t}` of the baseline is solved like the level of path 1 (``_pitLevelExact``).
 
