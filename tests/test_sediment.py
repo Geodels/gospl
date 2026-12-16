@@ -1945,6 +1945,72 @@ if MPI.COMM_WORLD.rank == 0:
 """
 
 
+_PIT_SLOPE_DEPTH_CHILD = _PIT_SLOPE_CHILD.split("    delta = model._diffuseLargePit")[0] + r"""    import os
+    from gospl.tools.constants import PIT_SLOPE_REL_FLOOR
+    D = 20.0
+    S = 2.0e-3
+    model.nl_pit_slope = S
+    # GOSPL_TEST_DEPTH_OFF=1: the same bound with the option off (it must fail)
+    model.nl_pit_slope_depth = 0.0 if os.environ.get("GOSPL_TEST_DEPTH_OFF") else D
+    delta = model._diffuseLargePit(hl, depo, sel)
+    got = COMM.allreduce(float(model.larea[own] @ delta[own]))
+    assert abs(got - depo[p]) <= 1.0e-9 * depo[p], got / depo[p]
+    assert delta.min() >= 0.0
+    z = hl + delta
+    above = COMM.allreduce(float(np.max((z - np.maximum(LW, hl))[own & inp], initial=-np.inf)), op=MPI.MAX)
+    assert above <= 1.0e-9, above
+    # each edge no steeper than S max(exp(-d/D), floor), d the edge's mean
+    # depth on the FINAL surface (the limit used the start surface, deeper,
+    # so a stricter limit: this bound holds); 2 mm per edge of tolerance
+    dep = np.where(inp, np.maximum(LW - z, 0.0), 0.0)
+    dedge = 0.5 * (dep[:, None] + dep[nb])
+    lim = S * np.maximum(np.exp(-dedge / D), PIT_SLOPE_REL_FLOOR)
+    ex = np.where(valid & inp[nb] & inp[:, None], (z[:, None] - z[nb] - 2.0e-3) / dist - lim, -np.inf).max(axis=1)
+    worst = COMM.allreduce(float(np.max(ex[own & inp & (delta > 1.0e-2)], initial=-np.inf)), op=MPI.MAX)
+    if MPI.COMM_WORLD.rank == 0:
+        print("worst excess over the depth limit", worst, flush=True)
+    assert worst <= 1.0e-9, worst
+finally:
+    model.destroy()
+if MPI.COMM_WORLD.rank == 0:
+    open("ok", "w").write("ok")
+"""
+
+
+@pytest.mark.parametrize("nproc", [1, pytest.param(3, marks=pytest.mark.mpi)])
+def test_large_pit_deposit_slope_depth(tmp_path, nproc):
+    """
+    Protects: the depth-dependent lake-front slope of
+    `SEDMesh._pitSlopeLimit` (`diffusion: pitSlopeDepth`), at np=1 and np=3.
+
+    Silent failure prevented (2026-12-17, coupled rift lake): with one slope
+    at every depth the limited lake fronts are planes, straight lines on a
+    section; with `pitSlopeDepth` the limit falls with depth below the water
+    (`pitSlope exp(-d / pitSlopeDepth)`, floored at `PIT_SLOPE_REL_FLOOR`), so
+    the fronts curve towards a flat toe.
+
+    Invariant: in the basin of `test_large_pit_deposit_slope_limit`
+    (`pitSlope` 2e-3, `pitSlopeDepth` 20 m) the deposit keeps its volume to
+    1e-9, stays non-negative and below the water, and no edge of the pit
+    with a deposit is steeper than the limit at its final depth. With the
+    option off the same check fails (deep fronts at the full `pitSlope`).
+    """
+    import shutil
+    import subprocess
+    import sys
+
+    from _helpers import MPI_TIMEOUT, mpi_child_env
+
+    if nproc > 1 and shutil.which("mpirun") is None:
+        pytest.skip("mpirun not on PATH")
+    (tmp_path / "child.py").write_text(_PIT_SLOPE_DEPTH_CHILD)
+    cmd = ([sys.executable] if nproc == 1 else
+           ["mpirun", "-n", str(nproc), sys.executable]) + ["child.py"]
+    r = subprocess.run(cmd, cwd=tmp_path, env=mpi_child_env(), capture_output=True,
+                       text=True, timeout=MPI_TIMEOUT)
+    assert r.returncode == 0 and (tmp_path / "ok").exists(), r.stdout[-3000:] + r.stderr[-3000:]
+
+
 @pytest.mark.parametrize("nproc", [1, pytest.param(3, marks=pytest.mark.mpi)])
 def test_large_pit_deposit_slope_limit(tmp_path, nproc):
     """
@@ -1980,7 +2046,8 @@ def test_large_pit_deposit_slope_limit(tmp_path, nproc):
 
 
 def test_pit_slope_option_checks(tmp_path):
-    """`diffusion: pitSlope` must be a slope >= 0 (0 = off, the default)."""
+    """`diffusion: pitSlope` must be a slope >= 0 (0 = off, the default), and
+    `pitSlopeDepth` a depth >= 0 (0 = the same slope at every depth)."""
     from gospl.tools.inputparser import ReadYaml
 
     base = ("name: t\ndomain:\n    npdata: ['m','v','c','z']\n"
@@ -1993,6 +2060,16 @@ def test_pit_slope_option_checks(tmp_path):
         if ok:
             ry._extraHillslope()
             assert ry.nl_pit_slope == float(val)
+        else:
+            with pytest.raises(ValueError):
+                ry._extraHillslope()
+    for val, ok in (("0.", True), ("50.", True), ("-1.", False)):
+        ry.input = yaml.YAML(typ="safe", pure=True).load(
+            base + "diffusion:\n    pitSlope: 0.1\n    pitSlopeDepth: %s\n" % val)
+        ry.nlK = 10.0
+        if ok:
+            ry._extraHillslope()
+            assert ry.nl_pit_slope_depth == float(val)
         else:
             with pytest.raises(ValueError):
                 ry._extraHillslope()

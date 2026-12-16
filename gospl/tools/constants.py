@@ -248,3 +248,10 @@ MESH_AREA_REL_MIN = 1.0e-6
 # node's excess one neighbour down; a front a few km long converges in a few
 # hundred passes.
 PIT_SLOPE_MAXPASS = 5000
+
+# Smallest fraction of pitSlope kept at depth by the depth-dependent lake-front
+# slope (diffusion: pitSlopeDepth, sedplex._pitSlopeLimit): the limit is
+# pitSlope * max(exp(-depth / pitSlopeDepth), PIT_SLOPE_REL_FLOOR), so the toe
+# of a front flattens into a bottomset without the limit reaching zero (a zero
+# limit would spread every deposit flat over the whole lake floor).
+PIT_SLOPE_REL_FLOOR = 0.05

@@ -22,7 +22,7 @@ if "READTHEDOCS" not in os.environ:
     from gospl._fortran import pitslopepull
     from gospl._fortran import pitslopeloop
 from gospl.flow.flowplex import csr_for_fortran
-from gospl.tools.constants import FILL_LEVEL_TOL, PIT_SLOPE_MAXPASS
+from gospl.tools.constants import FILL_LEVEL_TOL, PIT_SLOPE_MAXPASS, PIT_SLOPE_REL_FLOOR
 
 MPIrank = PCOMM.Get_rank()
 
@@ -1719,11 +1719,19 @@ class SEDMesh(object):
         # after step, and the lake-margin wedges grow straight up against the
         # border faults (fronts of 40-50 degrees in a coupled rift).
         if self.nl_pit_slope > 0.0:
-            delta_smooth = self._pitSlopeLimit(hl, delta_smooth, sel_node)
+            wl = None
+            if self.nl_pit_slope_depth > 0.0:
+                # water surface of each node: the fill level, or the surface
+                # of a lake standing below its spill
+                wl = np.array(self.lFill, dtype=np.float64)
+                if low.any():
+                    nlow = sel_node & low[pit_safe]
+                    wl = np.where(nlow, np.minimum(lake_lvl[pit_safe], wl), wl)
+            delta_smooth = self._pitSlopeLimit(hl, delta_smooth, sel_node, wl)
 
         return delta_smooth
 
-    def _pitSlopeLimit(self, hl, delta, sel):
+    def _pitSlopeLimit(self, hl, delta, sel, wl=None):
         r"""
         Limit the slope of the deposit surface of the diffused depressions
         (``diffusion: pitSlope``, :math:`S_c`, opt-in). On the surface
@@ -1738,6 +1746,16 @@ class SEDMesh(object):
         source (so above the water). Material reaching the foot of a steep
         front stays there, so the front builds forward at :math:`S_c`.
 
+        With ``diffusion: pitSlopeDepth`` (:math:`D > 0`) the limit of the
+        edge :math:`ij` decreases with its depth below the water surface,
+        :math:`S_c \max(e^{-d_{ij}/D}, f)` (:math:`f` =
+        ``PIT_SLOPE_REL_FLOOR``), :math:`d_{ij}` the mean depth of the two
+        nodes on the surface at the start of the call (fixed during the
+        passes, and the same for :math:`ij` and :math:`ji`, so the volume
+        stays exact): fronts steep near the shore and flatter towards the
+        toe. The kernels take the edge threshold :math:`S_{ij} d_{ij}` in
+        place of the distance and a slope of 1.
+
         The passes are the Fortran kernels ``pitslopeexc`` (each node's move
         and excess sum) and ``pitslopepull`` (what each node receives). On
         one rank all passes run in Fortran (``pitslopeloop``); on several,
@@ -1750,6 +1768,8 @@ class SEDMesh(object):
         :arg hl: local elevation before the deposit (m)
         :arg delta: deposit thickness (m, local array)
         :arg sel: nodes of the diffused pits (local boolean array)
+        :arg wl: water surface of each node (m, local array), for
+            ``pitSlopeDepth``; None: the same limit at every depth
         :return: the deposit thickness after the moves (owner-synced)
         """
         sync = self._gravSync
@@ -1772,6 +1792,14 @@ class SEDMesh(object):
         ngb32 = np.where(valid, ngb, -1).astype(np.int32)
         h = sync(np.asarray(hl, dtype=np.float64))
         d = sync(np.asarray(delta, dtype=np.float64))
+        if wl is not None and self.nl_pit_slope_depth > 0.0:
+            # per-edge threshold S(depth) * dist, passed as the distance with S = 1
+            w = sync(np.asarray(wl, dtype=np.float64))
+            dep = np.maximum(w - (h + d), 0.0)
+            dedge = 0.5 * (dep[:, None] + dep[nb])
+            fac = np.maximum(np.exp(-dedge / self.nl_pit_slope_depth), PIT_SLOPE_REL_FLOOR)
+            dist = np.where(valid, S * fac * dist, 0.0)
+            S = 1.0
         tol = 1.0e-3
         if COMM.Get_size() == 1:
             d, npass, moved = pitslopeloop(h, d, same, ngb32, dist, a, S, tol, PIT_SLOPE_MAXPASS)

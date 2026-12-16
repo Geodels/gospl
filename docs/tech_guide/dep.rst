@@ -130,7 +130,13 @@ With ``pitSlope`` (:math:`\mathrm{S_c}`, m/m) the surface :math:`\mathrm{z = \et
 
    \mathrm{t_i = \min\left(\delta_i,\; \tfrac{1}{2} \max_j e_{ij}\right)}
 
-(a thickness) to those neighbours, in proportion to :math:`\mathrm{e_{ij}}`, the volume :math:`\mathrm{t_i \Omega_i}` conserved. All nodes move at once (Jacobi passes), until no node moves more than 1 mm (at most 5000 passes). Only the step's deposit moves, never more than a node holds and never upward, so each depression keeps its volume to round-off and nothing rises above the water. Material that reaches the foot of a steep front stays there, so the front builds forward at :math:`\mathrm{S_c}`, as a delta foreset does. The passes are Fortran kernels; on several ranks each pass exchanges the moves with the neighbouring partitions, so the result does not depend on the partition.
+(a thickness) to those neighbours, in proportion to :math:`\mathrm{e_{ij}}`, the volume :math:`\mathrm{t_i \Omega_i}` conserved. All nodes move at once (Jacobi passes), until no node moves more than 1 mm (at most 5000 passes). Only the step's deposit moves, never more than a node holds and never upward, so each depression keeps its volume to round-off and nothing rises above the water. Material that reaches the foot of a steep front stays there, so the front builds forward at :math:`\mathrm{S_c}`, as a delta foreset does. With ``pitSlopeDepth`` (:math:`\mathrm{D}`, m) the limit of each edge decreases with its depth below the water surface,
+
+.. math::
+
+   \mathrm{S_{ij} = S_c \max\left(e^{-\bar d_{ij}/D},\; f\right)}
+
+with :math:`\mathrm{\bar d_{ij}}` the mean depth of the two nodes below the water surface :math:`\mathrm{\eta^w}`, on the deposit surface at the start of the passes (fixed during them, and the same for :math:`\mathrm{ij}` and :math:`\mathrm{ji}`, so the volume stays exact), and :math:`\mathrm{f = 0.05}` (``PIT_SLOPE_REL_FLOOR``); the excess is then :math:`\mathrm{e_{ij} = z_i - z_j - S_{ij} d_{ij}}`. A front is then steep near the shore and flattens towards its toe: it curves into a bottomset instead of forming a plane. The passes are Fortran kernels; on several ranks each pass exchanges the moves with the neighbouring partitions, so the result does not depend on the partition.
 
 The target level :math:`\mathrm{\eta^t}` of the baseline is solved like the level of path 1 (``_pitLevelExact``).
 

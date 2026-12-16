@@ -606,6 +606,12 @@ class ReadYaml(object):
             # deposit moves down to the lower nodes of the same pit, so lake
             # deltas build forward at this slope. 0 = off (default).
             self.nl_pit_slope = float(hillDict.get("pitSlope", 0.0))
+            # Depth (m) over which that slope decreases below the water
+            # surface, pitSlope * exp(-depth / pitSlopeDepth) (floored at
+            # PIT_SLOPE_REL_FLOOR of pitSlope): steep near the shore, flatter
+            # towards the toe, so the fronts curve instead of forming planes.
+            # 0 = the same slope at every depth (default).
+            self.nl_pit_slope_depth = float(hillDict.get("pitSlopeDepth", 0.0))
             # Marine/lake non-linear-diffusion solver. 'picard' (default) =
             # lagged-diffusivity backward-Euler with linear solves, picardSub
             # sub-steps over dt, picardIts Picard iterations per sub-step (see
@@ -656,6 +662,7 @@ class ReadYaml(object):
             self.nl_pit_K = self.nlK
             self.nl_pit_inlet_bias = 0.50
             self.nl_pit_slope = 0.0
+            self.nl_pit_slope_depth = 0.0
             self.marineSolver = "picard"
             self.picardSub = 20
             self.picardIts = 2
@@ -665,6 +672,9 @@ class ReadYaml(object):
         self.nl_pit_inlet_bias = min(1.0, max(0.0, self.nl_pit_inlet_bias))
         if self.nl_pit_slope < 0.0:
             raise ValueError("diffusion: pitSlope must be >= 0 (a slope in m/m; 0 = off)")
+        if self.nl_pit_slope_depth < 0.0:
+            raise ValueError("diffusion: pitSlopeDepth must be >= 0 (a depth in m; 0 = the same "
+                             "pitSlope at every depth)")
         if self.marineSolver not in ("ts", "picard", "linear"):
             self.marineSolver = "picard"
         self.picardSub = max(1, self.picardSub)

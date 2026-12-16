@@ -508,6 +508,15 @@
     "notes": "Must be >= 0. Applies to the depressions that use the diffusion path (nlPitVolume, nlPitDepth). Smaller values need more passes (cost)."
    },
    {
+    "key": "pitSlopeDepth",
+    "unit": "m",
+    "default": "0 (the same pitSlope at every depth)",
+    "meaning": "Depth over which the lake-front slope limit decreases below the water surface: pitSlope x exp(-depth / pitSlopeDepth), never below 5 % of pitSlope. Fronts are steep near the shore and flatten towards their toe, so they curve into the lake floor instead of forming planes.",
+    "range": "a fraction of the lake depth (100 to 500 m in lakes 1 to 2 km deep); much larger values give the plane fronts back",
+    "resolution": "none (a depth)",
+    "notes": "Must be >= 0. Only used with pitSlope > 0."
+   },
+   {
     "key": "marineSolver",
     "unit": "- (picard | ts)",
     "default": "picard",
