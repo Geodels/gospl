@@ -546,6 +546,52 @@ python module _fortran
             integer, optional,check(shape(x,0)==nc),depend(x) :: nc=shape(x,0)
         end subroutine richilu0
 
+        subroutine pitslopeexc(h,d,same,ngb,dist,s,tol,t,esum,n,k)
+            double precision dimension(n),intent(in) :: h
+            double precision dimension(n),intent(in),depend(n) :: d
+            integer dimension(n,k),intent(in),depend(n) :: same
+            integer dimension(n,k),intent(in),depend(n,k) :: ngb
+            double precision dimension(n,k),intent(in),depend(n,k) :: dist
+            double precision intent(in) :: s
+            double precision intent(in) :: tol
+            double precision dimension(n),intent(out),depend(n) :: t
+            double precision dimension(n),intent(out),depend(n) :: esum
+            integer, optional,check(len(h)>=n),depend(h) :: n=len(h)
+            integer, optional,check(shape(same,1)==k),depend(same) :: k=shape(same,1)
+        end subroutine pitslopeexc
+
+        subroutine pitslopepull(h,d,same,ngb,dist,area,s,t,esum,dn,n,k)
+            double precision dimension(n),intent(in) :: h
+            double precision dimension(n),intent(in),depend(n) :: d
+            integer dimension(n,k),intent(in),depend(n) :: same
+            integer dimension(n,k),intent(in),depend(n,k) :: ngb
+            double precision dimension(n,k),intent(in),depend(n,k) :: dist
+            double precision dimension(n),intent(in),depend(n) :: area
+            double precision intent(in) :: s
+            double precision dimension(n),intent(in),depend(n) :: t
+            double precision dimension(n),intent(in),depend(n) :: esum
+            double precision dimension(n),intent(out),depend(n) :: dn
+            integer, optional,check(len(h)>=n),depend(h) :: n=len(h)
+            integer, optional,check(shape(same,1)==k),depend(same) :: k=shape(same,1)
+        end subroutine pitslopepull
+
+        subroutine pitslopeloop(h,d,same,ngb,dist,area,s,tol,maxp,dout,npass,moved,n,k)
+            double precision dimension(n),intent(in) :: h
+            double precision dimension(n),intent(in),depend(n) :: d
+            integer dimension(n,k),intent(in),depend(n) :: same
+            integer dimension(n,k),intent(in),depend(n,k) :: ngb
+            double precision dimension(n,k),intent(in),depend(n,k) :: dist
+            double precision dimension(n),intent(in),depend(n) :: area
+            double precision intent(in) :: s
+            double precision intent(in) :: tol
+            integer intent(in) :: maxp
+            double precision dimension(n),intent(out),depend(n) :: dout
+            integer intent(out) :: npass
+            double precision intent(out) :: moved
+            integer, optional,check(len(h)>=n),depend(h) :: n=len(h)
+            integer, optional,check(shape(same,1)==k),depend(same) :: k=shape(same,1)
+        end subroutine pitslopeloop
+
     end interface
 
 end python module _fortran

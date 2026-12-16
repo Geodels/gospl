@@ -499,6 +499,15 @@
     "notes": "Clamped to [0, 1]. Code default differs with and without the block (0.10 vs 0.50). Different from strata: pitInletBias (per fraction, dual lithology)."
    },
    {
+    "key": "pitSlope",
+    "unit": "- (m/m)",
+    "default": "0 (off)",
+    "meaning": "Steepest slope of the deposit surface of the diffused depressions: where a deposit stands above a neighbour of the same depression by more than pitSlope times their distance, part of it moves down to that neighbour, so delta fronts become slopes that build forward into the lake. Volume conserved per depression; nothing is moved above the water.",
+    "range": "0.05 to 0.2 (lake fronts of 3 to 11 degrees)",
+    "resolution": "A gradient: resolution independent, but a coarse mesh resolves fronts over fewer cells.",
+    "notes": "Must be >= 0. Applies to the depressions that use the diffusion path (nlPitVolume, nlPitDepth). Smaller values need more passes (cost)."
+   },
+   {
     "key": "marineSolver",
     "unit": "- (picard | ts)",
     "default": "picard",

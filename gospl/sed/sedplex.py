@@ -18,8 +18,11 @@ if "READTHEDOCS" not in os.environ:
     from gospl._fortran import dagorder
     from gospl._fortran import sedsweep
     from gospl._fortran import sedsweepc
+    from gospl._fortran import pitslopeexc
+    from gospl._fortran import pitslopepull
+    from gospl._fortran import pitslopeloop
 from gospl.flow.flowplex import csr_for_fortran
-from gospl.tools.constants import FILL_LEVEL_TOL
+from gospl.tools.constants import FILL_LEVEL_TOL, PIT_SLOPE_MAXPASS
 
 MPIrank = PCOMM.Get_rank()
 
@@ -1711,7 +1714,83 @@ class SEDMesh(object):
             node_lvl = np.where(np.isin(self.pitIDs, part), lvl[pit_safe], -np.inf)
             delta_smooth += np.maximum(0.0, np.minimum(node_lvl, self.lFill) - h2)
 
+        # Largest slope of the deposit (diffusion: pitSlope, opt-in): the
+        # step's deposit otherwise piles on the same shoreline nodes step
+        # after step, and the lake-margin wedges grow straight up against the
+        # border faults (fronts of 40-50 degrees in a coupled rift).
+        if self.nl_pit_slope > 0.0:
+            delta_smooth = self._pitSlopeLimit(hl, delta_smooth, sel_node)
+
         return delta_smooth
+
+    def _pitSlopeLimit(self, hl, delta, sel):
+        r"""
+        Limit the slope of the deposit surface of the diffused depressions
+        (``diffusion: pitSlope``, :math:`S_c`, opt-in). On the surface
+        :math:`z = h + \delta`, a node with a deposit whose drop to a
+        neighbour of the same pit exceeds :math:`S_c d_{ij}` (:math:`d_{ij}`
+        the distance between them) passes half of its largest excess, at
+        most its deposit, to those neighbours in proportion to their excess.
+        Repeated (synchronous passes) until no node moves more than 1 mm, at
+        most ``PIT_SLOPE_MAXPASS`` passes. Only the step's deposit moves,
+        never more than a node holds, and only between nodes of the same pit,
+        so each pit keeps its volume exactly and nothing rises above the
+        source (so above the water). Material reaching the foot of a steep
+        front stays there, so the front builds forward at :math:`S_c`.
+
+        The passes are the Fortran kernels ``pitslopeexc`` (each node's move
+        and excess sum) and ``pitslopepull`` (what each node receives). On
+        one rank all passes run in Fortran (``pitslopeloop``); on several,
+        each pass syncs the moves, the excess sums and the deposit to the
+        ghosts, so the result does not depend on the partition. Collective:
+        syncs and one ``LOR`` reduction per pass, the same number of passes on
+        every rank. Scratch: ``self.tmpL``, ``self.tmp1`` (through
+        ``_gravSync``).
+
+        :arg hl: local elevation before the deposit (m)
+        :arg delta: deposit thickness (m, local array)
+        :arg sel: nodes of the diffused pits (local boolean array)
+        :return: the deposit thickness after the moves (owner-synced)
+        """
+        sync = self._gravSync
+        S = self.nl_pit_slope
+        ngb = self.FVmesh_ngbID
+        valid = ngb >= 0
+        nb = np.where(valid, ngb, 0)
+        owned = self.inIDs == 1
+        a = getattr(self, "_capArea", None)
+        if a is None or len(a) != self.lpoints:
+            # owner areas on the ghosts (the mesh does not change)
+            a = self._capArea = sync(self.larea.copy())
+        dist = getattr(self, "_pitSlopeDist", None)
+        if dist is None or dist.shape != ngb.shape:
+            dist = np.linalg.norm(self.lcoords[:, None, :] - self.lcoords[nb], axis=2)
+            dist = self._pitSlopeDist = np.where(valid, dist, 0.0)
+        pid = np.where(sel, self.pitIDs, -1).astype(np.float64)
+        pid = np.rint(sync(pid)).astype(np.int64)
+        same = (valid & (pid[:, None] >= 0) & (pid[nb] == pid[:, None])).astype(np.int32)
+        ngb32 = np.where(valid, ngb, -1).astype(np.int32)
+        h = sync(np.asarray(hl, dtype=np.float64))
+        d = sync(np.asarray(delta, dtype=np.float64))
+        tol = 1.0e-3
+        if COMM.Get_size() == 1:
+            d, npass, moved = pitslopeloop(h, d, same, ngb32, dist, a, S, tol, PIT_SLOPE_MAXPASS)
+        else:
+            moved = 0.0
+            npass = 0
+            for npass in range(PIT_SLOPE_MAXPASS):
+                t, esum = pitslopeexc(h, d, same, ngb32, dist, S, tol)
+                if not COMM.allreduce(bool((t[owned] > 0.0).any()), op=MPI.LOR):
+                    break
+                moved += float((t * a)[owned].sum())
+                t = sync(t)
+                esum = sync(esum)
+                d = sync(pitslopepull(h, d, same, ngb32, dist, a, S, t, esum))
+            moved = COMM.allreduce(moved, op=MPI.SUM)
+        if self.verbose and MPIrank == 0:
+            print("[pitSlope] %d passes, %0.4g km3 moved down lake fronts"
+                  % (npass, moved * 1.0e-9), flush=True)
+        return np.maximum(d, 0.0)
 
     def _pitFineFraction(self, hl, delta, depo):
         """

@@ -601,6 +601,11 @@ class ReadYaml(object):
             # bottom-up baseline. 0.0 = pure bowl fill, 1.0 = original
             # inlet-only spike.
             self.nl_pit_inlet_bias = hillDict.get("pitInletBias", 0.10)
+            # Largest slope (m/m) of the deposit surface in a large partly
+            # filled depression (_diffuseLargePit -> _pitSlopeLimit): steeper
+            # deposit moves down to the lower nodes of the same pit, so lake
+            # deltas build forward at this slope. 0 = off (default).
+            self.nl_pit_slope = float(hillDict.get("pitSlope", 0.0))
             # Marine/lake non-linear-diffusion solver. 'picard' (default) =
             # lagged-diffusivity backward-Euler with linear solves, picardSub
             # sub-steps over dt, picardIts Picard iterations per sub-step (see
@@ -650,6 +655,7 @@ class ReadYaml(object):
             self.nl_pit_depth = 100.0
             self.nl_pit_K = self.nlK
             self.nl_pit_inlet_bias = 0.50
+            self.nl_pit_slope = 0.0
             self.marineSolver = "picard"
             self.picardSub = 20
             self.picardIts = 2
@@ -657,6 +663,8 @@ class ReadYaml(object):
 
         self.clinSlp = max(1.0e-6, self.clinSlp)
         self.nl_pit_inlet_bias = min(1.0, max(0.0, self.nl_pit_inlet_bias))
+        if self.nl_pit_slope < 0.0:
+            raise ValueError("diffusion: pitSlope must be >= 0 (a slope in m/m; 0 = off)")
         if self.marineSolver not in ("ts", "picard", "linear"):
             self.marineSolver = "picard"
         self.picardSub = max(1, self.picardSub)

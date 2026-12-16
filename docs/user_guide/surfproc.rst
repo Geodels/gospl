@@ -152,11 +152,13 @@ Hillslope and marine deposition parameters
                 nlPitDepth: 100.0
                 nlPitK: 10.0
                 pitInletBias: 0.10
+                pitSlope: 0.1
 
         i. ``nlPitVolume`` is the volume threshold (m³) above which a partially-filled depression uses the bathymetric-pile + inlet-bias geometry instead of bottom-up fill (default: 1.0e9),
         j. ``nlPitDepth`` is the depth threshold (m) — both ``nlPitVolume`` AND ``nlPitDepth`` must be exceeded to trigger the diffusion path (default: 100.0),
         k. ``nlPitK`` is the non-linear diffusion coefficient (m²/yr) used inside selected pits (default: same as ``nonlinKm``). Higher values let the delta wedge prograde further per step,
         l. ``pitInletBias`` is the fraction (0–1) of each pit's deposit concentrated at the inlets to seed delta progradation; the remainder is distributed as a bathymetric bottom-up baseline. ``0.0`` = pure bowl fill, ``1.0`` = original inlet-only spike. Default: ``0.10``. The inlets are where the rivers reach the water: the depression's rim when the lake spills, its shoreline when the lake stands lower (evaporation, or a lake still filling); nothing is deposited above the water until the lake is full of sediment, and a depression without water fills bottom-up. See :ref:`dep` for the underlying algorithm.
+        m. ``pitSlope`` (m/m, default ``0``: off) is the steepest slope the deposit surface of these depressions may take: where a deposit stands above a neighbour of the same depression by more than ``pitSlope`` times their distance, part of it moves down to that neighbour, so the delta fronts built by the inlet pile become slopes of at most ``pitSlope`` that build forward into the lake. Each depression keeps its volume exactly and nothing is moved above the water. Values of 0.05 to 0.2 give lake fronts of 3 to 11 degrees; smaller values spread the deltas further. The cost grows as the slope falls (more passes); on a 46,000-node lake it is about 1 s a step at 0.1.
                 
         *Optional additions for non-linear diffusion model*
 

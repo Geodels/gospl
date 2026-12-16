@@ -35,6 +35,7 @@ Class SEDMesh
       ~SEDMesh._identifyPitInlets
       ~SEDMesh._pitWaterState
       ~SEDMesh._diffuseLargePit
+      ~SEDMesh._pitSlopeLimit
       ~SEDMesh._pitFineFraction
       ~SEDMesh._pitProvFraction
       ~SEDMesh._updateSinks
@@ -64,6 +65,7 @@ Private functions
 .. automethod:: sed.sedplex.SEDMesh._identifyPitInlets
 .. automethod:: sed.sedplex.SEDMesh._pitWaterState
 .. automethod:: sed.sedplex.SEDMesh._diffuseLargePit
+.. automethod:: sed.sedplex.SEDMesh._pitSlopeLimit
 .. automethod:: sed.sedplex.SEDMesh._pitFineFraction
 .. automethod:: sed.sedplex.SEDMesh._pitProvFraction
 .. automethod:: sed.sedplex.SEDMesh._updateSinks

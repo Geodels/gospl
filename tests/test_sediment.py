@@ -1902,6 +1902,102 @@ def test_large_pit_deposit_stays_in_its_lake(tmp_path, nproc):
     assert r.returncode == 0 and (tmp_path / "ok").exists(), r.stdout[-3000:] + r.stderr[-3000:]
 
 
+_PIT_SLOPE_CHILD = _LARGE_LAKE_CHILD.split("MPI.COMM_WORLD.Barrier()")[0] + r"""MPI.COMM_WORLD.Barrier()
+model = Model("basin.yml", verbose=False, showlog=False)
+try:
+    model.applyForces()
+    model.flowAccumulation()
+    model.fillElevation(sed=True)
+    hl = model.hLocal.getArray().copy()
+    own = model.inIDs == 1
+    p = int(np.argmax(model.pitParams[:, 0]))
+    vol = model.pitParams[p, 0]
+    inp = model.pitIDs == p
+    model.nl_pit_inlet_bias = 0.8
+    sel = np.zeros(len(model.pitParams), dtype=bool)
+    sel[p] = True
+    LW = 400.0
+    model._waterSurf = np.where(inp & (hl < LW), LW, hl)
+    ngb = model.FVmesh_ngbID
+    valid = ngb >= 0
+    nb = np.where(valid, ngb, 0)
+    dist = np.where(valid, np.linalg.norm(model.lcoords[:, None] - model.lcoords[nb], axis=2), np.inf)
+    S = 5.0e-4
+    model.nl_pit_slope = S
+    depo = np.zeros(len(model.pitParams))
+    depo[p] = 2.0e-2 * vol
+    delta = model._diffuseLargePit(hl, depo, sel)
+    got = COMM.allreduce(float(model.larea[own] @ delta[own]))
+    assert abs(got - depo[p]) <= 1.0e-9 * depo[p], got / depo[p]
+    assert delta.min() >= 0.0
+    z = hl + delta
+    above = COMM.allreduce(float(np.max((z - np.maximum(LW, hl))[own & inp], initial=-np.inf)), op=MPI.MAX)
+    assert above <= 1.0e-9, above
+    # the deposit surface is nowhere steeper than S toward the pit
+    # (1 mm per neighbour distance of tolerance: the passes stop at 1 mm)
+    slope = np.where(valid & inp[nb] & inp[:, None], (z[:, None] - z[nb] - 2.0e-3) / dist, 0.0).max(axis=1)
+    worst = COMM.allreduce(float(np.max(slope[own & inp & (delta > 1.0e-2)], initial=0.0)), op=MPI.MAX)
+    assert worst <= S * (1.0 + 1.0e-6), worst
+finally:
+    model.destroy()
+if MPI.COMM_WORLD.rank == 0:
+    open("ok", "w").write("ok")
+"""
+
+
+@pytest.mark.parametrize("nproc", [1, pytest.param(3, marks=pytest.mark.mpi)])
+def test_large_pit_deposit_slope_limit(tmp_path, nproc):
+    """
+    Protects: `SEDMesh._pitSlopeLimit` (`diffusion: pitSlope`), at np=1 and
+    np=3.
+
+    Silent failure prevented (2026-12-16, the rift of a coupled ASPECT run):
+    the deposit of a large lake piled on the same shoreline nodes step after
+    step, so its margin wedges grew straight up against the border faults
+    (fronts of 40-50 degrees), whatever `nlPitK`.
+
+    Invariant: in the basin of `test_large_pit_deposit_stays_in_its_lake`
+    (water at 400 m, `pitInletBias` 0.8, deposit 2e-2 of the basin volume,
+    which slopes up to 1.24e-3 without the limit), with `pitSlope` 5e-4 the
+    deposit keeps its volume to 1e-9, stays non-negative and below the water,
+    and no node with a deposit stands more than 5e-4 above a neighbour of
+    the pit.
+    """
+    import shutil
+    import subprocess
+    import sys
+
+    from _helpers import MPI_TIMEOUT, mpi_child_env
+
+    if nproc > 1 and shutil.which("mpirun") is None:
+        pytest.skip("mpirun not on PATH")
+    (tmp_path / "child.py").write_text(_PIT_SLOPE_CHILD)
+    cmd = ([sys.executable] if nproc == 1 else
+           ["mpirun", "-n", str(nproc), sys.executable]) + ["child.py"]
+    r = subprocess.run(cmd, cwd=tmp_path, env=mpi_child_env(), capture_output=True,
+                       text=True, timeout=MPI_TIMEOUT)
+    assert r.returncode == 0 and (tmp_path / "ok").exists(), r.stdout[-3000:] + r.stderr[-3000:]
+
+
+def test_pit_slope_option_checks(tmp_path):
+    """`diffusion: pitSlope` must be a slope >= 0 (0 = off, the default)."""
+    from gospl.tools.inputparser import ReadYaml
+
+    base = ("name: t\ndomain:\n    npdata: ['m','v','c','z']\n"
+            "time:\n    start: 0.\n    end: 1.\n    tout: 1.\n    dt: 1.\n")
+    ry = ReadYaml.__new__(ReadYaml)
+    import ruamel.yaml as yaml
+    for val, ok in (("0.", True), ("0.1", True), ("-0.1", False)):
+        ry.input = yaml.YAML(typ="safe", pure=True).load(base + "diffusion:\n    pitSlope: %s\n" % val)
+        ry.nlK = 10.0
+        if ok:
+            ry._extraHillslope()
+            assert ry.nl_pit_slope == float(val)
+        else:
+            with pytest.raises(ValueError):
+                ry._extraHillslope()
+
+
 # ---------------------------------------------------------------------------
 # River incision stops at sea level (SPL._seaLevelFloor, 2026-12-13)
 # ---------------------------------------------------------------------------

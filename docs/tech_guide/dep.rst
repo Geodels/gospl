@@ -124,6 +124,14 @@ When a depression is *both* large in volume (``volume >= nlPitVolume``) and deep
 
 The combined initial pile is then passed through the marine-style non-linear diffusion solver (with coefficient ``nlPitK``), restricted to the in-pit cells, so neither contribution can spill out of the basin. A per-pit mass rescale absorbs any boundary drift introduced by the diffusion. Finally the deposit is capped at the lake surface (:math:`\mathrm{\eta_i + \delta_i \le \eta^w_i}`, with :math:`\mathrm{\eta^w}` the depression-filled surface :math:`\mathrm{\eta^f}`, or the water surface of the step's flow accumulation when the water stands below the spill level, in which case the dry cells of the depression receive nothing): what the inlet pile and the diffusion put above the water is laid down bottom-up on the deposited surface, at the level that holds that volume, so each depression keeps its volume. That level rises above the water only once the sediment has filled the lake.
 
+With ``pitSlope`` (:math:`\mathrm{S_c}`, m/m) the surface :math:`\mathrm{z = \eta + \delta}` of the deposit is then limited to that slope inside each depression. A node :math:`\mathrm{i}` whose drop to a neighbour :math:`\mathrm{j}` of the same depression exceeds :math:`\mathrm{S_c d_{ij}}` (excess :math:`\mathrm{e_{ij} = z_i - z_j - S_c d_{ij} > 0}`) passes
+
+.. math::
+
+   \mathrm{t_i = \min\left(\delta_i,\; \tfrac{1}{2} \max_j e_{ij}\right)}
+
+(a thickness) to those neighbours, in proportion to :math:`\mathrm{e_{ij}}`, the volume :math:`\mathrm{t_i \Omega_i}` conserved. All nodes move at once (Jacobi passes), until no node moves more than 1 mm (at most 5000 passes). Only the step's deposit moves, never more than a node holds and never upward, so each depression keeps its volume to round-off and nothing rises above the water. Material that reaches the foot of a steep front stays there, so the front builds forward at :math:`\mathrm{S_c}`, as a delta foreset does. The passes are Fortran kernels; on several ranks each pass exchanges the moves with the neighbouring partitions, so the result does not depend on the partition.
+
 The target level :math:`\mathrm{\eta^t}` of the baseline is solved like the level of path 1 (``_pitLevelExact``).
 
 .. important::

@@ -4038,3 +4038,125 @@ subroutine richilu0(c, ngb, rows, x, b, ia, ja, lu, dptr, zn, z, k1, kn, m, nr, 
   return
 
 end subroutine richilu0
+
+subroutine pitslopeexc(h, d, same, ngb, dist, s, tol, t, esum, n, k)
+!*****************************************************************************
+! Lake-front slope limit (sedplex._pitSlopeLimit), first half of a pass: on
+! the surface z = h + d, the excess of node i over neighbour j of the same
+! pit is e_ij = z_i - z_j - s dist_ij (kept when > 0); node i moves
+! t_i = min(d_i, 0.5 max_j e_ij) (0 below tol) and esum_i = sum_j e_ij.
+! ngb is 0-based (-1: no neighbour), same(i,j) = 1 for a neighbour of the
+! same pit.
+
+  implicit none
+
+  integer :: n, k
+  integer, intent(in) :: ngb(n,k), same(n,k)
+  double precision, intent(in) :: h(n), d(n), dist(n,k), s, tol
+  double precision, intent(out) :: t(n), esum(n)
+
+  integer :: i, j, q
+  double precision :: zi, e, em, es
+
+  t = 0.d0
+  esum = 0.d0
+  do i = 1, n
+    if(d(i) <= 0.d0) cycle
+    zi = h(i) + d(i)
+    em = 0.d0
+    es = 0.d0
+    do j = 1, k
+      if(same(i,j) == 0) cycle
+      q = ngb(i,j) + 1
+      if(q < 1 .or. q > n) cycle
+      e = zi - h(q) - d(q) - s * dist(i,j)
+      if(e > 0.d0)then
+        es = es + e
+        if(e > em) em = e
+      endif
+    enddo
+    esum(i) = es
+    t(i) = min(d(i), 0.5d0 * em)
+    if(t(i) < tol) t(i) = 0.d0
+  enddo
+
+  return
+
+end subroutine pitslopeexc
+
+subroutine pitslopepull(h, d, same, ngb, dist, area, s, t, esum, dn, n, k)
+!*****************************************************************************
+! Lake-front slope limit, second half of a pass: node i keeps d_i - t_i and
+! receives from each neighbour q of the same pit t_q area_q e_qi / esum_q,
+! with e_qi = z_q - z_i - s dist_iq > 0 (z, t, esum as the owners computed
+! them: the caller syncs t and esum to the ghosts first).
+
+  implicit none
+
+  integer :: n, k
+  integer, intent(in) :: ngb(n,k), same(n,k)
+  double precision, intent(in) :: h(n), d(n), dist(n,k), area(n), s, t(n), esum(n)
+  double precision, intent(out) :: dn(n)
+
+  integer :: i, j, q
+  double precision :: zi, e, acc
+
+  do i = 1, n
+    zi = h(i) + d(i)
+    acc = 0.d0
+    do j = 1, k
+      if(same(i,j) == 0) cycle
+      q = ngb(i,j) + 1
+      if(q < 1 .or. q > n) cycle
+      if(t(q) <= 0.d0 .or. esum(q) <= 0.d0) cycle
+      e = h(q) + d(q) - zi - s * dist(i,j)
+      if(e > 0.d0) acc = acc + t(q) * area(q) * e / esum(q)
+    enddo
+    dn(i) = d(i) - t(i) + acc / area(i)
+  enddo
+
+  return
+
+end subroutine pitslopepull
+
+subroutine pitslopeloop(h, d, same, ngb, dist, area, s, tol, maxp, dout, npass, moved, n, k)
+!*****************************************************************************
+! Lake-front slope limit on one rank (no ghosts): passes of pitslopeexc and
+! pitslopepull until no node moves (or maxp passes). npass: the number of
+! passes that moved something; moved: the volume moved (sum of t area).
+
+  implicit none
+
+  integer :: n, k
+  integer, intent(in) :: ngb(n,k), same(n,k), maxp
+  double precision, intent(in) :: h(n), d(n), dist(n,k), area(n), s, tol
+  double precision, intent(out) :: dout(n), moved
+  integer, intent(out) :: npass
+
+  integer :: p, i
+  double precision, allocatable :: t(:), esum(:), dn(:)
+  logical :: any_
+
+  allocate(t(n), esum(n), dn(n))
+  dout = d
+  moved = 0.d0
+  npass = 0
+  do p = 1, maxp
+    call pitslopeexc(h, dout, same, ngb, dist, s, tol, t, esum, n, k)
+    any_ = .false.
+    do i = 1, n
+      if(t(i) > 0.d0)then
+        any_ = .true.
+        moved = moved + t(i) * area(i)
+      endif
+    enddo
+    if(.not. any_) exit
+    npass = p
+    call pitslopepull(h, dout, same, ngb, dist, area, s, t, esum, dn, n, k)
+    dout = dn
+  enddo
+  deallocate(t, esum, dn)
+
+  return
+
+end subroutine pitslopeloop

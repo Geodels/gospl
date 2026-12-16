@@ -241,3 +241,10 @@ INFLOW_COS = 0.5
 # cells come from degenerate triangles; their diffusion and routing rows are
 # wrong by orders of magnitude and the run blows up a few steps later.
 MESH_AREA_REL_MIN = 1.0e-6
+
+
+# Largest number of synchronous passes of the lake-front slope limit
+# (diffusion: pitSlope, sedplex._pitSlopeLimit). Each pass moves half of each
+# node's excess one neighbour down; a front a few km long converges in a few
+# hundred passes.
+PIT_SLOPE_MAXPASS = 5000
