@@ -68,6 +68,21 @@ sphere) from the next step on, until the next call.
 Set in memory or read from files, the same rates give bitwise the same run
 (``tests/test_coupling.py``).
 
+Temperature from memory
+-----------------------
+
+``setTemperature(temp, sst=False, whole=False)`` sets the surface air
+temperature (degC, same layout as ``setTectonics``) from the next step on,
+until the next call, in place of the soil ``tempMap``: the soil production
+follows the temperature law (Arrhenius factor with ``activation`` and
+``tempRef``, times the rainfall), the duricrust weathering takes its
+Arrhenius factor from it and, with ``sst=True``, the carbonate and pelagic
+``temperature`` responses read it as the sea-surface temperature (the input
+still needs its ``sst:`` block). It is written to the outputs as
+``temperature``; a restart does not save it, so the driving program sets it
+again. The same field set in memory or read as the ``tempMap`` gives bitwise
+the same run. :ref:`coupling_minotaur` uses it.
+
 Reading the fields
 ------------------
 

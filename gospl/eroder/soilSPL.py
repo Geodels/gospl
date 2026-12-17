@@ -132,6 +132,9 @@ class soilSPL(object):
         self.lHbed.waxpy(-1.0, self.Lsoil, self.hLocal)
         self.gHbed.waxpy(-1.0, self.Gsoil, self.hGlobal)
 
+        # Temperature-dependent soil production: a `tempMap`, or a temperature
+        # set later by a coupled code (`Model.setTemperature`)
+        self._soilTempOn = self.tempFile is not None
         # If temperatures dataset is provided then compute the corresponding soil production rate
         if self.tempFile is not None:
             Tref = self.tempRef + 273.15
@@ -193,7 +196,7 @@ class soilSPL(object):
         # solution is the one used. See DESIGN_SOIL_REGOLITH.md §5.
         if self.regolithSoil:
             self._soilDepoGrowth = np.maximum(0.0, h_array - self.hOldArray)
-        if self.tempFile is not None:
+        if self._soilTempOn:
             # In this case, the soil production needs to be scaled with local rainfall as the soil production parameter refers here to the precipitation factor a0 in Norton et al. (2013) EQ. 8
             # http://dx.doi.org/10.1016/j.geomorph.2013.08.030
             hSoil += self.dt * self.prodSoil * self.rainVal * np.exp(-hSoil / self.Hs)
@@ -416,7 +419,7 @@ class soilSPL(object):
         hs0 = self.soilH + h - self.hOldArray
         pos = hs0 > 0.0
         hs0 = np.where(pos, hs0, 0.0)
-        if self.tempFile is not None:
+        if self._soilTempOn:
             prod = self.dt * self.prodSoil * self.rainVal
         else:
             prod = self.dt * self.prodSoil

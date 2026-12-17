@@ -24,6 +24,7 @@ Class Model
       ~Model.getLocalIDs
       ~Model.getOwnedNodes
       ~Model.getField
+      ~Model.setTemperature
       ~Model.localFromOwned
       ~Model.shiftElevation
       ~Model.destroy
@@ -45,6 +46,7 @@ Public functions
 .. automethod:: model.Model.getLocalIDs
 .. automethod:: model.Model.getOwnedNodes
 .. automethod:: model.Model.getField
+.. automethod:: model.Model.setTemperature
 .. automethod:: model.Model.localFromOwned
 .. automethod:: model.Model.shiftElevation
 .. automethod:: model.Model.destroy

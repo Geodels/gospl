@@ -232,6 +232,45 @@ def test_moved_erodep(flat, scheme):
     assert res["ok"]
 
 
+def test_set_temperature_equals_temp_map(tmp_path):
+    """A temperature set in memory (`Model.setTemperature`, whole mesh and
+    local order) gives bitwise the run of the same field read as the soil
+    ``tempMap`` (soil production, transport-limited, stratigraphy), and the
+    run without temperature differs."""
+    for f in ("minimal_soil_strata.yml", "mesh.npz", "soiltemp.npz"):
+        shutil.copy(FIX / f, tmp_path / f)
+    # rain 2 m/yr: the temperature law multiplies the production by the rain
+    yml = (tmp_path / "minimal_soil_strata.yml").read_text().replace(
+        "    uniform: 1\n", "    uniform: 2.\n")
+    assert "uniform: 2." in yml
+    nomap = yml.replace("    tempMap: ['soiltemp', 't']\n", "")
+    assert nomap != yml
+    temp = np.load(tmp_path / "soiltemp.npz")["t"]
+
+    def whole(m):
+        with pytest.raises(ValueError, match="expected"):
+            m.setTemperature(temp[:10])
+        m.setTemperature(temp, whole=True)
+        m.advance(m.tEnd)
+
+    def local(m):
+        m.setTemperature(temp[m.getLocalIDs()])
+        m.advance(m.tEnd)
+
+    name = "dir: 'soil_strata_out'"
+    a = _run(tmp_path, "a.yml", yml.replace(name, "dir: 'outA'"), lambda m: m.runProcesses())
+    b = _run(tmp_path, "b.yml", nomap.replace(name, "dir: 'outB'"), whole)
+    c = _run(tmp_path, "c.yml", nomap.replace(name, "dir: 'outC'"), local)
+    d = _run(tmp_path, "d.yml", nomap.replace(name, "dir: 'outD'"), lambda m: m.runProcesses())
+    _same(a, b)
+    _same(a, c)
+    assert not np.array_equal(a["elev"], d["elev"])
+    # the temperature is written to the outputs
+    import h5py
+    with h5py.File(tmp_path / "outB" / "h5" / "gospl.1.p0.h5") as f:
+        np.testing.assert_allclose(f["temperature"][:, 0], temp, rtol=1e-6)
+
+
 _MPI_SCRIPT = r'''
 import sys
 import numpy as np
@@ -428,3 +467,108 @@ def test_set_comm_after_import_is_refused():
 
     with pytest.raises(RuntimeError, match="before importing"):
         gospl.set_comm(gospl.COMM)
+
+
+def _mino_parse(block, dt=1.0e4, sst=None):
+    """Parse a `minotaur:` block alone (no mesh, no MINOTAUR)."""
+    from gospl.tools.inputparser import ReadYaml
+    r = ReadYaml.__new__(ReadYaml)
+    r.input = {"minotaur": block}
+    if sst is not None:
+        r.input["sst"] = sst
+    r.dt = dt
+    r._readMinotaur()
+    return r
+
+
+def test_minotaur_block_parsing(tmp_path):
+    """The `minotaur:` block: numbers, inline tables and curve files become
+    (time, value) curves, `sun: age`, ice options, and the checks."""
+    r = _mino_parse({"interval": 3.0e4, "co2": [[0.0, 1000.0], [1.0e6, 400.0]], "sun": "age",
+                     "age": 50.0, "ice": "none"})
+    assert r.minoOn and r.minoOpts["interval"] == 3.0e4
+    assert np.array_equal(r.minoOpts["co2"][1], [1000.0, 400.0])
+    assert r.minoOpts["sun"] == "age" and r.minoOpts["age"] == 50.0 and r.minoOpts["ice"] is None
+    (tmp_path / "co2.csv").write_text("-1e6,600\n0,280\n")
+    r = _mino_parse({"co2": str(tmp_path / "co2.csv"), "sun": 1300.0, "ice": ["m", "k"]})
+    assert np.array_equal(r.minoOpts["co2"][0], [-1.0e6, 0.0])
+    assert r.minoOpts["sun"][1][0] == 1300.0 and r.minoOpts["ice"] == ("m", "k")
+    assert r.minoOpts["interval"] == 1.0e4 and r.minoOpts["co2"][1][0] == 600.0
+    assert not _mino_parse(None).minoOn
+    for bad, msg in (({"interval": 1.5e4}, "whole number"), ({"co2t": 1}, "unknown key"),
+                     ({"co2": [[1.0, 2.0], [0.0, 3.0]]}, "increasing"),
+                     ({"ice": "glacier"}, "ice must"), ({"sst": True}, "sst True needs")):
+        with pytest.raises(ValueError, match=msg):
+            _mino_parse(bad)
+    assert _mino_parse({"sst": True}, sst={"curve": "x"}).minoOpts["sst"]
+
+
+def test_minotaur_block_equals_driver(tmp_path):
+    """The input file's `minotaur:` block gives bitwise the run of the Python
+    driver with the same forcing (CO2 curve, solar constant from the age),
+    and the temperature follows the CO2 (needs PyTorch and MINOTAUR)."""
+    pytest.importorskip("torch")
+    pytest.importorskip("minotaur")
+    from minotaur.predict import find_checkpoints, solar_constant
+    try:
+        find_checkpoints("deterministic")
+    except FileNotFoundError:
+        pytest.skip("MINOTAUR networks not found")
+    from scipy.spatial import ConvexHull
+    from gospl.coupling.minotaur import MinotaurTemperature
+
+    n, R = 3000, 6378137.0
+    k = np.arange(n) + 0.5
+    phi = np.arccos(1 - 2 * k / n)
+    th = np.pi * (1 + 5 ** 0.5) * k
+    v = R * np.c_[np.cos(th) * np.sin(phi), np.sin(th) * np.sin(phi), np.cos(phi)]
+    z = -2000.0 + 4000.0 * np.exp(-((v[:, 0] / R - 0.6) ** 2 + (v[:, 1] / R) ** 2
+                                    + (v[:, 2] / R - 0.8) ** 2) / 0.3)
+    np.savez(tmp_path / "sph.npz", v=v, c=ConvexHull(v).simplices.astype(np.int32), z=z)
+    base = """name: minotaur
+domain:
+    npdata: ['sph','v','c','z']
+    flowdir: 5
+time:
+    start: -1.e7
+    end: -9.98e6
+    tout: 1.e4
+    dt: 1.e4
+spl:
+    K: 1.e-6
+    d: 0.
+    m: 0.5
+soil:
+    soilK: 2.e-6
+    maxProd: 1.e-4
+    depthProd: 0.5
+    uniform: 0.5
+sea:
+    position: 0.
+climate:
+  - start: -1.e7
+    uniform: 1.5
+output:
+    dir: 'OUT'
+"""
+    block = ("minotaur:\n    co2: [[-1.e7, 1000.], [-9.99e6, 400.]]\n    sun: age\n"
+             "    ice: present\n")
+
+    def fromfile(m):
+        temps.append(None)
+        while m.runStep():
+            temps.append(m._tempExt.copy())
+
+    def script(m):
+        c = MinotaurTemperature(
+            m, co2=lambda t: float(np.interp(t, [-1.0e7, -9.99e6], [1000.0, 400.0])),
+            sun=lambda t: solar_constant(-t / 1.0e6), ice="present")
+        while c.step():
+            pass
+
+    temps = []
+    a = _run(tmp_path, "a.yml", base.replace("OUT", "outA") + block, fromfile)
+    b = _run(tmp_path, "b.yml", base.replace("OUT", "outB"), script)
+    _same(a, b)
+    # 1000 ppm on the first step, 400 ppm after: colder
+    assert temps[1].mean() > temps[2].mean() + 1.0

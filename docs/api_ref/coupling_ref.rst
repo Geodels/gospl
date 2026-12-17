@@ -5,7 +5,7 @@ Coupling
 ========
 
 goSPL driven by another code. The step API of :class:`~model.Model`
-(``runStep``, ``advance``, ``getField``, ``localFromOwned``, ``shiftElevation``) and
+(``runStep``, ``advance``, ``getField``, ``localFromOwned``, ``shiftElevation``, ``setTemperature``) and
 ``setTectonics``/``flushTectonics``/``movedErodep``/``setCarried``/``getCarried`` of the tectonics class are the goSPL side;
 ``gospl.set_comm`` runs goSPL on part of the ranks of a job
 (:ref:`coupling_api`).
@@ -44,3 +44,41 @@ A stand-in for ASPECT
 .. autofunction:: coupling.mock_aspect.box_surface
 .. autofunction:: coupling.mock_aspect.profile_surface
 .. autofunction:: coupling.mock_aspect.sphere_surface
+
+MINOTAUR
+--------
+
+The surface temperature of goSPL's nodes from the MINOTAUR climate emulator
+(:ref:`coupling_minotaur`).
+
+.. automodule:: coupling.minotaur
+
+.. autoclass:: coupling.minotaur.MinotaurTemperature
+
+   .. autosummary::
+
+      ~MinotaurTemperature.fromInput
+      ~MinotaurTemperature.due
+      ~MinotaurTemperature.update
+      ~MinotaurTemperature.step
+      ~MinotaurTemperature.run
+      ~MinotaurTemperature.temperature
+      ~MinotaurTemperature.geography
+      ~MinotaurTemperature._iceFrac
+      ~MinotaurTemperature._points
+      ~MinotaurTemperature._sun
+      ~MinotaurTemperature._latent
+      ~MinotaurTemperature._decode
+
+.. automethod:: coupling.minotaur.MinotaurTemperature.fromInput
+.. automethod:: coupling.minotaur.MinotaurTemperature.due
+.. automethod:: coupling.minotaur.MinotaurTemperature.update
+.. automethod:: coupling.minotaur.MinotaurTemperature.step
+.. automethod:: coupling.minotaur.MinotaurTemperature.run
+.. automethod:: coupling.minotaur.MinotaurTemperature.temperature
+.. automethod:: coupling.minotaur.MinotaurTemperature.geography
+.. automethod:: coupling.minotaur.MinotaurTemperature._iceFrac
+.. automethod:: coupling.minotaur.MinotaurTemperature._points
+.. automethod:: coupling.minotaur.MinotaurTemperature._sun
+.. automethod:: coupling.minotaur.MinotaurTemperature._latent
+.. automethod:: coupling.minotaur.MinotaurTemperature._decode

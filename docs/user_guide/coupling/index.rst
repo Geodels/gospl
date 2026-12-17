@@ -31,6 +31,12 @@ climate model, or a script of yours. This section explains the ways to do it.
        of the topography, which moves ASPECT's surface.
      - Feedback between erosion, deposition and deformation (load, rift
        shoulders, basins), on boxes and spherical shells.
+   * - :ref:`MINOTAUR temperature <coupling_minotaur>`
+     - ``gospl.coupling.minotaur`` recomputes the surface air temperature of
+       every goSPL node with the MINOTAUR climate emulator from goSPL's
+       evolving surface, CO2 and solar constant.
+     - Soil production, weathering and carbonates under a climate that follows
+       the topography (global meshes).
 
 A coupled run can stop and restart at any time from a checkpoint, on the same
 or another number of processors (:ref:`running_restart`).
@@ -40,3 +46,4 @@ or another number of processors (:ref:`running_restart`).
 
     python_api
     aspect
+    minotaur

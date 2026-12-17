@@ -360,8 +360,11 @@ class CarbMesh(object):
         Sea-surface temperature (deg C) at ``tNow`` on the local nodes: the
         event in force (the last that has started; the first before it
         starts), plus the curve interpolated in time as an anomaly; or the
-        curve alone (uniform). Rank-local.
+        curve alone (uniform); or the temperature a coupled code set with
+        ``Model.setTemperature(..., sst=True)``. Rank-local.
         """
+        if getattr(self, "_sstExt", None) is not None:
+            return self._sstExt.copy()
         out = np.zeros(self.lpoints, dtype=np.float64)
         if self.sstEvents:
             k = 0

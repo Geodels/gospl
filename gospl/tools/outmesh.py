@@ -741,6 +741,16 @@ class WriteMesh(object):
                     **self._h5opts,
                 )
                 f["karstDiss"][:, 0] = self.karstDiss
+            if getattr(self, "_tempExt", None) is not None:
+                # surface temperature set by a coupled climate model
+                # (`Model.setTemperature`), for viewing
+                f.create_dataset(
+                    "temperature",
+                    shape=(self.lpoints, 1),
+                    dtype="float32",
+                    **self._h5opts,
+                )
+                f["temperature"][:, 0] = self._tempExt
             # Carbonate state carried from one step to the next, kept for a
             # restart only (no XDMF entry): the previous step's clastic
             # deposition rate (`sedrate`), the mud throughflow (`turbidity`,
@@ -1540,6 +1550,15 @@ class WriteMesh(object):
                 )
                 f.write(
                     'Dimensions="%d 1">%s:/karstDiss</DataItem>\n' % (self.nodes[p], pfile)
+                )
+                f.write("         </Attribute>\n")
+            if getattr(self, "_tempExt", None) is not None:
+                f.write('         <Attribute Type="Scalar" Center="Node" Name="temperature">\n')
+                f.write(
+                    '          <DataItem Format="HDF" NumberType="Float" Precision="4" '
+                )
+                f.write(
+                    'Dimensions="%d 1">%s:/temperature</DataItem>\n' % (self.nodes[p], pfile)
                 )
                 f.write("         </Attribute>\n")
 

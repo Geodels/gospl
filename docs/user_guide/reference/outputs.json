@@ -516,6 +516,21 @@
   ]
  },
  {
+  "group": "Coupled climate",
+  "condition": "when the driving program sets the temperature with Model.setTemperature (e.g. gospl.coupling.minotaur)",
+  "fields": [
+   {
+    "name": "temperature",
+    "unit": "degC",
+    "meaning": "Surface air temperature at each node set by the coupled climate model, as used by the soil production, the duricrust weathering and, with sst=True, the carbonate and pelagic responses. float32, for viewing (the driver sets it again at a restart).",
+    "range": "About -50 to 35 degC on Earth; MINOTAUR's annual mean.",
+    "resolution": "Node values: with the MINOTAUR fine query each node gets its own elevation, so mountain ranges are resolved down to the mesh spacing.",
+    "sign": "none",
+    "file": "surface"
+   }
+  ]
+ },
+ {
   "group": "Restart-only datasets (no XDMF entry)",
   "condition": "written to the surface HDF5 for restarts; each only with its block",
   "fields": [

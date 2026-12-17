@@ -35,7 +35,7 @@ ROLES = """.. role:: refunit
 # sections of the input page: the top-level blocks of each theme
 THEMES = [
     ("Mesh, time and outputs", ["name", "domain", "time", "output"]),
-    ("Climate and sea level", ["climate", "sea", "orography", "sst"]),
+    ("Climate and sea level", ["climate", "sea", "orography", "minotaur", "sst"]),
     ("Rivers and hillslopes", ["spl", "diffusion", "sedfactor"]),
     ("Soil", ["soil"]),
     ("Ice", ["ice"]),
@@ -198,6 +198,7 @@ MOD_INPUTS = {
     "climate": [("climate[]", ["start", "uniform", "map"])],
     "evaporation": [("climate[]", ["evap_uniform", "evap_map"])],
     "orography": [("orography", None)],
+    "minotaur": [("minotaur", None)],
     "sedfactor": [("sedfactor[]", None)],
     "spl_transport": [("spl", ["G"])],
     "nlspl": [("spl", ["n"])],
@@ -253,7 +254,7 @@ MESH_LINKS = {
 MOD_TECH = {
     "core": "tech_guide/flow", "climate": "tech_guide/flow", "evaporation": "tech_guide/flow",
     "sedfactor": "tech_guide/ero", "spl_transport": "tech_guide/ero", "nlspl": "tech_guide/ero",
-    "soil": "tech_guide/ero", "deposition": "tech_guide/dep", "hillslope": "tech_guide/hill",
+    "soil": "tech_guide/ero", "minotaur": "tech_guide/ero", "deposition": "tech_guide/dep", "hillslope": "tech_guide/hill",
     "channelQ": "tech_guide/hill", "marine_deposition": "tech_guide/hill",
     "gravity": "tech_guide/gravity", "waves": "tech_guide/carb", "coastal_erosion": "tech_guide/carb",
     "strata": "tech_guide/strat", "dual": "tech_guide/strat", "lithologies": "tech_guide/strat",
@@ -287,6 +288,8 @@ MOD_YAML = {
     "orography": [("orography", "wind_speed", "10.", "orography"), ("orography", "wind_dir", "270.", "orography"),
                   ("orography", "conv_time", "1000.", "orography"), ("orography", "fall_time", "1000.", "orography"),
                   ("orography", "precip_base", "1.", "orography"), ("orography", "precip_min", "0.01", "orography")],
+    "minotaur": [("minotaur", "interval", "{dt}", "minotaur"), ("minotaur", "co2", "280.", "minotaur"),
+                 ("minotaur", "sun", "1361.", "minotaur"), ("minotaur", "ice", "present", "minotaur")],
     "sedfactor": [("", "sedfactor", "\n  - start: 0.\n    uniform: 1.   # erodibility factor, or map: ['efac', 'f']", "sedfactor[]")],
     "spl_transport": [("spl", "G", "1.", "spl")],
     "nlspl": [("spl", "n", "1.5", "spl")],

@@ -83,6 +83,13 @@ your model.
 - **Cheap**: flexure (the operator is factorised once), ice, the
   stratigraphy itself, the carbonate factories, waves, coastal erosion and
   karst.
+- **Not in the table**: the MINOTAUR temperature (``minotaur:``) needs a
+  global mesh, PyTorch and the trained networks, so the regional margin of
+  this page cannot run it. Its cost is per update, not per step: about 1.4 s
+  on every rank plus 2.8 s per 100,000 nodes of the rank on one core, so
+  about 5 s per update on the 10 km Earth over 48 ranks
+  (:ref:`coupling_minotaur`); divide by the number of steps between updates
+  (``interval``).
 
 **With the mesh size.** On the same margin re-meshed from 12,000 to 757,000
 nodes (four ranks), the base step grows about linearly with the number of

@@ -367,6 +367,15 @@ class Model(
         self._runStart = None
         self._runDoneAt = None
         self._finalised = False
+        # temperature set by a coupled code (`setTemperature`), or None
+        self._tempExt = None
+        self._sstExt = None
+        # the input file's `minotaur:` block: the MINOTAUR temperature driver,
+        # updated at the start of the steps it is due (`runStep`)
+        self._minoClim = None
+        if getattr(self, "minoOn", False):
+            from gospl.coupling.minotaur import MinotaurTemperature
+            self._minoClim = MinotaurTemperature.fromInput(self)
 
         if MPIrank == 0:
             print(
@@ -448,6 +457,12 @@ class Model(
             return False
         if self._runStart is None:
             self._runStart = MPI.Wtime()
+
+        # MINOTAUR temperature (input `minotaur:` block), before the output of
+        # this time so that the output shows the temperature of the step
+        if self._minoClim is not None and self._minoClim.due():
+            with self.profiler.phase("minotaur"):
+                self._minoClim.update()
 
         tstep = process_time()
 
@@ -749,6 +764,52 @@ class Model(
                              % (self.lpoints, dz.shape))
         self.hLocal.setArray(self.hLocal.getArray() + dz)
         self.localToGlobal(self.hLocal, self.hGlobal)
+
+    def setTemperature(self, temp, sst=False, whole=False):
+        """
+        Set the surface air temperature (deg C) from memory (a climate model
+        coupled with goSPL, e.g. `gospl.coupling.minotaur`), from the next
+        step on, until the next call. It replaces the soil ``tempMap``:
+
+        - soil production (``soil:``) follows the temperature law of the
+          ``tempMap`` (Arrhenius factor with ``activation`` and ``tempRef``,
+          times the rainfall: ``maxProd`` is then the precipitation factor
+          of Norton et al., 2013);
+        - the Arrhenius factor of the duricrust weathering (``weather_Ea``);
+        - with ``sst=True``, the sea-surface temperature of the carbonate and
+          pelagic ``temperature`` responses (instead of the ``sst:`` block,
+          which the input must still have).
+
+        Written to the outputs as ``temperature``. Not saved for a restart:
+        the coupled code sets it again at the restart time. Rank-local.
+
+        :arg temp: temperature (deg C) of this rank's nodes in local order
+            (``lpoints``, see `getLocalIDs`), or of the whole input mesh with
+            ``whole=True``
+        :arg sst: also use it as the sea-surface temperature
+        :arg whole: the array covers the whole input mesh (input order)
+        """
+        temp = np.asarray(temp, dtype=np.float64)
+        n = self.mpoints if whole else self.lpoints
+        if temp.shape != (n,):
+            raise ValueError("setTemperature: expected %d values (%s), got %s"
+                             % (n, "whole mesh" if whole else "local nodes", temp.shape))
+        temp = temp[self.locIDs] if whole else temp.copy()
+        if not np.all(np.isfinite(temp)) or temp.min() <= -273.15:
+            raise ValueError("setTemperature: temperatures must be finite and above -273.15 C")
+        self._tempExt = temp
+        self._sstExt = temp if sst else None
+        tk = temp + 273.15
+        if getattr(self, "cptSoil", False):
+            if self.tempFile is None and not self._soilTempOn and MPIrank == 0:
+                print("[soil] setTemperature: soil production now follows the temperature "
+                      "law (`maxProd` is the precipitation factor, times the rainfall).",
+                      flush=True)
+            self._soilTempOn = True
+            self.prodSoil = self.P0 * np.exp(self.energyAct * (1.0 / (self.tempRef + 273.15)
+                                                               - 1.0 / tk) / 8.314)
+        if hasattr(self, "_gwTempK"):
+            self._gwTempK = tk.copy()
 
     def localFromOwned(self, values):
         """

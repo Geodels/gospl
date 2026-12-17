@@ -63,6 +63,8 @@ Class ReadYaml
       ~ReadYaml._readCoastalErosion
       ~ReadYaml._readCarbSupply
       ~ReadYaml._readSST
+      ~ReadYaml._readMinotaur
+      ~ReadYaml._minoCurve
       ~ReadYaml._readCarbonate
       ~ReadYaml._readPelagic
       ~ReadYaml._concatRows
@@ -118,6 +120,8 @@ Private functions
 .. automethod:: tools.inputparser.ReadYaml._readCarbonate
 .. automethod:: tools.inputparser.ReadYaml._readPelagic
 .. automethod:: tools.inputparser.ReadYaml._readSST
+.. automethod:: tools.inputparser.ReadYaml._readMinotaur
+.. automethod:: tools.inputparser.ReadYaml._minoCurve
 .. automethod:: tools.inputparser.ReadYaml._readWaves
 .. automethod:: tools.inputparser.ReadYaml._readCarbSupply
 .. automethod:: tools.inputparser.ReadYaml._readCoastalErosion

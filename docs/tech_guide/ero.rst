@@ -259,6 +259,14 @@ Following `Barnhart et al. (2019) <https://gmd.copernicus.org/articles/12/1267/2
 
 with :math:`H` the soil thickness and :math:`\eta_b` the bedrock elevation. :math:`\mathrm{P_0}` is the soil production maximum rate, :math:`\mathrm{H_s}` the soil production decay depth, and :math:`\mathrm{H_\star}` the roughness length scale. In addition we differentiate erodibility coefficients :math:`\kappa_b` and :math:`\kappa_s` for bedrock and soil respectively.
 
+**Temperature-dependent production.** With a surface temperature, given as a map (``soil: tempMap``) or computed by the MINOTAUR climate emulator (``minotaur:``, :ref:`coupling_minotaur`), the production rate follows Norton et al. (2013, Eq. 8):
+
+.. math::
+
+	\mathrm{P_0} \rightarrow \mathrm{a_0\, P\, \exp\left[ \frac{E_a}{R_g} \left( \frac{1}{T_{ref}} - \frac{1}{T} \right) \right]}
+
+with :math:`\mathrm{a_0}` the input ``maxProd`` (then a production per metre of rain), :math:`\mathrm{P}` the local rainfall (m/yr), :math:`\mathrm{E_a}` the activation energy (``activation``, J/mol), :math:`\mathrm{R_g} = 8.314` J/mol/K, :math:`\mathrm{T_{ref}}` the reference temperature (``tempRef``) and :math:`\mathrm{T}` the annual-mean surface temperature, both in kelvin. The same factor :math:`\mathrm{\exp[E_a/R_g (1/T_{ref} - 1/T)]}` scales the duricrust weathering supply (``weather_Ea``). With MINOTAUR, :math:`\mathrm{T}` is recomputed from the evolving surface every ``interval``: the emulator reads the geography (elevation above sea level, land-sea mask, ice fraction) on a regular 2 degree grid, encodes it into a latent state under the CO2 and solar constant of the time, and its point-wise decoder answers at every node with that node's own elevation, mask and ice fraction, so the temperature follows the mesh's relief (83 % of the WorldClim temperature variance below 2 degrees on the 10 km present-day Earth).
+
 The top soil layer is subject to diffusion :math:`\mathrm{q_{h}}` and follows:
 
 .. math::

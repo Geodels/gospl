@@ -100,6 +100,39 @@
    "mesh": "flat meshes only (refused on a sphere with a message)"
   },
   {
+   "id": "minotaur",
+   "label": "MINOTAUR surface temperature",
+   "block": "minotaur:",
+   "page": "user_guide/coupling/minotaur",
+   "summary": "Surface air temperature of every node from the MINOTAUR climate emulator, recomputed from the evolving surface with CO2 and solar constant through time.",
+   "group": "Climate",
+   "requires": [],
+   "requires_any": [
+    [
+     {
+      "id": "soil",
+      "why": "The temperature drives the soil production law (Model.setTemperature, soilSPL._soilTempOn) ..."
+     },
+     {
+      "id": "duricrust",
+      "why": "... the duricrust weathering Arrhenius factor (gwplex._arrhenius) ..."
+     },
+     {
+      "id": "sst",
+      "why": "... or, with sst: True, the carbonate and pelagic temperature responses (CarbMesh._sst); otherwise only the temperature output changes."
+     }
+    ]
+   ],
+   "excludes": [],
+   "recommends": [
+    {
+     "id": "ice",
+     "why": "ice: model gives MINOTAUR the ice of goSPL's glacial model; without an ice block no ice is given (choose present or a map)."
+    }
+   ],
+   "mesh": "sphere only (refused on a flat mesh with a message, coupling/minotaur.py)"
+  },
+  {
    "id": "sedfactor",
    "label": "Erodibility factor maps",
    "block": "sedfactor:",

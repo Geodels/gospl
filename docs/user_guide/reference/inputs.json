@@ -909,7 +909,7 @@
     "meaning": "Annual-mean surface temperature map enabling Arrhenius scaling of production.",
     "range": "n/a",
     "resolution": "none",
-    "notes": "Changes the meaning of maxProd (see above); also used by duricrust weather_Ea."
+    "notes": "Changes the meaning of maxProd (see above); also used by duricrust weather_Ea. A minotaur block (or Model.setTemperature) replaces it."
    },
    {
     "key": "activation",
@@ -3001,6 +3001,94 @@
     "range": "0.1 to 24",
     "resolution": "none",
     "notes": ""
+   }
+  ]
+ },
+ {
+  "block": "minotaur",
+  "path": "minotaur",
+  "summary": "Surface air temperature of every node from the MINOTAUR climate emulator, recomputed from the evolving surface (global meshes; needs PyTorch and MINOTAUR).",
+  "keys": [
+   {
+    "key": "interval",
+    "unit": "yr",
+    "default": "dt",
+    "meaning": "Time between two temperature updates; the temperature is held in between.",
+    "range": "1e4 to 1e6 yr",
+    "resolution": "none",
+    "notes": "A whole number of time steps. Each update costs about 5 s on a 10 km Earth over 48 ranks; CO2 or solar changes faster than the interval are sampled at the updates."
+   },
+   {
+    "key": "co2",
+    "unit": "ppm: number, curve file (time yr, ppm) or [[t, ppm], ...]",
+    "default": "280",
+    "meaning": "Atmospheric CO2 through time, interpolated linearly (constant beyond the ends).",
+    "range": "40 to 10630 ppm (MINOTAUR's training range)",
+    "resolution": "none",
+    "notes": ""
+   },
+   {
+    "key": "sun",
+    "unit": "W/m2: number, curve, table, or age",
+    "default": "1361",
+    "meaning": "Solar constant through time; `age` computes it from the age (Gough 1981).",
+    "range": "1282 to 1400 W/m2 (training range)",
+    "resolution": "none",
+    "notes": ""
+   },
+   {
+    "key": "age",
+    "unit": "Ma",
+    "default": "0",
+    "meaning": "Age at model time 0 for sun: age; the age at time t is age - t/1e6.",
+    "range": "0 to 1000 Ma",
+    "resolution": "none",
+    "notes": "With model times in years before present as negative numbers keep 0."
+   },
+   {
+    "key": "ice",
+    "unit": "model, present, none or [file, key] (fraction)",
+    "default": "model",
+    "meaning": "Ice fraction given to MINOTAUR.",
+    "range": "0 to 1",
+    "resolution": "none",
+    "notes": "model: land cells of goSPL's glacial model thicker than 1 cm (no ice without an ice block); present: land south of 60 S and over Greenland."
+   },
+   {
+    "key": "sst",
+    "unit": "bool",
+    "default": "False",
+    "meaning": "Also use the temperature as the sea-surface temperature of the carbonate and pelagic temperature responses.",
+    "range": "n/a",
+    "resolution": "none",
+    "notes": "The input keeps its sst block."
+   },
+   {
+    "key": "checkpoints",
+    "unit": "path",
+    "default": "MINOTAUR's checkpoints folder",
+    "meaning": "Folder of the trained MINOTAUR networks.",
+    "range": "n/a",
+    "resolution": "none",
+    "notes": "Else the MINOTAUR_CHECKPOINTS environment variable or the repository's checkpoints folder."
+   },
+   {
+    "key": "device",
+    "unit": "string",
+    "default": "cpu",
+    "meaning": "PyTorch device.",
+    "range": "cpu, cuda, mps",
+    "resolution": "none",
+    "notes": ""
+   },
+   {
+    "key": "threads",
+    "unit": "integer",
+    "default": "1",
+    "meaning": "PyTorch threads per rank.",
+    "range": "1",
+    "resolution": "none",
+    "notes": "More than one can crash when the pip PyTorch wheel's OpenMP runtime meets the environment's."
    }
   ]
  },

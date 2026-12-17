@@ -256,6 +256,9 @@ Written only when the corresponding block is set (see :ref:`gravity` and
    * - ``karstDiss``
      - Cumulative **karst dissolution** of the exposed carbonate (m).
      - ``karst:``
+   * - ``temperature``
+     - **Surface air temperature** set by a coupled climate model (degC), e.g. MINOTAUR (:ref:`coupling_minotaur`).
+     - ``Model.setTemperature`` called by the driving program
 
 Some datasets are written to the HDF5 files for a **restart** only and have no
 XDMF entry: ``marineSolute`` (the marine reservoir of the geochemistry),

@@ -81,6 +81,7 @@ class ReadYaml(object):
         self._readIce()
         self._readGroundwater()
         self._readOrography()
+        self._readMinotaur()
         self._checkRain()
         self._readFlex()
         self._readTeMap()
@@ -2261,6 +2262,90 @@ class ReadYaml(object):
                                  "lithology (e.g. carb_sand), got '%s'." % rub)
             self.coastRubble = (names.index("reef"), names.index(str(rub)))
         self.coastOn = True
+
+    def _minoCurve(self, key, val):
+        """A ``minotaur`` forcing: a number, a curve file (two columns: time in
+        yr, increasing; value) or an inline table ``[[time, value], ...]``.
+        Returns ``(t, v)`` arrays (one entry for a number)."""
+        if isinstance(val, (int, float)):
+            return np.array([0.0]), np.array([float(val)])
+        if isinstance(val, str):
+            try:
+                data = np.loadtxt(val, delimiter="," if val.endswith(".csv") else None, ndmin=2)
+            except Exception as exc:
+                raise ValueError("minotaur: cannot read the %s curve %s (%s)." % (key, val, exc))
+        else:
+            try:
+                data = np.asarray(val, dtype=np.float64).reshape(-1, 2)
+            except (TypeError, ValueError):
+                raise ValueError("minotaur: %s must be a number, a curve file or a table "
+                                 "[[time, value], ...]." % key)
+        if data.ndim != 2 or data.shape[1] < 2 or data.shape[0] < 1 or \
+                np.any(np.diff(data[:, 0]) <= 0.0):
+            raise ValueError("minotaur: the %s curve needs two columns, time (yr, "
+                             "increasing) and value." % key)
+        return data[:, 0].copy(), data[:, 1].copy()
+
+    def _readMinotaur(self):
+        """
+        Parse the optional ``minotaur:`` block: the surface air temperature of
+        every node from the MINOTAUR climate emulator, recomputed from the
+        evolving surface (`gospl.coupling.minotaur`; needs PyTorch and
+        MINOTAUR)::
+
+            minotaur:
+              interval: 5.e4        # yr between updates (default: dt)
+              co2: 'co2.csv'        # ppm: number, curve file or [[t, ppm], ...]
+              sun: age              # W/m2: number, curve, table, or `age`
+              age: 0.               # Ma at time 0 (`sun: age`): age = age - t/1e6
+              ice: model            # model, present, none or [file, key]
+              sst: False            # also the carbonate/pelagic SST
+              checkpoints: <path>   # MINOTAUR networks (default: MINOTAUR's)
+
+        Curves are interpolated linearly in time (constant beyond their
+        ends). Sets ``minoOn`` and ``minoOpts``.
+        """
+        md = self.input.get("minotaur", None)
+        self.minoOn = md is not None
+        self.minoOpts = None
+        if md is None:
+            return
+        if not isinstance(md, dict):
+            raise ValueError("minotaur: must be a mapping (see the documentation).")
+        known = {"interval", "co2", "sun", "age", "ice", "sst", "checkpoints", "device", "threads"}
+        extra = set(md) - known
+        if extra:
+            raise ValueError("minotaur: unknown key(s) %s (known: %s)."
+                             % (", ".join(sorted(extra)), ", ".join(sorted(known))))
+        interval = float(md.get("interval", self.dt))
+        nstep = int(round(interval / self.dt))
+        if nstep < 1 or abs(nstep * self.dt - interval) > 1.0e-6 * self.dt:
+            raise ValueError("minotaur: interval %g yr must be a whole number of time steps "
+                             "(dt %g yr)." % (interval, self.dt))
+        sun = md.get("sun", 1361.0)
+        if isinstance(sun, str) and sun.lower() == "age":
+            sun = "age"
+        else:
+            sun = self._minoCurve("sun", sun)
+        ice = md.get("ice", "model")
+        if ice is None or (isinstance(ice, str) and ice.lower() == "none"):
+            ice = None
+        elif isinstance(ice, str):
+            if ice not in ("model", "present"):
+                raise ValueError("minotaur: ice must be model, present, none or [file, key].")
+        else:
+            if not isinstance(ice, (list, tuple)) or len(ice) != 2:
+                raise ValueError("minotaur: ice must be model, present, none or [file, key].")
+            ice = (str(ice[0]), str(ice[1]))
+        self.minoOpts = dict(interval=nstep * self.dt, co2=self._minoCurve("co2", md.get("co2", 280.0)),
+                             sun=sun, age=float(md.get("age", 0.0)), ice=ice,
+                             sst=bool(md.get("sst", False)),
+                             checkpoints=md.get("checkpoints", None),
+                             device=str(md.get("device", "cpu")),
+                             threads=int(md.get("threads", 1)))
+        if self.minoOpts["sst"] and not self.input.get("sst", None):
+            raise ValueError("minotaur: sst True needs an `sst:` block (its responses are "
+                             "set up from it; MINOTAUR then provides the values).")
 
     def _readSST(self):
         """
