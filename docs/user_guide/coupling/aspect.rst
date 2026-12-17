@@ -515,7 +515,10 @@ response to the loads without it. Both runs need the coarse exchange
 may differ), the same ASPECT mesh and the same ASPECT steps (a fixed
 ``Maximum time step``); the adapter checks the points and the time of every
 step and stops if a step was not recorded (start the one-way run once the
-control is ahead of it).
+control is ahead of it). With ``Initial adaptive refinement``, ASPECT repeats
+step 0 after each refinement, on more surface nodes each time; the record
+keeps the last pass, and the one-way run gives the earlier passes, whose step
+size is zero, a zero velocity.
 
 ``load_factor=f`` multiplies the load of goSPL's erosion and deposition
 that ASPECT receives (with ``load``: their mass and the sea water they

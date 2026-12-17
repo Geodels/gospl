@@ -300,7 +300,7 @@ class _State(object):
         # replay with load: ASPECT's surface minus goSPL's elevation (m, local
         # nodes), the vertical motion goSPL did not take
         self.offset = None
-        self._replayChecked = False
+        self._replayChecked = 0
         # relative coupling: the relief ASPECT's surface does not hold, read
         # from a checkpoint (registered with `Model.setCarried` at the first
         # step), and whether the checkpoint had none
@@ -926,7 +926,8 @@ def update_until(solution, aux):
                             float(aux.get("ASPECT timestep size", 0.0)))
         else:
             phase("replay the recorded velocity (step %d)" % step_no)
-            rsol = _replayVelocity(st, step_no, float(aux["ASPECT model time"]))
+            rsol = _replayVelocity(st, step_no, float(aux["ASPECT model time"]),
+                                   float(aux.get("ASPECT timestep size", 0.0)))
     # spin-up: the part of this ASPECT step before `spinup` moves ASPECT's
     # surface with its own vertical velocity, goSPL frozen
     free = min(max(spinup - (t_aspect - step), 0.0), step)
@@ -1154,20 +1155,30 @@ def _recordVelocity(st, solution, n, t_s, dt_s):
     if st.comm.Get_rank() == 0:
         d = _cfg["record"]
         os.makedirs(d, exist_ok=True)
+        # the exchange points go with each step (ASPECT repeats step 0 after
+        # each initial adaptive refinement, on more points every time: the file
+        # of step 0 is the last pass, and points.npy follows it)
         pf = os.path.join(d, "points.npy")
-        if not os.path.exists(pf):
+        if not os.path.exists(pf) or np.load(pf, mmap_mode="r").shape != st.allPoints.shape:
             np.save(pf, st.allPoints)
         f = os.path.join(d, "v_%06d.npz" % n)
         tmp = os.path.join(d, "v_%06d.tmp.npz" % n)
-        np.savez(tmp, v=allv, t=t_s, dt=dt_s, n=n)
+        np.savez(tmp, v=allv, t=t_s, dt=dt_s, n=n, points=st.allPoints)
         os.replace(tmp, f)
     st.comm.Barrier()
 
 
-def _replayVelocity(st, n, t_s):
+def _replayVelocity(st, n, t_s, dt_s=0.0):
     """``replay``: the recorded velocity of ASPECT step ``n`` at this rank's
     exchange points, as ASPECT's ``solution`` gives it. Every rank reads the
-    same file and takes the same decisions. Collective-safe."""
+    same file and takes the same decisions. Collective-safe.
+
+    ASPECT repeats step 0 after each initial adaptive refinement, on more
+    exchange points every time, and the recorded file of step 0 holds its last
+    pass. A pass of step 0 (step size 0: nothing moves) on other points gets a
+    zero velocity. Records written before the points were stored with each
+    step keep in ``points.npy`` the points of the first pass; their points are
+    then checked only where the counts agree."""
     import os
 
     d = _cfg["replay"]
@@ -1178,22 +1189,36 @@ def _replayVelocity(st, n, t_s):
     with np.load(f) as r:
         v = np.array(r["v"], dtype=np.float64)
         tr = float(r["t"])
+        pts = np.array(r["points"], dtype=np.float64) if "points" in r.files else None
+    rank = st.comm.Get_rank()
+    nloc = int(st.cstart[rank + 1] - st.cstart[rank])
     if v.shape != (st.nc, 3):
+        if dt_s == 0.0 and abs(tr - t_s) <= 1.0:
+            if rank == 0:
+                print("[gospl-aspect] replay: ASPECT step %d on %d points, recorded on %d "
+                      "(a pass before its last adaptive refinement, step size 0): zero "
+                      "velocity" % (n, st.nc, len(v)), flush=True)
+            z = np.zeros(nloc)
+            return {"x velocity": z, "y velocity": z.copy(), "z velocity": z.copy()}
         raise ValueError("replay: %s holds %d points, this run exchanges at %d"
                          % (f, len(v), st.nc))
     if abs(tr - t_s) > 1.0:
         raise ValueError("replay: ASPECT step %d is at %.9g yr here and %.9g yr in the recorded "
                          "run (the two runs must take the same steps)" % (n, t_s / YEAR, tr / YEAR))
-    if not st._replayChecked:
-        pts = np.load(os.path.join(d, "points.npy"))
+    if st._replayChecked != st.nc:
+        if pts is None:
+            pts = np.load(os.path.join(d, "points.npy"))
         scale = float(np.abs(st.allPoints).max())
-        if pts.shape != st.allPoints.shape or \
-                float(np.abs(pts - st.allPoints).max()) > 1.0e-9 * scale:
-            raise ValueError("replay: the recorded run exchanged at other points (another "
-                             "ASPECT mesh or exchange)")
-        st._replayChecked = True
-    r = st.comm.Get_rank()
-    blk = v[st.cstart[r]:st.cstart[r + 1]]
+        if pts.shape == st.allPoints.shape:
+            if float(np.abs(pts - st.allPoints).max()) > 1.0e-9 * scale:
+                raise ValueError("replay: the recorded run exchanged at other points (another "
+                                 "ASPECT mesh or exchange)")
+        elif rank == 0:
+            print("[gospl-aspect] replay: %s/points.npy holds %d points (the first pass of an "
+                  "older record), this run exchanges at %d: points not checked"
+                  % (d, len(pts), st.nc), flush=True)
+        st._replayChecked = st.nc
+    blk = v[st.cstart[rank]:st.cstart[rank + 1]]
     return {"x velocity": blk[:, 0], "y velocity": blk[:, 1], "z velocity": blk[:, 2]}
 
 

@@ -1270,3 +1270,75 @@ def test_coarse_exchange(tmp_path, case):
     dz_coarse = coarse["z"] - coarse["z_steps"][0]
     err = np.sqrt(np.mean((dz_coarse - dz_full) ** 2)) / np.sqrt(np.mean(dz_full ** 2))
     assert err < 0.01, err
+
+
+def test_replay_step0_refinement_passes(tmp_path):
+    """ASPECT repeats step 0 after each initial adaptive refinement, on more
+    exchange points every time; a record keeps the last pass of step 0 (and,
+    before the points were stored with each step, the first pass's points in
+    points.npy). The replay gives a zero velocity to an earlier pass (step size
+    0), the recorded velocity to the last one, and still stops on a count
+    mismatch at a step that moves (the 2026-12-17 one-way plume run stopped at
+    its first pass: 34626 recorded points against 12290)."""
+    import types
+    import gospl.coupling.aspect as A
+
+    class Comm:
+        def Get_rank(self):
+            return 0
+
+        def Barrier(self):
+            pass
+
+    def state(npts):
+        pts = np.random.default_rng(npts).normal(size=(npts, 3))
+        return types.SimpleNamespace(nc=npts, allPoints=pts, cstart=np.array([0, npts]),
+                                     comm=Comm(), _replayChecked=0,
+                                     _gatherCoarse=lambda v: v)
+
+    rec = tmp_path / "rec"
+    old = dict(A._cfg)
+    try:
+        # record: three passes of step 0 (8, 12, 20 points), then step 1
+        A._cfg["record"] = str(rec)
+        last = state(20)
+        for npts in (8, 12, 20):
+            s = state(npts)
+            v = np.full((npts, 3), float(npts))
+            A._recordVelocity(s, {"x velocity": v[:, 0], "y velocity": v[:, 1],
+                                  "z velocity": v[:, 2]}, 0, 0.0, 0.0)
+        v1 = np.arange(60.0).reshape(20, 3)
+        A._recordVelocity(last, {"x velocity": v1[:, 0], "y velocity": v1[:, 1],
+                                 "z velocity": v1[:, 2]}, 1, 1.0e10, 1.0e10)
+        assert np.load(rec / "points.npy").shape == (20, 3)
+        with np.load(rec / "v_000000.npz") as r:
+            assert r["v"].shape == (20, 3) and r["points"].shape == (20, 3)
+        A._cfg["record"] = None
+        A._cfg["replay"] = str(rec)
+        # replay: the first passes get zeros, the last pass and step 1 the record
+        for npts in (8, 12):
+            out = A._replayVelocity(state(npts), 0, 0.0, 0.0)
+            assert out["x velocity"].shape == (npts,) and not np.any(out["z velocity"])
+        s = state(20)
+        out = A._replayVelocity(s, 0, 0.0, 0.0)
+        assert np.all(out["x velocity"] == 20.0)
+        out = A._replayVelocity(s, 1, 1.0e10, 1.0e10)
+        np.testing.assert_array_equal(out["y velocity"], v1[:, 1])
+        # a count mismatch at a step that moves still stops the run
+        with pytest.raises(ValueError, match="holds 20 points, this run exchanges at 12"):
+            A._replayVelocity(state(12), 1, 1.0e10, 1.0e10)
+        # an older record: no points in the step files, points.npy of the first pass
+        for f in rec.glob("v_*.npz"):
+            with np.load(f) as r:
+                d = {k: r[k] for k in r.files if k != "points"}
+            np.savez(f, **d)
+        np.save(rec / "points.npy", state(8).allPoints)
+        out = A._replayVelocity(state(20), 1, 1.0e10, 1.0e10)
+        np.testing.assert_array_equal(out["z velocity"], v1[:, 2])
+        # other points of the same count are still refused
+        np.save(rec / "points.npy", state(21).allPoints[:20])
+        with pytest.raises(ValueError, match="exchanged at other points"):
+            A._replayVelocity(state(20), 1, 1.0e10, 1.0e10)
+    finally:
+        A._cfg.clear()
+        A._cfg.update(old)
