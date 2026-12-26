@@ -224,7 +224,7 @@ Example PBS job script:
     #PBS -P PRJ
     #PBS -q normal
     #PBS -l ncpus=48
-    #PBS -l mem=192GB
+    #PBS -l mem=190GB
     #PBS -l walltime=10:00:00
     #PBS -l storage=scratch/PRJ+gdata/PRJ
     #PBS -l wd
